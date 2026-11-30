@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.84.5 — 2026-11-30
+
+### Other
+- **update**: keep the api build cache by size, wrap browsers before the app copy
+
 ## v0.84.4 — 2026-11-30
 
 ### Fixes
