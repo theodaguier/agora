@@ -19,10 +19,16 @@ export async function diskUsage() {
  * each time, until the disk is full and Postgres can no longer write (2026-10-01:
  * the whole API answering 500). Removes the images of every version but the
  * running one and the one before it (kept for a rollback by hand), then the build
- * cache unused for 3 days: the layers on the current Hermes (Claude Code, Playwright)
- * stay, so the next app update still rebuilds in seconds.
+ * cache beyond BUILD_CACHE_KEEP, least recently used first: the layers on the current
+ * Hermes (Claude Code, Playwright and the browsers, ~3 GB) are used by every build and
+ * stay, so the next app update only copies the app. A limit by age (unused for 3 days)
+ * dropped them whenever two updates were further apart (2026-11-30: 2 min 45 rebuilding
+ * everything on the server).
  * Never during an update: the version being installed isn't in .env yet.
  */
+/** Build cache kept: the layers on the current Hermes plus a few app versions. */
+const BUILD_CACHE_KEEP = "6GB";
+
 export async function reclaimDisk({ allBuildCache = false, dependencies = false } = {}) {
   if (dependencies) await purgeStaleDependencies().catch((err) => console.error("disk: dependencies", err));
   const env = await readEnv();
@@ -50,7 +56,7 @@ export async function reclaimDisk({ allBuildCache = false, dependencies = false 
     }
   }
   await run(["docker", "image", "prune", "-f"]);
-  await run(["docker", "builder", "prune", "-a", "-f", ...(allBuildCache ? [] : ["--filter", "until=72h"])], { timeoutMs: 10 * 60_000 });
+  await run(["docker", "builder", "prune", "-a", "-f", ...(allBuildCache ? [] : ["--keep-storage", BUILD_CACHE_KEEP])], { timeoutMs: 10 * 60_000 });
   console.log(`disk: ${removed.length ? `removed ${removed.join(", ")}` : "no old image"}; ${Math.round((await diskUsage()) * 100)}% used`);
 }
 

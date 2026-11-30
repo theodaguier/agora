@@ -37,15 +37,18 @@ RUN npx -y "playwright@${PLAYWRIGHT_VERSION}" install --with-deps chromium chrom
  && chmod -R a+rX "$PLAYWRIGHT_BROWSERS_PATH" \
  && ln -s "$(ls -d "$PLAYWRIGHT_BROWSERS_PATH"/chromium-*/chrome-linux*/chrome | tail -1)" /usr/local/bin/chromium \
  && chromium --headless=new --no-sandbox --dump-dom about:blank > /dev/null
-COPY --from=app /app /app
 # Each of these browsers shows itself on its conversation's screen when a session launches it
 # (infra/chromium-screen.sh stands in for it, the binary becomes <name>.real), and agora-browser
 # gives a session a browser that outlives its replies.
+# Before the app's copy: moving the browsers rewrites ~500 MB, and this layer stays cached from one
+# app version to the next as long as these two scripts don't change.
+COPY --from=app /app/infra/chromium-screen.sh /app/infra/agora-browser.sh /opt/agora-browser/
 RUN browsers="$(find "$PLAYWRIGHT_BROWSERS_PATH" -mindepth 3 -maxdepth 3 -type f \( -name chrome -o -name chrome-headless-shell -o -name headless_shell \))" \
  && [ -n "$browsers" ] \
- && for b in $browsers; do mv "$b" "$b.real" && install -m 0755 /app/infra/chromium-screen.sh "$b"; done \
+ && for b in $browsers; do mv "$b" "$b.real" && install -m 0755 /opt/agora-browser/chromium-screen.sh "$b"; done \
  && chromium --headless=new --no-sandbox --dump-dom about:blank > /dev/null \
- && install -m 0755 /app/infra/agora-browser.sh /usr/local/bin/agora-browser
+ && install -m 0755 /opt/agora-browser/agora-browser.sh /usr/local/bin/agora-browser
+COPY --from=app /app /app
 ENV NODE_ENV=production \
     HOME=/opt/data \
     HERMES_HOME=/opt/data \
