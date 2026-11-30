@@ -12,6 +12,7 @@ import { config, usesRegistry } from "./config";
 import { compose, run } from "./exec";
 import { readEnv } from "./envfile";
 import { updateHermes } from "./hermes-update";
+import { readOffsite } from "./offsite";
 import { appVersions, hermesVersions } from "./sources";
 import { loadState, saveState, type Settings } from "./state";
 import { timingSafeEqual } from "node:crypto";
@@ -134,6 +135,7 @@ Bun.serve({
           inWindow: inWindow(state.settings),
           history: [...state.history].reverse().slice(0, 30),
           backups: (await listBackups()).slice(0, 10),
+          offsite: await readOffsite(),
           registry: config.imagePrefix,
         });
       }

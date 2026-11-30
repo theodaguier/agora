@@ -143,7 +143,12 @@ case "${1:-}" in
     legacy=($(restic_run "$RESTIC_IMAGE" snapshots --host agora --tag files --tag local-archives --json | { grep -o '"id":"[0-9a-f]*"' || true; } | cut -d'"' -f4))
     (( ${#legacy[@]} == 0 )) || restic_run "$RESTIC_IMAGE" forget "${legacy[@]}"
     restic_run "$RESTIC_IMAGE" forget --host agora "${RETENTION[@]}" --prune
-    restic_run "$RESTIC_IMAGE" stats --mode raw-data | grep 'Total Size' || true
+    repo_bytes="$(restic_run "$RESTIC_IMAGE" stats --mode raw-data --json | sed -n 's/.*"total_size":\([0-9]*\).*/\1/p' | head -1)"
+    echo "Repository size: ${repo_bytes:-unknown} bytes."
+    # Read by the updater: the admin's Status tab and the API's alert turn red when this
+    # date gets old (a stopped timer, failing nights) or the repository too big (no purge).
+    printf '{"at":"%s","repoBytes":%s}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${repo_bytes:-null}" \
+      | docker run --rm -i -v agora_backups:/backups alpine sh -ec 'cat > /backups/.offsite.json.tmp && mv /backups/.offsite.json.tmp /backups/offsite.json'
     echo "Off-site backup done."
     ;;
   restore-check)
