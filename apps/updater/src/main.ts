@@ -12,7 +12,7 @@ import { config, usesRegistry } from "./config";
 import { compose, run } from "./exec";
 import { readEnv } from "./envfile";
 import { updateHermes } from "./hermes-update";
-import { readOffsite } from "./offsite";
+import { ensureOffsite, offsiteBusy, readOffsite } from "./offsite";
 import { appVersions, hermesVersions } from "./sources";
 import { loadState, saveState, type Settings } from "./state";
 import { timingSafeEqual } from "node:crypto";
@@ -68,6 +68,7 @@ async function check() {
 async function apply(target: "hermes" | "app", to: string, trigger: "auto" | "manual") {
   if (running) throw new Error(`Mise à jour déjà en cours (${running.target} → ${running.to})`);
   if (reclaiming) throw new Error("Nettoyage du disque en cours, réessaie dans quelques minutes");
+  if (offsiteBusy()) throw new Error("Sauvegarde hors site en cours, réessaie dans une heure");
   if (!parseVersion(to)) throw new Error("Version invalide");
   // Reserve before the first await: two requests must never run backups/updates together.
   running = { target, to };
@@ -96,8 +97,12 @@ async function tick() {
   if (purge) purgedAt = Date.now();
   if (full || purge) await reclaim({ allBuildCache: full, dependencies: purge });
   await check().catch((e) => console.error("check", e));
+  // In the background: a run takes tens of minutes, and the next tick must not wait for it.
+  void ensureOffsite(run).catch((e) => console.error("offsite backup", e));
   const state = await loadState();
   if (!inWindow(state.settings)) return;
+  // An update recreates services the backup is reading (pg_dump goes through the api's network).
+  if (offsiteBusy()) return;
   const now = await current();
   const hermes = state.available.hermes.filter((v) => !state.rejected.hermes.includes(v)).at(-1);
   if (state.settings.autoHermes && hermes) {

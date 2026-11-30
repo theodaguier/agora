@@ -31,3 +31,43 @@ export async function readOffsite(): Promise<Offsite> {
     maxBytes,
   };
 }
+
+/** A night's run ends around 3 am: past 26 hours without a success, a night was missed. */
+const MISSED_MS = 26 * 60 * 60_000;
+/** A failing run is retried, but not in a loop. */
+const RETRY_MS = 6 * 60 * 60_000;
+/** Upper bound of one run (a first full upload included). */
+const RUN_TIMEOUT_MS = 4 * 60 * 60_000;
+
+let offsiteRunning = false;
+let lastAttempt = 0;
+
+export const offsiteBusy = () => offsiteRunning;
+
+/** Whether the backup is overdue: configured, and no success within MISSED_MS (or ever). */
+export function offsiteOverdue(o: Offsite, now: number, attemptedAt: number) {
+  if (!o.configured || now - attemptedAt < RETRY_MS) return false;
+  const at = o.at ? Date.parse(o.at) : NaN;
+  return Number.isNaN(at) || now - at > MISSED_MS;
+}
+
+/**
+ * Backstop of the host's agora-backup.timer: when it didn't run (stopped by hand, failing
+ * nights), the update service, always up, runs `agora backup-offsite` itself, so the
+ * snapshots are taken and the old ones purged anyway. The script's lock keeps the two apart.
+ */
+export async function ensureOffsite(run: (cmd: string[], opts: { timeoutMs: number }) => Promise<{ code: number; stdout: string; stderr: string }>) {
+  if (offsiteRunning || !offsiteOverdue(await readOffsite(), Date.now(), lastAttempt)) return;
+  offsiteRunning = true;
+  lastAttempt = Date.now();
+  try {
+    console.log("offsite backup overdue: running agora backup-offsite");
+    const r = await run(["bash", join(config.projectDir, "agora"), "backup-offsite"], { timeoutMs: RUN_TIMEOUT_MS });
+    const tail = (r.stderr || r.stdout).trim().split("\n").slice(-4).join("\n");
+    // 75: the host's run holds the lock, nothing to do.
+    if (r.code === 0 || r.code === 75) console.log(`offsite backup: exit ${r.code}`);
+    else console.error(`offsite backup failed (${r.code}): ${tail}`);
+  } finally {
+    offsiteRunning = false;
+  }
+}
