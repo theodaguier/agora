@@ -10,9 +10,11 @@ import { env } from "./env";
 import { hermesApi } from "./hermes";
 import { dashboard, HermesError, restartGateway } from "./hermes-admin";
 import { dashboardLog, gatewayHealthy, gatewayLog, restartDashboardProcess, restartGatewayProcess } from "./hermes-process";
-import { defineMessages, tr } from "./i18n";
+import { currentLocale, defineMessages, tr } from "./i18n";
 import { mailConfig } from "./mail";
 import { compileWiki, curatorStatus } from "./memory";
+import { readOffsite } from "./offsite";
+import { offsiteHealth } from "./offsite-health";
 
 const messages = defineMessages({
   en: {
@@ -195,6 +197,13 @@ export async function systemStatus(viewer: { email: string }) {
             await httpOk(res);
             return { state: "ok" };
           }
+        : off(t.updaterOff),
+    ),
+
+    probe(
+      "offsite",
+      env.UPDATER_URL
+        ? async () => offsiteHealth(await readOffsite(AbortSignal.timeout(TIMEOUT_MS)), Date.now(), currentLocale())
         : off(t.updaterOff),
     ),
 

@@ -53,6 +53,7 @@ import { startUsageCollector } from "./usage";
 import { startServerSampler } from "./server";
 import { startDigest } from "./digest";
 import { startPosthogAlertSync } from "./posthog-alert-sync";
+import { startOffsiteWatch } from "./offsite";
 import { recoverTurns } from "./bot-runner";
 import { startCodeWake } from "./code-wake";
 import { syncSessionSearch } from "./session-search";
@@ -165,6 +166,7 @@ startUsageCollector();
 startServerSampler();
 startDigest();
 startPosthogAlertSync();
+startOffsiteWatch();
 startRoutineDelivery();
 recoverTurns()
   .then(() => resumeQueues())

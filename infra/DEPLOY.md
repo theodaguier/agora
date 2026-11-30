@@ -175,7 +175,17 @@ Backblaze B2 or an SFTP server.
    Retention also runs after a failed file backup.
    Earlier snapshots (tags `files` and `local-archives`) held the Hermes data as a gzip
    archive, plus the updater's archives: each one was a full copy. The first successful
-   run in the new format deletes them. Each run ends with the repository size.
+   run in the new format deletes them. Each run ends with the repository size, recorded
+   with its date in `offsite.json` of the `backups` volume.
+   **Watch.** Admin › Status shows the last successful copy. When it is more than
+   48 hours old (a stopped timer, failing nights) or the repository is above
+   `OFFSITE_MAX_GB` (20 by default: the purge isn't working), the check turns red or
+   orange and every admin gets an email and a phone notification, repeated daily until
+   it is fixed.
+   **Backstop.** The timer below is not the only runner: when no copy has succeeded for
+   26 hours (a stopped timer, a missed night), the update service runs
+   `agora backup-offsite` itself, then retries every 6 hours while it fails. The script's
+   lock keeps the two runs apart, and no update starts while the updater's run is going.
 3. `./agora restore-check`: lists the snapshots, checks part of the data, and
    restores the latest dump into a throwaway Postgres (prints the account count).
    It also reads the complete Hermes archive (and the gzip checksum of older
