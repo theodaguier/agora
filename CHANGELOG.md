@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.84.4 — 2026-11-30
+
+### Fixes
+- **backup**: the updater runs the off-site backup when the timer missed it
+- **backup**: alert admins when the off-site backup stops or stops purging
+
 ## v0.84.3 — 2026-11-26
 
 ### Fixes
