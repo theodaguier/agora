@@ -74,8 +74,10 @@ line, `docker compose -p agora exec -it --user hermes hermes hermes model`.
     attempt" button in the admin).
   - **Disk**: after each update (and when it starts), the updater removes the
     app and Hermes images of every version but the running one and the one
-    before it, and the build cache unused for 3 days. Every hour, past 85% of
-    the disk used, it drops the whole build cache too. Without it each update
+    before it, and the build cache beyond 6 GB, least recently used first: the
+    layers every api build shares (Claude Code, Playwright, the browsers) stay,
+    so an app update only copies the app, however long since the last one.
+    Every hour, past 85% of the disk used, it drops the whole build cache too. Without it each update
     left a few GB behind until the disk filled up and Postgres stopped writing.
   - **Bots' dependencies**: at startup and once a day, the updater removes from
     the Hermes volume (bots' folders and the Claude Code sessions' worktrees in
