@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.85.1 — 2026-12-01
+
+### Fixes
+- **code**: a session takes a branch an idle session has checked out
+
 ## v0.85.0 — 2026-12-01
 
 ### Features
