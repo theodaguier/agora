@@ -1,6 +1,6 @@
 import { setPriority } from "node:os";
 import { and, desc, eq, getTableColumns, inArray, sql } from "drizzle-orm";
-import { mkdir, readdir, readFile, rm } from "node:fs/promises";
+import { mkdir, readdir, readFile, realpath, rm } from "node:fs/promises";
 import { basename, isAbsolute, join, resolve, sep } from "node:path";
 import type { Subprocess } from "bun";
 import { CODE_ENGINE_NAMES, CODE_PRIORITIES, codeEngineModes, codeInstructionText, type CodeApproval, type CodeIssue, type CodePriority, type CodePullRequest, type CodeEngine, type CodeApprovalAnswer, type CodeCommand, type CodeFile, type CodeGitAction, type CodePermissionMode, type CodeQuestion, type CodeSession, type CodeSessionDetail, type CodeSessionStatus, type CodeStep, type CodeUsage } from "@agora/core";
@@ -9,7 +9,7 @@ import { reasoningArgs, resultUsage, sessionExists, workspace, type ClaudeResult
 import type { Reasoning } from "./hermes";
 import { engineBin, headlessEngine, type HeadlessEngine } from "./code-engines";
 import * as gitOps from "./code-git";
-import { GitError, githubAccess, parseRepo, prepareWorktree, readGit, removeWorktree, sessionBranch, writeCredentials } from "./code-git";
+import { GitError, githubAccess, parseRepo, prepareWorktree, readGit, reattachBranch, removeWorktree, sessionBranch, writeCredentials } from "./code-git";
 import { clip, isMode, planTitle, Transcript } from "./code-steps";
 import { db, schema } from "./db";
 import { env } from "./env";
@@ -1659,12 +1659,25 @@ async function inheritSkills(r: Row, profiles: string[]) {
   }
 }
 
+/** No session is working in the directory `dir`: the branch checked out there can be taken. */
+async function idleAt(dir: string) {
+  const target = await realpath(dir).catch(() => dir);
+  for (const s of live.values()) {
+    if (s.running && (await realpath(s.row.cwd).catch(() => s.row.cwd)) === target) return false;
+  }
+  return true;
+}
+
 async function execute(s: Live, id: number): Promise<void> {
   const r = s.row;
   if (s.prepare) {
     const { repo, branch, clone } = s.prepare;
     try {
-      const made = await prepareWorktree(clone ?? cloneDir(await workspace(), repo), r.cwd, repo, { branch, author: await authorOf(r.requestedBy) });
+      const made = await prepareWorktree(clone ?? cloneDir(await workspace(), repo), r.cwd, repo, {
+        branch,
+        author: await authorOf(r.requestedBy),
+        release: (holder) => idleAt(holder),
+      });
       const credentials = await writeCredentials(r.cwd, await repoEnv(repo));
       gitStep(s, "clone", true, [made, credentials].filter(Boolean).join(" "), null);
       s.prepare = null;
@@ -1678,6 +1691,9 @@ async function execute(s: Live, id: number): Promise<void> {
     }
     await refreshGit(s);
     touch(s, [], true);
+  } else if (r.worktree?.branch && !r.worktree.removedAt) {
+    // Its branch was taken by another session meanwhile (prepareWorktree's release): back on it when free.
+    await reattachBranch(r.cwd, r.worktree.branch).catch(() => false);
   }
   // Started by a bot: it can ask that bot a question (ask_bot, answered on its stdin like a permission).
   const [bot] = r.agentId

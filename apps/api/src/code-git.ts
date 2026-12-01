@@ -40,6 +40,8 @@ const messages = defineMessages({
     cloned: (repo: string, branch: string, from: string | null) => `Cloned ${repo}, on branch ${branch}${from ? ` (from ${from})` : ""}.`,
     fetched: (repo: string, branch: string) => `${repo} updated, on branch ${branch}.`,
     worktree: (repo: string, branch: string, from: string | null) => `Worktree of ${repo}, on branch ${branch}${from ? ` (from ${from})` : ""}.`,
+    branchBusy: (branch: string) =>
+      `Branch ${branch} is checked out by another session that is working right now. Wait until it is done, or send it your request instead of starting a session.`,
     credentials: (file: string) => `The project's credentials are in ${file}.`,
     credentialsTracked: "The project's credentials were not written: .env and .env.local are both committed in the repository.",
     removed: (branch: string | null) => (branch ? `Worktree deleted. Branch ${branch} stays in the clone.` : "Worktree deleted."),
@@ -79,6 +81,8 @@ const messages = defineMessages({
     cloned: (repo: string, branch: string, from: string | null) => `Clone de ${repo}, sur la branche ${branch}${from ? ` (depuis ${from})` : ""}.`,
     fetched: (repo: string, branch: string) => `${repo} mis à jour, sur la branche ${branch}.`,
     worktree: (repo: string, branch: string, from: string | null) => `Worktree de ${repo}, sur la branche ${branch}${from ? ` (depuis ${from})` : ""}.`,
+    branchBusy: (branch: string) =>
+      `La branche ${branch} est prise par une autre session, en plein travail. Attends qu'elle ait fini, ou envoie-lui ta demande au lieu de lancer une session.`,
     credentials: (file: string) => `Les credentials du projet sont dans ${file}.`,
     credentialsTracked: "Les credentials du projet n'ont pas été écrits : .env et .env.local sont tous deux versionnés dans le dépôt.",
     removed: (branch: string | null) => (branch ? `Worktree supprimé. La branche ${branch} reste dans le clone.` : "Worktree supprimé."),
@@ -303,7 +307,22 @@ export async function cloneOf(dir: string) {
  * clone's when it has it (a worktree deleted before), checked out from GitHub when it exists there,
  * created from the default branch otherwise. Returns the step's text.
  */
-export async function prepareWorktree(clone: string, cwd: string, repo: string, opts: { branch: string; author: { name: string; email: string } }) {
+export async function prepareWorktree(
+  clone: string,
+  cwd: string,
+  repo: string,
+  opts: {
+    branch: string;
+    author: { name: string; email: string };
+    /**
+     * The branch is checked out in another worktree (`holder`, a session that was on it: a bot
+     * reviewing a PR another session opened): true when that session is not working, and gives the
+     * branch up. Its worktree is then detached on the same commit (files untouched) and gets its
+     * branch back at its next run (reattachBranch).
+     */
+    release?: (holder: string) => Promise<boolean> | boolean;
+  },
+) {
   const t = tr(messages);
   const token = await githubToken(repo);
   const dir = cwd.split("/").filter(Boolean).at(-1) ?? cwd;
@@ -336,13 +355,25 @@ export async function prepareWorktree(clone: string, cwd: string, repo: string, 
     if (!(await git(clone, ["check-ref-format", "--branch", branch])).ok) throw new GitError(t.badBranch(branch));
     const base = await defaultBranch(clone);
     let from: string | null = null;
+    // Only one worktree can have a branch checked out.
+    const takeBranch = async () => {
+      const holder = await branchHolder(clone, branch, cwd);
+      if (!holder) return;
+      if (!(await opts.release?.(holder))) throw new GitError(t.branchBusy(branch));
+      await must(holder, ["switch", "--detach"]);
+    };
     if (await isOwnTree(cwd)) {
       // Already its worktree (a clone step retried): back on its branch.
-      if ((await git(cwd, ["branch", "--show-current"])).out !== branch) await must(cwd, ["checkout", branch]);
+      if ((await git(cwd, ["branch", "--show-current"])).out !== branch) {
+        await takeBranch();
+        await must(cwd, ["checkout", branch]);
+      }
     } else {
       if ((await readdir(cwd).catch(() => [])).length) throw new GitError(t.notEmpty(dir));
-      if (await hasRef(clone, `refs/heads/${branch}`)) await must(clone, ["worktree", "add", cwd, branch]);
-      else if (await hasRef(clone, `refs/remotes/origin/${branch}`)) await must(clone, ["worktree", "add", "--track", "-b", branch, cwd, `origin/${branch}`]);
+      if (await hasRef(clone, `refs/heads/${branch}`)) {
+        await takeBranch();
+        await must(clone, ["worktree", "add", cwd, branch]);
+      } else if (await hasRef(clone, `refs/remotes/origin/${branch}`)) await must(clone, ["worktree", "add", "--track", "-b", branch, cwd, `origin/${branch}`]);
       else {
         from = base;
         // Not tracking the base: the first push creates the branch on GitHub.
@@ -351,6 +382,31 @@ export async function prepareWorktree(clone: string, cwd: string, repo: string, 
     }
     return cloned ? t.cloned(repo, branch, from) : t.worktree(repo, branch, from);
   });
+}
+
+/** The worktree of the clone, other than `cwd`, where `branch` is checked out; null when it is free. */
+export async function branchHolder(clone: string, branch: string, cwd: string) {
+  const list = await git(clone, ["worktree", "list", "--porcelain"]);
+  if (!list.ok) return null;
+  const self = await realpath(cwd).catch(() => cwd);
+  let path: string | null = null;
+  for (const line of list.out.split("\n")) {
+    if (line.startsWith("worktree ")) path = line.slice("worktree ".length);
+    else if (line === `branch refs/heads/${branch}` && path && (await realpath(path).catch(() => path)) !== self) return path;
+  }
+  return null;
+}
+
+/**
+ * A session's worktree detached because another session took its branch (prepareWorktree's
+ * `release`): back on `branch` at the start of its next run, when the branch is free again and the
+ * switch keeps its changes. True when it is (back) on its branch.
+ */
+export async function reattachBranch(cwd: string, branch: string) {
+  const current = await git(cwd, ["branch", "--show-current"]);
+  if (!current.ok) return false;
+  if (current.out) return current.out === branch;
+  return (await git(cwd, ["switch", branch])).ok;
 }
 
 /** Where Agora writes a project's credentials: .env, else .env.local when the repository commits its .env. */
