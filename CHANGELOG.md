@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.85.0 — 2026-12-01
+
+### Features
+- **code**: bots start a session with an effort
+
 ## v0.84.6 — 2026-12-01
 
 ### Fixes
