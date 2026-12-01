@@ -446,6 +446,7 @@ export const internalCode = new Hono()
         project: z.string().max(64).optional(),
         engine: ENGINE.default("claude"),
         model: z.string().max(100).optional(),
+        effort: z.string().trim().max(20).optional(),
         repo: z.string().max(300).optional(),
         branch: z.string().max(200).optional(),
       })
@@ -457,6 +458,14 @@ export const internalCode = new Hono()
     if (!engineBin(engine)) return c.json({ error: "engine_not_installed", message: `${engine} is not installed on the server. Leave engine out for Claude Code.` }, 400);
     const model = body.data.model ? await allowedModel(engine, turn.requestedBy, body.data.model) : undefined;
     if (model && "error" in model) return c.json(model, 400);
+    const reasoning = { effort: body.data.effort || null, fast: false };
+    if (reasoning.effort) {
+      const info = modelOf(await modelsOf(engine, turn.requestedBy), model?.id);
+      if (unsupported(info, reasoning)) {
+        const efforts = info?.efforts?.length ? `Efforts of this model: ${info.efforts.join(", ")}.` : "This model takes no effort.";
+        return c.json({ error: "unsupported_effort", message: `${efforts} Or leave effort out for the model's default.` }, 400);
+      }
+    }
     const [bot] = await db.select({ name: schema.agent.name }).from(schema.agent).where(eq(schema.agent.id, turn.agentId));
     return startCodeSession({
       conversationId: turn.conversationId,
@@ -470,6 +479,7 @@ export const internalCode = new Hono()
       project: body.data.project,
       engine,
       model: model?.id,
+      reasoning,
       repo: body.data.repo,
       branch: body.data.branch,
       webhookId: turn.webhook ? await webhookOfDelivery(turn.webhook) : null,
