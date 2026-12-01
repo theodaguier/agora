@@ -138,7 +138,7 @@ def claude_code_start(args: dict, session_id: str = "", **_: Any) -> str:
     if not task:
         return _error("task is required")
     body = {"hermes_session": session_id, "task": task}
-    for key in ("title", "repo", "branch", "project", "engine", "model"):
+    for key in ("title", "repo", "branch", "project", "engine", "model", "effort"):
         if args.get(key):
             body[key] = str(args[key])
     try:
@@ -286,6 +286,7 @@ START = {
                                "Codex and Cursor sessions cannot ask you questions, and a message sent while they work waits for the end of their run.",
             },
             "model": {"type": "string", "description": "Model for the engine (Claude: an alias like opus or sonnet, or a full id; Codex/Cursor: their model id). Default: the engine's own."},
+            "effort": {"type": "string", "description": "Reasoning effort of the model, among the ones it has (Claude: low, medium, high, xhigh, max). Default: the model's own."},
             "wait": {"type": "boolean", "description": "Hold this reply until it finishes (default false). Only for a short task whose result you need in this very reply."},
             "timeout_minutes": _WAIT,
         },
