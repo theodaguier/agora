@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.84.6 — 2026-12-01
+
+### Fixes
+- **deps**: require cross-spawn 7.1 (GHSA-ghv9-86vm-4v8m)
+- **hermes**: reload the gateway when a bot's plugin toolset is not loaded
+
 ## v0.84.5 — 2026-11-30
 
 ### Other
