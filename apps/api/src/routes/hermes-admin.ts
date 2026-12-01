@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { modelOptions, profileHome, toolsets } from "../hermes";
 import { envValues, guessIntegrationType, INTEGRATION_TYPES, withHttps } from "@agora/core";
 import { clearType, getTypes, setType } from "../integrations";
-import { agentMcpServers, dashboard, hermesCli, hermesCliJson, HermesError, restartGateway, scheduleGatewayRestart, setAgentMcp, snapshotMcpServer } from "../hermes-admin";
+import { agentMcpServers, dashboard, hermesCli, hermesCliJson, HermesError, reloadPluginsIfMissing, restartGateway, scheduleGatewayRestart, setAgentMcp, snapshotMcpServer } from "../hermes-admin";
 import { probeConfiguredStdio } from "../mcp-probe";
 import { env } from "../env";
 import { bumpAgentRevision } from "../company";
@@ -88,6 +88,8 @@ export const hermesAdmin = new Hono<AppEnv>()
     const { enabled } = await json(c, z.object({ enabled: z.boolean() }));
     if (isRisky(toolset)) await setRiskyToolset(profile, toolset, enabled);
     else await hermesCli(["tools", enabled ? "enable" : "disable", toolset, "--platform", "api_server"], { profile });
+    // A plugin toolset of a bot created after the gateway started is not loaded yet: the config change alone gives it nothing.
+    if (enabled) await reloadPluginsIfMissing(profile, toolset);
     return c.body(null, 204);
   })
 
