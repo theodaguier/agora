@@ -7,7 +7,7 @@ import { existsSync } from "node:fs";
 import { lstat, mkdir, readdir, readFile, readlink, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
 import { env } from "./env";
-import { isDefaultProfile, profileHome, profileKey } from "./hermes";
+import { isDefaultProfile, profileHome, profileKey, toolsets } from "./hermes";
 import { restartGatewayProcess } from "./hermes-process";
 import { errors } from "./errors.messages";
 import { defineMessages, tr } from "./i18n";
@@ -146,6 +146,27 @@ export function scheduleGatewayRestart(delayMs = 3000) {
   }, delayMs);
 }
 
+/**
+ * The gateway loads a profile's plugins once, when it first serves the profile: a plugin linked
+ * after that (a bot created while the gateway runs) stays out of the profile's /v1/toolsets, and
+ * its tools out of the bot's reach, whatever config.yaml says, until the gateway restarts.
+ * Schedules that restart only when the gateway answers for the profile without `toolset`: a
+ * restart drains every bot's turns, and a gateway that does not answer (down, or not serving the
+ * new profile yet) loads every linked plugin when it does. True when a restart was scheduled.
+ */
+export async function reloadPluginsIfMissing(
+  profile: string,
+  toolset: string,
+  deps: { listed?: (profile: string) => Promise<string[]>; restart?: () => void } = {},
+) {
+  const listed = deps.listed ?? (async (p: string) => (await toolsets(p)).map((t) => t.name));
+  const names = await listed(profile).catch((err) => (console.error(`hermes: toolsets of ${profile}`, err), null));
+  if (!names || names.includes(toolset)) return false;
+  console.log(`hermes: ${toolset} is not loaded for ${profile}, restarting the gateway`);
+  (deps.restart ?? scheduleGatewayRestart)();
+  return true;
+}
+
 /** Live gateway pid. When the stack starts, s6 launches the gateway alongside the api: wait for it up to a minute. */
 async function gatewayPid() {
   for (let i = 0; i < 60; i++) {
@@ -230,6 +251,10 @@ export async function createProfile(profile: string, description: string) {
   await shareMcpTokens(profile).catch((err) => console.error("mcp tokens", err));
   // Skills written by the bots and shared with all of them.
   await (await import("./skill-requests")).shareSkillsWith(profile).catch((err) => console.error("shared skills", err));
+  // The gateway may have started serving the profile before its plugins were linked above (the
+  // clone is served as soon as it exists): it then lacks them all until it restarts. agora_code
+  // is linked last, so its toolset stands for every plugin of the profile.
+  if (linked) await reloadPluginsIfMissing(profile, code.CODE_TOOLSET);
 }
 
 /** Profiles being set up without anyone waiting (POST /agents): a turn of theirs waits for it (profileReady). */
