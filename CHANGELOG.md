@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.92.0 — 2026-12-02
+
+### Features
+- **vault**: personal vaults shared item by item, bots open by default (#210)
+- **bots**: @mention a bot from a direct conversation, recent agents in the sidebar (#209)
+
 ## v0.91.1 — 2026-12-02
 
 ### Fixes
