@@ -17,7 +17,7 @@ import { renderEvent, type ConversationEvent } from "@agora/core";
 import { and, eq, gt, isNotNull, isNull, or } from "drizzle-orm";
 import { z } from "zod";
 import { MAX_FILE, storeAttachment } from "./attachments";
-import { enqueueTurn } from "./bot-runner";
+import { enqueueTurn, onConversationIdle } from "./bot-runner";
 import { accessibleAgentIds } from "./conversations";
 import { db, schema } from "./db";
 import { env } from "./env";
@@ -153,6 +153,77 @@ export async function sendImessage(chatGuid: string, text: string) {
   if (!res.ok) throw new Error(`imessage: bridge answered ${res.status} to a send`);
 }
 
+/* ---------- Typing and read receipts (the bridge's Private API) ---------- */
+
+/** How long the answer to « is the Private API on? » is kept. */
+const PRIVATE_API_CHECK_MS = 60_000;
+/** While the bot works, the « … » is sent again this often, so that the phone doesn't drop it. */
+const TYPING_REFRESH_MS = 30_000;
+/** A turn that never ends doesn't leave the « … » on forever. */
+const TYPING_MAX_MS = 15 * 60_000;
+
+const privateApi = { on: false, checkedAt: 0 };
+
+/**
+ * Typing and read receipts need the bridge's Private API (SIP off on the Mac, its helper loaded in
+ * Messages). Without it, or with the helper gone after a macOS update, both are skipped and replies
+ * still go out through AppleScript.
+ */
+async function privateApiOn() {
+  if (Date.now() - privateApi.checkedAt < PRIVATE_API_CHECK_MS) return privateApi.on;
+  privateApi.checkedAt = Date.now();
+  try {
+    const res = await bridgeFetch("api/v1/server/info", { signal: AbortSignal.timeout(5_000) });
+    const info = res.ok ? ((await res.json()) as { data?: { private_api?: boolean; helper_connected?: boolean } }).data : undefined;
+    privateApi.on = !!(info?.private_api && info.helper_connected);
+  } catch {
+    privateApi.on = false;
+  }
+  return privateApi.on;
+}
+
+/** « … » on or off, or the chat marked read. Best effort: the conversation goes on without it. */
+async function chatSignal(chatGuid: string, action: "typing" | "read", method: "POST" | "DELETE") {
+  try {
+    if (!(await privateApiOn())) return;
+    const res = await bridgeFetch(`api/v1/chat/${encodeURIComponent(chatGuid)}/${action}`, { method, signal: AbortSignal.timeout(10_000) });
+    if (!res.ok) console.error(`imessage: bridge answered ${res.status} to ${action}`);
+  } catch (err) {
+    console.error("imessage:", action, err instanceof Error ? err.message : err);
+  }
+}
+
+/** Chats showing « … », by conversation. */
+const typing = new Map<string, { chatGuid: string; timer: ReturnType<typeof setInterval>; until: number }>();
+
+/** The bot got the message: « … » on the phone until its reply, or until it stops working. */
+function startTyping(conversationId: string, chatGuid: string) {
+  const current = typing.get(conversationId);
+  if (current?.chatGuid === chatGuid) {
+    current.until = Date.now() + TYPING_MAX_MS;
+    return;
+  }
+  if (current) stopTyping(conversationId);
+  const entry = {
+    chatGuid,
+    until: Date.now() + TYPING_MAX_MS,
+    timer: setInterval(() => {
+      if (Date.now() > entry.until) stopTyping(conversationId);
+      else void chatSignal(chatGuid, "typing", "POST");
+    }, TYPING_REFRESH_MS),
+  };
+  typing.set(conversationId, entry);
+  void chatSignal(chatGuid, "typing", "POST");
+}
+
+function stopTyping(conversationId: string) {
+  const entry = typing.get(conversationId);
+  if (!entry) return Promise.resolve();
+  clearInterval(entry.timer);
+  typing.delete(conversationId);
+  return chatSignal(entry.chatGuid, "typing", "DELETE");
+}
+
 async function downloadAttachment(guid: string) {
   const res = await bridgeFetch(`api/v1/attachment/${encodeURIComponent(guid)}/download`, { signal: AbortSignal.timeout(120_000) });
   if (!res.ok) throw new Error(`imessage: bridge answered ${res.status} to an attachment`);
@@ -228,6 +299,8 @@ const saveCursor = (at: number) =>
  */
 export function startImessagePolling() {
   if (!imessageEnabled()) return;
+  // A turn can end without a reply (a bot that chose to stay silent): the « … » stops all the same.
+  onConversationIdle((conversationId) => void stopTyping(conversationId));
   let busy = false;
   setInterval(() => {
     if (busy) return;
@@ -278,6 +351,7 @@ async function handleMessage(m: Incoming) {
     .where(and(eq(imessageLink.handle, handle), isNotNull(imessageLink.linkedAt)));
   if (!link) return linkOrExplain(handle, chatGuid, text);
   if (link.user.banned) return;
+  void chatSignal(chatGuid, "read", "POST");
   const locale = await userLocale(link.user.locale);
   const t = tr(messages, locale);
   if (link.link.chatGuid !== chatGuid) await db.update(imessageLink).set({ chatGuid }).where(eq(imessageLink.userId, link.user.id));
@@ -320,6 +394,7 @@ async function handleMessage(m: Incoming) {
     .set({ lastReadAt: new Date() })
     .where(and(eq(conversationMember.conversationId, target.conversationId), eq(conversationMember.userId, link.user.id)));
   enqueueTurn({ conversationId: target.conversationId, agentId: target.bot.id, triggerId: msg.id, requestedBy: link.user.id, chain: newChain() });
+  startTyping(target.conversationId, chatGuid);
 }
 
 /** An address not linked yet: a code links it, anything else gets told how (once a day). */
@@ -417,6 +492,7 @@ export async function relayToImessage(m: Posted) {
       renderEvent(failure, locale) + (failure.type === "bot.failed" ? ` ${tr(messages, locale).retry}` : "")
     : imessageReply(m.text, m.data as Record<string, unknown> | null, link, tr(messages, locale).more);
   if (!text) return false;
+  await stopTyping(m.conversationId);
   await sendImessage(row.chatGuid, text);
   return true;
 }
