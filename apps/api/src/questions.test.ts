@@ -13,6 +13,13 @@ describe("questions block", () => {
     expect(label.endsWith("…")).toBe(true);
   });
 
+  test("a missing comma between two objects and a trailing comma are forgiven", () => {
+    const body = '{"questions": [{"label": "Staging", "type": "single", "options": [{"label": "Éteindre"} {"label": "Laisser allumé"},]}]}';
+    const r = parseReply(`Choisis.\n\n\`\`\`questions\n${body}\n\`\`\``);
+    expect(r.text).toBe("Choisis.");
+    expect(r.questions!.questions[0]!.options.map((o) => o.label)).toEqual(["Éteindre", "Laisser allumé"]);
+  });
+
   test("string options, aliases and extra questions are accepted", () => {
     const questions = Array.from({ length: 10 }, (_, i) => ({ question: `Q${i}`, multiSelect: true, options: ["a", "b"] }));
     const r = parseReply(block({ questions }));

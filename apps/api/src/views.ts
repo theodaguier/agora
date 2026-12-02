@@ -13,12 +13,14 @@ import { z } from "zod";
 const str = (max = 300) => z.string().trim().max(max);
 const opt = (max = 300) => str(max).optional();
 const url = z.string().url().max(2000).optional();
-const people = z.array(str(200)).max(50);
+/** Models often write one recipient as a plain string ("to": "a@b.fr", or "a@b.fr, c@d.fr"): read as a list. */
+const people = (min = 0) =>
+  z.preprocess((v) => (typeof v === "string" ? v.split(/[,;\n]/).map((s) => s.trim()).filter(Boolean) : v), z.array(str(200)).min(min).max(50));
 const id = opt(200);
 
 const items = {
   mail: z.object({ id, from: str(200), subject: str(300), snippet: opt(500), date: opt(40), unread: z.boolean().optional(), url }),
-  calendar: z.object({ id, title: str(300), start: str(40), end: opt(40), allDay: z.boolean().optional(), location: opt(300), attendees: people.optional(), url }),
+  calendar: z.object({ id, title: str(300), start: str(40), end: opt(40), allDay: z.boolean().optional(), location: opt(300), attendees: people().optional(), url }),
   chat: z.object({ id, author: str(200), channel: opt(200), text: str(2000), date: opt(40), url }),
   tasks: z.object({ id, title: str(300), status: opt(60), assignee: opt(200), due: opt(40), url }),
   files: z.object({ id, name: str(300), mimeType: opt(120), modified: opt(40), size: z.number().nonnegative().optional(), url }),
@@ -30,8 +32,8 @@ const items = {
 } satisfies Record<IntegrationType, z.ZodType>;
 
 const drafts = {
-  mail: z.object({ to: people.min(1), cc: people.optional(), subject: str(300), body: str(20_000) }),
-  calendar: z.object({ title: str(300), start: str(40), end: opt(40), location: opt(300), attendees: people.optional(), description: opt(5000) }),
+  mail: z.object({ to: people(1), cc: people().optional(), subject: str(300), body: str(20_000) }),
+  calendar: z.object({ title: str(300), start: str(40), end: opt(40), location: opt(300), attendees: people().optional(), description: opt(5000) }),
   chat: z.object({ channel: str(200), text: str(5000) }),
   tasks: z.object({ title: str(300), description: opt(5000), assignee: opt(200), due: opt(40), project: opt(200) }),
 } satisfies Record<DraftType, z.ZodType>;
@@ -86,7 +88,7 @@ function parseBody(raw: unknown): ViewBlock | null {
   if (kind === "message") {
     if (type !== "mail") return null;
     const parsed = z
-      .object({ title, message: z.object({ from: str(200), to: people.optional(), subject: str(300), date: opt(40), body: str(50_000), url }) })
+      .object({ title, message: z.object({ from: str(200), to: people().optional(), subject: str(300), date: opt(40), body: str(50_000), url }) })
       .safeParse(r);
     return parsed.success ? { type, kind, ...parsed.data } : null;
   }

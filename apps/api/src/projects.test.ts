@@ -14,6 +14,12 @@ describe("project blocks", () => {
     expect(r.projectContext).toEqual({ context: "## Règles\n- AA partout", summary: "contraste AA" });
   });
 
+  test("a summary too long is cut, the context kept", () => {
+    const r = parseReply(`Noté.\n\n\`\`\`project-context\n${JSON.stringify({ context: "Contexte", summary: "x".repeat(137) })}\n\`\`\``);
+    expect(r.text).toBe("Noté.");
+    expect(r.projectContext).toEqual({ context: "Contexte", summary: "x".repeat(120) });
+  });
+
   test("an empty name stays in the text", () => {
     const r = parseReply('Ok.\n\n```discussion-title\n{"title": ""}\n```');
     expect(r.discussionTitle).toBeUndefined();

@@ -153,6 +153,22 @@ const BLOCK = /```(choices|bot-profile|bot-name|mcp-request|questions|skill-requ
 /** ```task-list``` / ```routine-list```: tasks or routines the bot shows as a card (ids from its context). */
 const listBlockSchema = z.object({ ids: z.array(z.string().trim().min(1).max(64)).min(1).max(20) });
 
+/**
+ * A block's JSON, forgiving the slips models make in long blocks: a missing comma between two
+ * objects or arrays (`} {`), a trailing comma. Undefined when it still isn't JSON.
+ */
+export function looseJson(body: string): unknown {
+  try {
+    return JSON.parse(body);
+  } catch {
+    try {
+      return JSON.parse(body.replace(/([}\]])(\s*)(?=[{[])/g, "$1,$2").replace(/,(\s*[}\]])/g, "$1"));
+    } catch {
+      return undefined;
+    }
+  }
+}
+
 /** Separates the displayed text from the structured blocks emitted by the bot. */
 export function parseReply(reply: string) {
   let choices: Choices | undefined;
@@ -181,12 +197,8 @@ export function parseReply(reply: string) {
       skillCreate = parsed;
       return "";
     }
-    let json: unknown;
-    try {
-      json = JSON.parse(body);
-    } catch {
-      return raw;
-    }
+    const json = looseJson(body);
+    if (json === undefined) return raw;
     if (kind === "view") {
       const parsed = parseViews(json);
       if (!parsed.length) return raw;
