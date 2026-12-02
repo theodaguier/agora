@@ -156,7 +156,7 @@ export const setup = new Hono<AppEnv>()
     const body = z.object({ slug: z.string().regex(/^[\w.-]{1,60}$/), apiKey: z.string().trim().min(8).max(500) }).safeParse(await c.req.json());
     if (!body.success) return c.json({ error: tr(messages).invalidKey }, 400);
     // No agent yet: nothing to restart.
-    return c.json({ ok: true, ...(await saveProviderKey(body.data.slug, body.data.apiKey, { restart: false })) });
+    return c.json({ ok: true, ...(await saveProviderKey(body.data.slug, body.data.apiKey, { restart: false, owner: c.get("user") })) });
   })
 
   .post("/model", async (c) => {

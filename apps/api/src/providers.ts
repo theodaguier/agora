@@ -61,16 +61,16 @@ const agentIds = async () => (await db.select({ id: schema.agent.id }).from(sche
 /**
  * Checks the key with the provider, then gives it to the instance and every agent.
  * `restart`: agents only read their .env when the gateway starts (not needed in the
- * wizard, which has no agent yet).
+ * wizard, which has no agent yet). The key is `owner`'s, shared: the whole organization's bots run on it.
  */
-export async function saveProviderKey(slug: string, apiKey: string, opts: { restart: boolean }) {
+export async function saveProviderKey(slug: string, apiKey: string, opts: { restart: boolean; owner: { id: string } }) {
   const provider = await keyProvider(slug);
   const check = await dashboard<{ ok: boolean; reachable: boolean; message?: string }>("/api/providers/validate", {
     method: "POST",
     body: JSON.stringify({ key: provider.keyEnv, value: apiKey }),
   });
   if (!check.ok && check.reachable) throw new HermesError(check.message || tr(messages).keyRejected, 400);
-  await saveSecret(provider.keyEnv, { value: apiKey, agentIds: await agentIds() });
+  await saveSecret(opts.owner, provider.keyEnv, { value: apiKey, agentIds: await agentIds(), shared: true });
   if (opts.restart) await restartGateway();
 
   const refreshed = (await providerList()).providers.find((p) => p.slug === slug);
@@ -80,7 +80,7 @@ export async function saveProviderKey(slug: string, apiKey: string, opts: { rest
 /** Removes the key from the instance and every agent. */
 export async function removeProviderKey(slug: string) {
   const provider = await keyProvider(slug);
-  await deleteSecret(provider.keyEnv);
+  await deleteSecret(null, provider.keyEnv);
   await restartGateway();
 }
 

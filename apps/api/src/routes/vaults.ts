@@ -12,14 +12,13 @@ import {
   botRequestStatus,
   botSearch,
   createItem,
-  createSharedVault,
   decideVaultRequest,
   deleteItem,
-  deleteVault,
   getVaultRequest,
   itemInput,
   itemPatch,
   listItems,
+  listSharedItems,
   listVaults,
   loginAnswer,
   requestLogin,
@@ -27,7 +26,6 @@ import {
   updateItem,
   updateVault,
   VaultError,
-  vaultInput,
   vaultPatch,
   vaultTurn,
 } from "../vaults";
@@ -67,20 +65,12 @@ export const vaults = new Hono<AppEnv>()
   .post("/requests/:requestId/deny", async (c) => c.json(await decideVaultRequest(c.get("user"), c.req.param("requestId"), false)))
 
   .get("/", async (c) => c.json(await listVaults(c.get("user").id)))
-  .post("/", async (c) => {
-    const body = await parse(c, vaultInput);
-    if (!body) return invalid(c);
-    return c.json(await createSharedVault(c.get("user"), body), 201);
-  })
+  /** What colleagues shared with the organization, without its secrets. */
+  .get("/shared-items", async (c) => c.json(await listSharedItems(c.get("user").id)))
   .patch("/:id", async (c) => {
     const body = await parse(c, vaultPatch);
     if (!body) return invalid(c);
-    const next = await updateVault(c.get("user"), c.req.param("id"), body);
-    return next ? c.json(next) : c.body(null, 204);
-  })
-  .delete("/:id", async (c) => {
-    await deleteVault(c.get("user"), c.req.param("id"));
-    return c.body(null, 204);
+    return c.json(await updateVault(c.get("user"), c.req.param("id"), body));
   })
 
   .get("/:id/items", async (c) => c.json(await listItems(c.get("user").id, c.req.param("id"))))

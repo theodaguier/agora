@@ -8,9 +8,10 @@ import { PaneGroup, paneRow, RowText } from "@/components/TwoPane";
 import { IdentityHeader, SettingsCard, SettingsItem, SettingsPage } from "@/components/settings/parts";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { AgentTargets } from "@/components/marketplace/AgentTargets";
-import { Field, FieldDescription, FieldGroup } from "@/components/ui/field";
+import { Field, FieldContent, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
 import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { api, type AdminAgent } from "@/lib/api";
 import { adminAgentsQuery } from "@/lib/queries";
@@ -18,7 +19,8 @@ import { defineMessages, useT } from "@/i18n";
 import { common } from "@agora/core/i18n";
 import { ErrorText, LoadError, Loading, useRestartNeeded } from "./ui";
 
-type Secret = { key: string; preview: string | null; description: string; instance: boolean; agents: string[] };
+/** `mine`: the viewer's own; otherwise a colleague's shared secret (`owner`), its value never sent. */
+type Secret = { key: string; preview: string | null; description: string; instance: boolean; agents: string[]; mine: boolean; shared: boolean; owner?: { id: string; name: string } };
 
 const vaultQuery = { queryKey: ["hermes", "vault"], queryFn: () => api<Secret[]>("/admin/hermes/vault") };
 
@@ -59,7 +61,12 @@ const messages = defineMessages({
     allOff: "Remove from all agents",
     list: "List",
     developer: "Developer",
-    devHelp: "The instance's secrets as plain text, values in clear. New names go to every agent, a line you delete is removed everywhere.",
+    devHelp: "Your secrets as plain text, values in clear. New names go to every agent, a line you delete is removed everywhere. Colleagues' secrets aren't here.",
+    share: "Share with the organization",
+    shareHint: "The other admins see it exists and give it to their bots, never seeing its value.",
+    shared: "shared",
+    sharedBy: (name: string) => `Shared by ${name}`,
+    theirsText: (name: string) => `Only ${name} sees its value and can change or delete it. You choose which agents get it.`,
     devLabel: "Instance .env",
     reset: "Reset",
     unchanged: "No changes.",
@@ -101,7 +108,12 @@ const messages = defineMessages({
     allOff: "Retirer à tous les agents",
     list: "Liste",
     developer: "Développeur",
-    devHelp: "Les secrets de l'instance en texte brut, valeurs en clair. Un nouveau nom va à tous les agents, une ligne supprimée est retirée partout.",
+    devHelp: "Tes secrets en texte brut, valeurs en clair. Un nouveau nom va à tous les agents, une ligne supprimée est retirée partout. Ceux de tes collègues n'y sont pas.",
+    share: "Partager avec l'organisation",
+    shareHint: "Les autres admins voient qu'il existe et le donnent à leurs bots, sans jamais voir sa valeur.",
+    shared: "partagé",
+    sharedBy: (name: string) => `Partagé par ${name}`,
+    theirsText: (name: string) => `Seul·e ${name} voit sa valeur, la modifie ou le supprime. Tu choisis les agents qui le reçoivent.`,
     devLabel: ".env de l'instance",
     reset: "Réinitialiser",
     unchanged: "Aucun changement.",
@@ -143,7 +155,7 @@ export function TechnicalSecretsGroup({ selected, onSelect }: { selected: string
             <RowIcon>
               <KeyIcon />
             </RowIcon>
-            <RowText title={<span className="font-mono text-xs">{s.key}</span>} preview={[s.preview, summary(s)].filter(Boolean).join(", ")} />
+            <RowText title={<span className="font-mono text-xs">{s.key}</span>} preview={[s.mine ? s.preview : s.owner?.name, s.mine && s.shared && t.shared, summary(s)].filter(Boolean).join(", ")} />
           </button>
         ))
       )}
@@ -224,11 +236,13 @@ function SecretPane({
     return agents.filter((a) => !isMain(a) && (granted ? granted.has(a.id) : true)).map((a) => a.id);
   };
   const [picked, setPicked] = useState(initialPicked);
+  const theirs = secret && !secret.mine ? secret.owner : undefined;
+  const [shared, setShared] = useState(secret?.shared ?? false);
   const save = useMutation({
     mutationFn: () =>
       api(`/admin/hermes/vault/${encodeURIComponent(key)}`, {
         method: "PUT",
-        body: JSON.stringify({ ...(value && { value }), agentIds: picked }),
+        body: JSON.stringify({ ...(value && { value }), agentIds: picked, ...(!theirs && { shared }) }),
       }),
     onSuccess: async () => {
       flagRestart();
@@ -250,7 +264,7 @@ function SecretPane({
 
   const nameError = key && !KEY.test(key) ? t.nameInvalid : !secret && taken(key) ? t.nameTaken : null;
   const valid = !!key && !nameError && (secret ? true : !!value);
-  const dirty = !secret || !!value || picked.join() !== initialPicked().join();
+  const dirty = !secret || !!value || picked.join() !== initialPicked().join() || shared !== secret.shared;
 
   return (
     <SettingsPage>
@@ -261,7 +275,7 @@ function SecretPane({
           </span>
         }
         name={secret ? <span className="font-mono">{secret.key}</span> : t.newTitle}
-        line={t.dialogText}
+        line={theirs ? t.sharedBy(theirs.name) : t.dialogText}
       />
       <form
         onSubmit={(e) => {
@@ -298,27 +312,30 @@ function SecretPane({
                   <FieldDescription>{nameError ?? t.nameHelp}</FieldDescription>
                 </Field>
               )}
-              <Field>
-                <FormLabel htmlFor="vault-value" required={!secret}>
-                  {secret ? t.newValue : t.value}
-                </FormLabel>
-                <InputGroup>
-                  <InputGroupInput
-                    id="vault-value"
-                    type={shown ? "text" : "password"}
-                    autoComplete="new-password"
-                    spellCheck={false}
-                    value={value}
-                    onChange={(e) => setValue(e.target.value)}
-                  />
-                  <InputGroupAddon align="inline-end">
-                    <InputGroupButton size="sm" onClick={() => setShown((s) => !s)}>
-                      {shown ? t.hide : t.show}
-                    </InputGroupButton>
-                  </InputGroupAddon>
-                </InputGroup>
-                {secret?.preview && <FieldDescription>{t.keepValue(secret.preview)}</FieldDescription>}
-              </Field>
+              {theirs && <FieldDescription>{t.theirsText(theirs.name)}</FieldDescription>}
+              {!theirs && (
+                <Field>
+                  <FormLabel htmlFor="vault-value" required={!secret}>
+                    {secret ? t.newValue : t.value}
+                  </FormLabel>
+                  <InputGroup>
+                    <InputGroupInput
+                      id="vault-value"
+                      type={shown ? "text" : "password"}
+                      autoComplete="new-password"
+                      spellCheck={false}
+                      value={value}
+                      onChange={(e) => setValue(e.target.value)}
+                    />
+                    <InputGroupAddon align="inline-end">
+                      <InputGroupButton size="sm" onClick={() => setShown((s) => !s)}>
+                        {shown ? t.hide : t.show}
+                      </InputGroupButton>
+                    </InputGroupAddon>
+                  </InputGroup>
+                  {secret?.preview && <FieldDescription>{t.keepValue(secret.preview)}</FieldDescription>}
+                </Field>
+              )}
               {agents.length > 0 && (
                 <AgentTargets
                   legend={t.agents}
@@ -328,6 +345,15 @@ function SecretPane({
                   locked={agents.filter(isMain).map((a) => a.id)}
                   lockedLabel={t.main}
                 />
+              )}
+              {!theirs && (
+                <Field orientation="horizontal">
+                  <FieldContent>
+                    <FieldLabel htmlFor="vault-shared">{t.share}</FieldLabel>
+                    <FieldDescription>{t.shareHint}</FieldDescription>
+                  </FieldContent>
+                  <Switch id="vault-shared" checked={shared} onCheckedChange={setShared} />
+                </Field>
               )}
               <ErrorText error={save.error} />
             </FieldGroup>
@@ -346,7 +372,7 @@ function SecretPane({
           )}
         </Card>
       </form>
-      {secret && (
+      {secret && !theirs && (
         <SettingsCard>
           <SettingsItem
             label={c.delete}

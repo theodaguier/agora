@@ -65,7 +65,7 @@ const t = defineMessages({
     creating: "Declaring…",
     installing: "Installing…",
     authorizing: "Waiting for the authorization…",
-    enabling: (name?: string) => `Enabling for ${name}…`,
+    disabling: (name?: string) => `Removing from ${name}…`,
     add: "Add the connector",
     done: "Done",
     installed: (n: number) => `Connector added, ${n} tool${n > 1 ? "s" : ""} available. Restart Hermes (banner above) so agents load it.`,
@@ -107,7 +107,7 @@ const t = defineMessages({
     creating: "Déclaration…",
     installing: "Installation…",
     authorizing: "En attente de l'autorisation…",
-    enabling: (name?: string) => `Activation pour ${name}…`,
+    disabling: (name?: string) => `Retrait pour ${name}…`,
     add: "Ajouter le connecteur",
     done: "Terminé",
     installed: (n: number) =>
@@ -164,7 +164,11 @@ function CustomConnector() {
   const [args, setArgs] = useState("");
   const [env, setEnv] = useState<EnvRow[]>([]);
   const [docs, setDocs] = useState("");
-  const [targets, setTargets] = useState<string[]>([]);
+  // Every bot gets it (mcp-requests.ts finish), unless unticked here.
+  const [excluded, setExcluded] = useState<string[]>([]);
+  const choosable = agents.filter((a) => a.hermesProfile !== "default");
+  const targets = choosable.filter((a) => !excluded.includes(a.id)).map((a) => a.id);
+  const setTargets = (ids: string[]) => setExcluded(choosable.filter((a) => !ids.includes(a.id)).map((a) => a.id));
   const [progress, setProgress] = useState<string | null>(null);
   const [client, setClient] = useState(EMPTY_OAUTH_CLIENT);
   // Declared but not installed yet (the connection failed): a new attempt reuses it.
@@ -216,9 +220,9 @@ function CustomConnector() {
           ...(req.auth === "header" && { bearer_token: token.trim() }),
         });
       }
-      for (const id of targets) {
-        setProgress(t.enabling(agentName.get(id)));
-        await api(`/admin/hermes/agents/${id}/mcp/${req.name}`, { method: "PUT", body: JSON.stringify({ enabled: true }) });
+      for (const id of excluded) {
+        setProgress(t.disabling(agentName.get(id)));
+        await api(`/admin/hermes/agents/${id}/mcp/${req.name}`, { method: "PUT", body: JSON.stringify({ enabled: false }) });
       }
       flagRestart();
       return api<McpRequest>(`/mcp-requests/${req.id}`);

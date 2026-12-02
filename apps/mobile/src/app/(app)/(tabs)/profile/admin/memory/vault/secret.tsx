@@ -5,7 +5,7 @@ import { ControlField, LinkButton, ListGroup, Typography } from "heroui-native";
 import { View } from "react-native";
 import { useState } from "react";
 import { AgentAvatar } from "@/components/agent-avatar";
-import { AdminGate, FormField, FormInput, SettingsScroll, Intro, LoadingRows, SecretInput, Section, useAdminToast } from "@/components/admin/ui";
+import { AdminGate, FormField, FormInput, SettingsScroll, Intro, LoadingRows, SecretInput, Section, SwitchRow, useAdminToast } from "@/components/admin/ui";
 import { adminAgentsQuery, isDefaultProfile, type AdminAgent } from "@/lib/agents-admin";
 import { api } from "@/lib/api";
 import { defineMessages, tr } from "@/lib/i18n";
@@ -35,6 +35,9 @@ const t = defineMessages({
     main: "Always included",
     allOn: "Give to all agents",
     allOff: "Remove from all agents",
+    share: "Share with the organization",
+    shareHint: "The other admins see it exists and give it to their bots, never seeing its value.",
+    theirsText: (name: string) => `Shared by ${name}. Only they see its value and can change or delete it. You choose which agents get it.`,
   },
   fr: {
     newTitle: "Nouveau credential",
@@ -54,6 +57,9 @@ const t = defineMessages({
     main: "Toujours inclus",
     allOn: "Donner à tous les agents",
     allOff: "Retirer à tous les agents",
+    share: "Partager avec l'organisation",
+    shareHint: "Les autres admins voient qu'il existe et le donnent à leurs bots, sans jamais voir sa valeur.",
+    theirsText: (name: string) => `Partagé par ${name}. Seul·e cette personne voit sa valeur, la modifie ou le supprime. Tu choisis les agents qui le reçoivent.`,
   },
 });
 
@@ -89,11 +95,13 @@ function SecretForm({ secret, taken, agents }: { secret?: Secret; taken: (key: s
     const granted = new Set(secret?.agents);
     return agents.filter((a) => !isDefaultProfile(a) && (!secret || granted.has(a.id))).map((a) => a.id);
   });
+  const theirs = secret && !secret.mine ? secret.owner : undefined;
+  const [shared, setShared] = useState(secret?.shared ?? false);
   const save = useMutation({
     mutationFn: () =>
       api(`/admin/hermes/vault/${encodeURIComponent(key)}`, {
         method: "PUT",
-        body: JSON.stringify({ ...(value && { value }), agentIds: picked }),
+        body: JSON.stringify({ ...(value && { value }), agentIds: picked, ...(!theirs && { shared }) }),
       }),
     onSuccess: async () => {
       await qc.invalidateQueries({ queryKey: vaultQuery.queryKey });
@@ -130,7 +138,7 @@ function SecretForm({ secret, taken, agents }: { secret?: Secret; taken: (key: s
         <Stack.Toolbar.Button icon={headerIcon.check} iconRenderingMode="template" accessibilityLabel={save.isPending ? c.saving : c.save} disabled={!valid || save.isPending} variant="prominent" onPress={withTap(() => save.mutate())} />
       </Stack.Toolbar>
       <SettingsScroll>
-        <Intro>{t.dialogText}</Intro>
+        <Intro>{theirs ? t.theirsText(theirs.name) : t.dialogText}</Intro>
         {!secret && (
           <FormField label={t.name} required invalid={!!nameError} error={nameError} help={t.nameHelp}>
             <FormInput
@@ -143,9 +151,16 @@ function SecretForm({ secret, taken, agents }: { secret?: Secret; taken: (key: s
             />
           </FormField>
         )}
-        <FormField label={secret ? t.newValue : t.value} required={!secret} help={secret?.preview ? t.keepValue(secret.preview) : undefined}>
-          <SecretInput value={value} onChangeText={setValue} autoFocus={!!secret} showLabel={t.show} hideLabel={t.hide} />
-        </FormField>
+        {!theirs && (
+          <FormField label={secret ? t.newValue : t.value} required={!secret} help={secret?.preview ? t.keepValue(secret.preview) : undefined}>
+            <SecretInput value={value} onChangeText={setValue} autoFocus={!!secret} showLabel={t.show} hideLabel={t.hide} />
+          </FormField>
+        )}
+        {!theirs && (
+          <Section footer={t.shareHint}>
+            <SwitchRow title={t.share} value={shared} onChange={setShared} />
+          </Section>
+        )}
 
         {agents.length > 0 && (
           <Section

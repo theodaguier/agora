@@ -80,7 +80,7 @@ const messages = defineMessages({
     creating: "Declaring…",
     installing: "Testing the connection…",
     authorizing: "Waiting for your sign-in…",
-    enabling: (name?: string) => `Enabling for ${name}…`,
+    disabling: (name?: string) => `Removing from ${name}…`,
     add: "Add the connector",
     failed: "The connector couldn't be added",
     done: "Done",
@@ -127,7 +127,7 @@ const messages = defineMessages({
     creating: "Déclaration…",
     installing: "Test de la connexion…",
     authorizing: "En attente de ta connexion…",
-    enabling: (name?: string) => `Activation pour ${name}…`,
+    disabling: (name?: string) => `Retrait pour ${name}…`,
     add: "Ajouter le connecteur",
     failed: "Le connecteur n'a pas pu être ajouté",
     done: "Terminé",
@@ -257,7 +257,11 @@ export function CustomConnectorSheet({ onDone }: { onDone: () => void }) {
   const [env, setEnv] = useState<Row[]>([]);
   const [description, setDescription] = useState("");
   const [docs, setDocs] = useState("");
-  const [targets, setTargets] = useState<string[]>([]);
+  // Every bot gets it (mcp-requests.ts finish), unless unticked here.
+  const [excluded, setExcluded] = useState<string[]>([]);
+  const choosable = agents.filter((a) => a.hermesProfile !== "default");
+  const targets = choosable.filter((a) => !excluded.includes(a.id)).map((a) => a.id);
+  const setTargets = (ids: string[]) => setExcluded(choosable.filter((a) => !ids.includes(a.id)).map((a) => a.id));
   const [client, setClient] = useState({ client_id: "", client_secret: "", scope: "" });
   const [progress, setProgress] = useState<string | null>(null);
   // Declared but not installed yet (the connection failed): reused only while the declaration is the same.
@@ -306,9 +310,9 @@ export function CustomConnectorSheet({ onDone }: { onDone: () => void }) {
           ...(auth === "headers" && { headers: Object.fromEntries(headers.filter((h) => h.name).map((h) => [h.name, h.value])) }),
         });
       }
-      for (const id of targets) {
-        setProgress(t.enabling(agentNames.get(id)));
-        await api(`/admin/hermes/agents/${id}/mcp/${req.name}`, { method: "PUT", body: JSON.stringify({ enabled: true }) });
+      for (const id of excluded) {
+        setProgress(t.disabling(agentNames.get(id)));
+        await api(`/admin/hermes/agents/${id}/mcp/${req.name}`, { method: "PUT", body: JSON.stringify({ enabled: false }) });
       }
       flagRestart();
       return api<McpRequest>(`/mcp-requests/${req.id}`);

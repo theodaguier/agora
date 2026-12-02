@@ -244,7 +244,7 @@ export const commandsQuery = (conversationId: string) =>
     staleTime: 60_000,
   });
 
-/** Your vaults (Coffre-fort): the personal one first, then the shared ones you're a member of. */
+/** Your vault (Coffre-fort), as a list of one. */
 export const vaultsQuery = queryOptions({
   queryKey: ["vaults"],
   queryFn: () => api<VaultSummary[]>("/vaults"),
@@ -256,6 +256,12 @@ export const vaultItemsQuery = (vaultId: string) =>
     queryKey: ["vaults", vaultId, "items"],
     queryFn: () => api<VaultItem[]>(`/vaults/${encodeURIComponent(vaultId)}/items`),
   });
+
+/** Items colleagues shared with the organization, without their secrets. */
+export const sharedVaultItemsQuery = queryOptions({
+  queryKey: ["vaults", "shared-items"],
+  queryFn: () => api<VaultItem[]>("/vaults/shared-items"),
+});
 
 /** An item's secrets, fetched for Afficher / Copier: never kept in the cache once nothing shows them. */
 export const vaultSecretQuery = (vaultId: string, itemId: string) =>

@@ -4,16 +4,16 @@ import { useState } from "react";
 import { VAULT_ITEM_KINDS, type VaultItem, type VaultItemKind, type VaultSummary } from "@agora/core";
 import { LoadError, Loading } from "@/components/admin/ui";
 import { SECRET_NEW, TechnicalSecretPane, TechnicalSecretsGroup, technicalSecrets } from "@/components/admin/Vault";
-import { FinanceIntegrationIcon, KeyIcon, LockIcon, PlusIcon, SearchIcon, SettingsIcon, UserIcon, UsersIcon, type IconComponent } from "@/components/icons";
+import { FinanceIntegrationIcon, KeyIcon, LockIcon, PlusIcon, SearchIcon, SettingsIcon, UserIcon, type IconComponent } from "@/components/icons";
 import { PaneBody, PaneGroup, PaneHeader, paneRow, RowText, TwoPane } from "@/components/TwoPane";
 import { SettingsPage, useSettingsSelection } from "@/components/settings/parts";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { vaultItemsQuery, vaultsQuery } from "@/lib/queries";
+import { sharedVaultItemsQuery, vaultItemsQuery, vaultsQuery } from "@/lib/queries";
 import { defineMessages, useT } from "@/i18n";
 import { common } from "@agora/core/i18n";
 import { ItemView } from "./ItemDialog";
@@ -26,7 +26,7 @@ const messages = defineMessages({
     title: "Vault",
     add: "Add",
     settings: "Vault settings",
-    newShared: "New shared vault",
+    sharedGroup: "Shared by the organization",
     search: "Search the vault",
     filter: "Kinds of items",
     noMatch: "No item matches.",
@@ -39,7 +39,7 @@ const messages = defineMessages({
     title: "Coffre-fort",
     add: "Ajouter",
     settings: "Réglages du coffre",
-    newShared: "Nouveau coffre partagé",
+    sharedGroup: "Partagés par l'organisation",
     search: "Rechercher dans le coffre",
     filter: "Types d'éléments",
     noMatch: "Aucun élément ne correspond.",
@@ -56,17 +56,19 @@ const KIND_ICON: Record<VaultItemKind, IconComponent> = { login: KeyIcon, card: 
 
 /**
  * What `?open=` holds on this page: `item:<vault>:<item>` (`edit:` while edited), `new:<vault>:<kind>`,
- * `vault:<vault>` or `vault:new` for a vault's settings, and the technical secrets' own ids (admin/Vault).
+ * `vault:<vault>` for its settings, `shared:<item>` for a colleague's shared item, and the technical
+ * secrets' own ids (admin/Vault).
  */
 const itemId = (vaultId: string, id: string) => `item:${vaultId}:${id}`;
 const editId = (vaultId: string, id: string) => `edit:${vaultId}:${id}`;
 const newId = (vaultId: string, kind: VaultItemKind) => `new:${vaultId}:${kind}`;
 const vaultId = (id: string) => `vault:${id}`;
-const VAULT_NEW = "vault:new";
+const sharedId = (id: string) => `shared:${id}`;
 
 /**
- * Settings › Coffre-fort, Figma « Agora v3 · réglages » list pages: the person's vaults and their items
- * on the left (then, for admins, the organization's technical secrets), the selected one on the right.
+ * Settings › Coffre-fort, Figma « Agora v3 · réglages » list pages: the person's vault and its items on
+ * the left, then what colleagues shared with the organization (then, for admins, the technical secrets),
+ * the selected one on the right.
  */
 export function Safe() {
   const t = useT(messages);
@@ -80,7 +82,9 @@ export function Safe() {
   const list = vaults.data ?? [];
   const items = useQueries({ queries: list.map((v) => vaultItemsQuery(v.id)) });
   const itemsOf = (i: number) => items[i]?.data ?? [];
-  const all = list.flatMap((_, i) => itemsOf(i));
+  const sharedItems = useQuery(sharedVaultItemsQuery);
+  const theirs = sharedItems.data ?? [];
+  const all = [...list.flatMap((_, i) => itemsOf(i)), ...theirs];
   const firstItem = list.map((v, i) => itemsOf(i)[0] && itemId(v.id, itemsOf(i)[0]!.id)).find(Boolean);
   // `?open=`; the first item until another is picked.
   const { open, selected, select } = useSettingsSelection(firstItem);
@@ -100,7 +104,6 @@ export function Safe() {
       <DropdownMenuContent align="end" className="w-60">
         {list.map((v) => (
           <DropdownMenuGroup key={v.id}>
-            {list.length > 1 && <DropdownMenuLabel>{vaultName(v)}</DropdownMenuLabel>}
             {VAULT_ITEM_KINDS.map((kind) => {
               const Icon = KIND_ICON[kind];
               return (
@@ -112,16 +115,14 @@ export function Safe() {
             })}
           </DropdownMenuGroup>
         ))}
-        <DropdownMenuSeparator />
-        <DropdownMenuItem onClick={() => select(VAULT_NEW)}>
-          <UsersIcon />
-          {t.newShared}
-        </DropdownMenuItem>
         {isAdmin && (
-          <DropdownMenuItem onClick={() => select(SECRET_NEW)}>
-            <KeyIcon />
-            {ts.newTitle}
-          </DropdownMenuItem>
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onClick={() => select(SECRET_NEW)}>
+              <KeyIcon />
+              {ts.newTitle}
+            </DropdownMenuItem>
+          </>
         )}
       </DropdownMenuContent>
     </DropdownMenu>
@@ -189,17 +190,35 @@ export function Safe() {
                       );
                     })
                   )}
-                  {v.canManage && (
-                    <button type="button" aria-current={selected === vaultId(v.id) || undefined} className={paneRow(selected === vaultId(v.id), "text-muted-foreground")} onClick={() => select(vaultId(v.id))}>
-                      <span className="flex size-6 shrink-0 items-center justify-center [&_svg]:size-4">
-                        <SettingsIcon />
-                      </span>
-                      <span className="truncate">{t.settings}</span>
-                    </button>
-                  )}
+                  <button type="button" aria-current={selected === vaultId(v.id) || undefined} className={paneRow(selected === vaultId(v.id), "text-muted-foreground")} onClick={() => select(vaultId(v.id))}>
+                    <span className="flex size-6 shrink-0 items-center justify-center [&_svg]:size-4">
+                      <SettingsIcon />
+                    </span>
+                    <span className="truncate">{t.settings}</span>
+                  </button>
                 </PaneGroup>
               );
             })}
+            {theirs.length > 0 && (
+              <PaneGroup label={t.sharedGroup} count={theirs.filter(matches).length}>
+                {theirs.filter(matches).length === 0 ? (
+                  <p className="px-2 py-1 text-ui text-muted-foreground">{t.noMatch}</p>
+                ) : (
+                  theirs
+                    .filter(matches)
+                    .sort((a, b) => a.title.localeCompare(b.title))
+                    .map((item) => {
+                      const id = sharedId(item.id);
+                      return (
+                        <button key={item.id} type="button" aria-current={selected === id || undefined} className={paneRow(selected === id)} onClick={() => select(id)}>
+                          <ItemLogo item={item} className="size-6 rounded-md" />
+                          <RowText title={item.title} preview={item.owner?.name} />
+                        </button>
+                      );
+                    })
+                )}
+              </PaneGroup>
+            )}
             {isAdmin && <TechnicalSecretsGroup selected={selected} onSelect={select} />}
           </>
         )}
@@ -209,21 +228,23 @@ export function Safe() {
 
   return (
     <TwoPane list={paneList} detailOpen={!!open} onBack={() => select(undefined)}>
-      <SafeDetail key={selected ?? ""} id={selected} vaults={list} itemsOf={(id) => itemsOf(list.findIndex((v) => v.id === id))} select={select} />
+      <SafeDetail key={selected ?? ""} id={selected} vaults={list} itemsOf={(id) => itemsOf(list.findIndex((v) => v.id === id))} shared={theirs} select={select} />
     </TwoPane>
   );
 }
 
-/** The right pane: an item (shown, edited, new), a vault's settings, or a technical secret. */
+/** The right pane: an item (shown, edited, new), a colleague's shared item, the vault's settings, or a technical secret. */
 function SafeDetail({
   id,
   vaults,
   itemsOf,
+  shared,
   select,
 }: {
   id: string | undefined;
   vaults: VaultSummary[];
   itemsOf: (vaultId: string) => VaultItem[];
+  shared: VaultItem[];
   select: (id: string | undefined) => void;
 }) {
   const t = useT(messages);
@@ -263,14 +284,15 @@ function SafeDetail({
     );
   }
   if (id.startsWith("secret:")) return <TechnicalSecretPane id={id} onSelect={select} />;
-  if (id === VAULT_NEW)
-    return <VaultSettings onDone={(saved) => select(saved ? vaultId(saved.id) : undefined)} onDeleted={() => select(undefined)} onCancel={() => select(undefined)} />;
 
   const [kind, vault, rest] = id.split(":") as [string, string | undefined, string | undefined];
+  if (kind === "shared") {
+    const item = shared.find((i) => i.id === vault);
+    return item ? <ItemView vaultId={item.vaultId} item={item} onEdit={() => {}} onRemoved={() => select(undefined)} /> : null;
+  }
   if (kind === "vault") {
     const v = vaults.find((x) => x.id === vault);
-    // Saved without being a member any more (204): the vault is gone from the list.
-    return v ? <VaultSettings vault={v} onDone={(saved) => !saved && select(undefined)} onDeleted={() => select(undefined)} onCancel={() => select(undefined)} /> : null;
+    return v ? <VaultSettings vault={v} /> : null;
   }
   if (!vault || !rest || !vaults.some((v) => v.id === vault)) return null;
   if (kind === "new" && (VAULT_ITEM_KINDS as readonly string[]).includes(rest))

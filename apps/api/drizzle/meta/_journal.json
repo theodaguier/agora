@@ -386,6 +386,20 @@
       "when": 1796221870993,
       "tag": "0054_imessage",
       "breakpoints": true
+    },
+    {
+      "idx": 55,
+      "version": "7",
+      "when": 1796232814219,
+      "tag": "0055_personal_vaults",
+      "breakpoints": true
+    },
+    {
+      "idx": 56,
+      "version": "7",
+      "when": 1796232815219,
+      "tag": "0056_technical_secret_owner",
+      "breakpoints": true
     }
   ]
 }
