@@ -5,6 +5,7 @@ import { cn } from "@/lib/utils";
 import { useEvents } from "@/lib/realtime";
 import { ConfirmHost } from "@/components/ConfirmDialog";
 import { ProfileSheet } from "@/components/ProfileSheet";
+import { ImpersonationBar } from "@/components/ImpersonationBar";
 import { useSettingsFromUrl, useSettingsRequested, useSettingsTab } from "@/lib/settings";
 import { Shortcuts } from "@/components/Shortcuts";
 import { AppSidebar, SIDEBAR_WIDTH } from "@/components/Sidebar";
@@ -43,6 +44,7 @@ export function AppShell() {
       {settingsRequested && (!desktop || isSimple(user)) && <Suspense fallback={null}><Settings /></Suspense>}
       <ProfileSheet />
       <ConfirmHost />
+      <ImpersonationBar />
       <Shortcuts />
       <WhatsNew />
       {/* After WhatsNew: waits for the changelog to be closed. */}

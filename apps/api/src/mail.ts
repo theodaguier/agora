@@ -139,6 +139,60 @@ export function passwordResetMail(input: PasswordResetMailInput) {
   });
 }
 
+type ImessageMailInput = {
+  link: string;
+  code: string;
+  address: string;
+  sentBy: string;
+  expiresAt: Date;
+  orgName: string;
+  locale: "fr" | "en";
+  timezone: string;
+};
+
+const IMESSAGE_COPY = {
+  fr: {
+    subject: (org: string) => `Écris à ton assistant ${org} depuis iMessage`,
+    preheader: "Lie ton iPhone en un message.",
+    heading: "Ton assistant dans Messages",
+    intro: (i: ImessageMailInput) =>
+      `${i.sentBy} t'invite à parler à ton assistant ${i.orgName} depuis Messages sur ton iPhone. Ouvre le lien sur ton iPhone et touche « Ouvrir Messages », ou ouvre-le sur ton ordinateur et scanne le QR code : le message est prêt, il n'y a plus qu'à l'envoyer.`,
+    cta: "Lier mon iPhone",
+    fallback: "Le bouton ne s'ouvre pas ? Copie ce lien dans ton navigateur :",
+    footer: (i: ImessageMailInput, until: string) => `Ce lien est valable jusqu'au ${until}. Tu peux aussi envoyer le code ${i.code} à ${i.address} depuis Messages.`,
+    greeting: "Bonjour,",
+  },
+  en: {
+    subject: (org: string) => `Text your ${org} assistant from iMessage`,
+    preheader: "Link your iPhone with one message.",
+    heading: "Your assistant in Messages",
+    intro: (i: ImessageMailInput) =>
+      `${i.sentBy} invited you to talk to your ${i.orgName} assistant from Messages on your iPhone. Open the link on your iPhone and tap « Open Messages », or open it on your computer and scan the QR code: the message is ready, just send it.`,
+    cta: "Link my iPhone",
+    fallback: "Button not working? Paste this link into your browser:",
+    footer: (i: ImessageMailInput, until: string) => `This link is valid until ${until}. You can also send the code ${i.code} to ${i.address} from Messages.`,
+    greeting: "Hi,",
+  },
+};
+
+/** An admin sends a colleague the page that links their iPhone to iMessage (imessage.ts). */
+export function imessageLinkMail(input: ImessageMailInput) {
+  const t = IMESSAGE_COPY[input.locale];
+  return layout({
+    locale: input.locale,
+    orgName: input.orgName,
+    link: input.link,
+    subject: t.subject(input.orgName),
+    preheader: t.preheader,
+    greeting: t.greeting,
+    heading: t.heading,
+    intro: t.intro(input),
+    cta: t.cta,
+    fallback: t.fallback,
+    footer: t.footer(input, formatDay(input.expiresAt, input.locale, input.timezone)),
+  });
+}
+
 type Layout = {
   locale: "fr" | "en";
   orgName: string;

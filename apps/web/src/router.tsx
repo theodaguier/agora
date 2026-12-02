@@ -11,6 +11,7 @@ const AppShell = lazyRouteComponent(() => import("./components/AppShell"), "AppS
 const ForgotPassword = lazyRouteComponent(() => import("./screens/ForgotPassword"), "ForgotPassword");
 const Invite = lazyRouteComponent(() => import("./screens/Invite"), "Invite");
 const ResetPassword = lazyRouteComponent(() => import("./screens/ResetPassword"), "ResetPassword");
+const IMessageInvite = lazyRouteComponent(() => import("./screens/IMessageInvite"), "IMessageInvite");
 const NewChat = lazyRouteComponent(() => import("./screens/NewChat"), "NewChat");
 const Conversation = lazyRouteComponent(() => import("./screens/Conversation"), "Conversation");
 const CodeSessionRoute = lazyRouteComponent(() => import("./screens/ConversationTabs"), "CodeSessionRoute");
@@ -82,6 +83,8 @@ const inviteRoute = createRoute({ getParentRoute: () => rootRoute, path: "/invit
 /** Password recovery: public, the reset link received by email carries the token. */
 const forgotPasswordRoute = createRoute({ getParentRoute: () => rootRoute, path: "/forgot-password", component: ForgotPassword });
 const resetPasswordRoute = createRoute({ getParentRoute: () => rootRoute, path: "/reset-password/$token", component: ResetPassword });
+/** iMessage link sent by an admin: public, the address and code ride in the fragment (API imessageShareLink). */
+const imessageInviteRoute = createRoute({ getParentRoute: () => rootRoute, path: "/imessage", component: IMessageInvite });
 
 /** Two-step verification required by the organization and not yet on for this account. */
 const twoFactorRoute = createRoute({
@@ -104,8 +107,10 @@ const appRoute = createRoute({
     if (!data) throw redirect({ to: status.needed ? "/setup" : "/login" });
     // Setup started but not finished: the admin resumes the wizard.
     if (!status.completed && data.user.role === "admin") throw redirect({ to: "/setup" });
-    if (!data.user.twoFactorEnabled && (await queryClient.fetchQuery(orgQuery)).requireTwoFactor) throw redirect({ to: "/two-factor" });
-    return { user: data.user };
+    // An admin seeing the app as someone else (impersonation) already passed their own second step.
+    const impersonatedBy = data.session.impersonatedBy ?? null;
+    if (!impersonatedBy && !data.user.twoFactorEnabled && (await queryClient.fetchQuery(orgQuery)).requireTwoFactor) throw redirect({ to: "/two-factor" });
+    return { user: data.user, impersonatedBy };
   },
   component: AppShell,
 });
@@ -159,7 +164,7 @@ const memoryRoute = createRoute({
   },
   component: MemoryWindow,
 });
-const routeTree = rootRoute.addChildren([loginRoute, setupRoute, twoFactorRoute, inviteRoute, forgotPasswordRoute, resetPasswordRoute, memoryRoute, appRoute.addChildren([homeRoute, newChatRoute, tasksRoute, sessionsRoute, artifactsRoute, artifactRoute, inboxRoute, discussionsRoute, agentsRoute, projectRoute, conversationRoute, screenRoute, codeSessionRoute, previewRoute, agentRoute])]);
+const routeTree = rootRoute.addChildren([loginRoute, setupRoute, twoFactorRoute, inviteRoute, forgotPasswordRoute, resetPasswordRoute, imessageInviteRoute, memoryRoute, appRoute.addChildren([homeRoute, newChatRoute, tasksRoute, sessionsRoute, artifactsRoute, artifactRoute, inboxRoute, discussionsRoute, agentsRoute, projectRoute, conversationRoute, screenRoute, codeSessionRoute, previewRoute, agentRoute])]);
 
 export const router = createRouter({ routeTree, defaultPendingComponent: RoutePending, defaultErrorComponent: RouteError, defaultNotFoundComponent: RouteNotFound });
 

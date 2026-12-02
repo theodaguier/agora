@@ -1,4 +1,6 @@
-import { getOrg, invalidateOrg, ORG_AVATAR_ID, orgAvatarUrl, saveOrg } from "../org";
+import { getOrg, invalidateOrg, ORG_AVATAR_ID, orgAvatarUrl, saveOrg, userLocale } from "../org";
+import { imessageShareLink, imessageState, isPendingCode, newImessageCode, SHARED_CODE_TTL_MS } from "../imessage";
+import { imessageLinkMail, mailEnabled, sendMail } from "../mail";
 import { readAvatar } from "../profile";
 import { and, desc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import { UI_MODES } from "@agora/core";
@@ -256,6 +258,48 @@ export const admin = new Hono<AppEnv>()
     if (body.data.model && (await blockedModels(userId)).has(body.data.model)) return c.json({ error: "forbidden_model" }, 400);
     const [row] = await db.update(user).set({ defaultModel: body.data.model }).where(eq(user.id, userId)).returning({ id: user.id });
     return row ? c.body(null, 204) : c.json({ error: "not_found" }, 404);
+  })
+
+  /** A colleague's iMessage link (Users › member): linked or not, and to which number. */
+  .get("/users/:id/imessage", async (c) => c.json(await imessageState(c.req.param("id"))))
+
+  /**
+   * A code for a colleague to link their iPhone, valid a week, with the page to pass on
+   * (imessageShareLink). Their previous code, and one they asked for themselves, stop working.
+   */
+  .post("/users/:id/imessage/code", async (c) => {
+    const userId = c.req.param("id");
+    if (!(await imessageState(userId)).available) return c.json({ error: "not_found" }, 404);
+    const [row] = await db.select({ id: user.id }).from(user).where(eq(user.id, userId));
+    if (!row) return c.json({ error: "not_found" }, 404);
+    const code = await newImessageCode(userId, SHARED_CODE_TTL_MS);
+    return c.json({ ...code, link: imessageShareLink(code.code) });
+  })
+
+  /** Emails that page to the colleague, for the code the admin is looking at (still theirs, not expired). */
+  .post("/users/:id/imessage/mail", async (c) => {
+    const body = z.object({ code: z.string().min(1).max(20) }).safeParse(await c.req.json().catch(() => null));
+    if (!body.success) return c.json({ error: "invalid_body" }, 400);
+    const userId = c.req.param("id");
+    const [row] = await db.select({ email: user.email, locale: user.locale }).from(user).where(eq(user.id, userId));
+    if (!row) return c.json({ error: "not_found" }, 404);
+    if (!(await isPendingCode(userId, body.data.code))) return c.json({ error: "code_expired" }, 410);
+    if (!(await mailEnabled())) return c.json({ sent: false });
+    const [org, state] = await Promise.all([getOrg(), imessageState(userId)]);
+    if (!state.available) return c.json({ error: "not_found" }, 404);
+    const [link] = await db.select({ expiresAt: schema.imessageLink.codeExpiresAt }).from(schema.imessageLink).where(eq(schema.imessageLink.userId, userId));
+    const mail = imessageLinkMail({
+      link: imessageShareLink(body.data.code),
+      code: body.data.code,
+      address: state.address,
+      sentBy: c.get("user").name,
+      expiresAt: link?.expiresAt ?? new Date(Date.now() + SHARED_CODE_TTL_MS),
+      orgName: org.name,
+      locale: await userLocale(row.locale),
+      timezone: org.timezone,
+    });
+    await sendMail(row.email, mail.subject, mail.html, mail.text);
+    return c.json({ sent: true });
   })
 
   /** Organization: name, agent language, time zone (set at install time). */

@@ -15,6 +15,7 @@ iPhone ──iMessage──▶ Mac (Messages + BlueBubbles Server)
 ## How it behaves
 
 - **Linking.** Under Settings › Mobile app › iMessage, a person gets a 6-character code that expires after 15 minutes. They send it to `IMESSAGE_ADDRESS` (the QR code opens Messages with the code already typed in). Whichever address sends the code is linked to that account. Agora keeps only a hash of the code.
+- **Linking a colleague.** An admin opens Settings › Users › a member › iMessage › Share the link: a code valid 7 days, shown as a QR code to scan on the spot, a page to paste anywhere (`/imessage#to=…&code=…`, the address and code stay in the fragment and never reach a server), or an email to the member. A new code (theirs or an admin's) replaces the previous one.
 - **Conversation.** Each person's messages go to their own direct chat with their assistant (the first bot they can use, as in the simple interface). That chat is titled « iMessage » in the app. Every bot message posted there goes back to their phone, and the app's push notification is skipped for it.
 - **Replies are plain text.** Markdown is removed. When a reply also has things only the app can show (choices, files, code sessions, cards…), or is longer than 4000 characters, it ends with a link to the conversation.
 - **Commands.** `/new` starts a fresh conversation.

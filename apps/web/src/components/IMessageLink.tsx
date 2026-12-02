@@ -134,8 +134,7 @@ function CodeDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
     // A fresh code shortly before this one expires.
     refetchInterval: (q) => (q.state.data ? Math.max(1000, new Date(q.state.data.expiresAt).getTime() - Date.now() - 30_000) : false),
   });
-  // The iPhone's camera opens Messages to this address with the code as the message.
-  const url = code.data && `sms:${code.data.address}&body=${encodeURIComponent(code.data.code)}`;
+  const url = code.data && smsUrl(code.data.address, code.data.code);
 
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
@@ -144,16 +143,7 @@ function CodeDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
           <DialogTitle>{t.linkTitle}</DialogTitle>
           <DialogDescription>{t.linkHelp}</DialogDescription>
         </DialogHeader>
-        <div className="flex justify-center py-2">
-          {/* Dark on white in both themes: scanners read that best. */}
-          <div className="grid size-60 place-items-center rounded-xl bg-white p-4">
-            {url ? (
-              <QRCodeSVG value={url} size={208} level="M" marginSize={0} />
-            ) : (
-              <span className="text-sm text-neutral-500">{code.isError ? t.codeFailed : tc.loading}</span>
-            )}
-          </div>
-        </div>
+        <IMessageQr url={url || null} placeholder={code.isError ? t.codeFailed : tc.loading} />
         {code.data && (
           <div className="flex flex-col items-center gap-1 text-center">
             <p className="text-sm text-muted-foreground">{t.orSend(code.data.address)}</p>
@@ -165,5 +155,19 @@ function CodeDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** Opens Messages to `address` with the code as the message (the iPhone's camera, or a tap on the phone). */
+export const smsUrl = (address: string, code: string) => `sms:${address}&body=${encodeURIComponent(code)}`;
+
+/** The QR code that opens Messages, dark on white in both themes: scanners read that best. */
+export function IMessageQr({ url, placeholder }: { url: string | null; placeholder?: string }) {
+  return (
+    <div className="flex justify-center py-2">
+      <div className="grid size-60 place-items-center rounded-xl bg-white p-4">
+        {url ? <QRCodeSVG value={url} size={208} level="M" marginSize={0} /> : <span className="text-sm text-neutral-500">{placeholder}</span>}
+      </div>
+    </div>
   );
 }

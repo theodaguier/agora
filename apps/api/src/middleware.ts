@@ -10,7 +10,8 @@ export const requireUser = createMiddleware<AppEnv>(async (c, next) => {
   c.set("user", session.user);
   // Two-step verification required by the organization: an account without it can only read
   // its own profile until it turns it on (Better Auth's /auth/two-factor/*, outside this middleware).
-  if (!session.user.twoFactorEnabled && !(c.req.method === "GET" && /^\/api\/me(\/|$)/.test(c.req.path)) && (await getOrg()).requireTwoFactor)
+  // An admin seeing the app as someone else (Better Auth impersonation) already passed their own.
+  if (!session.user.twoFactorEnabled && !session.session.impersonatedBy && !(c.req.method === "GET" && /^\/api\/me(\/|$)/.test(c.req.path)) && (await getOrg()).requireTwoFactor)
     return c.json({ error: "two_factor_required" }, 403);
   await next();
 });

@@ -14,8 +14,10 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { useState, type FormEvent } from "react";
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { IMessageQr, smsUrl } from "@/components/IMessageLink";
+import { authClient } from "@/lib/auth";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { PersonAvatar } from "@/components/ConversationAvatar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -77,6 +79,18 @@ const messages = defineMessages({
     copy: "Copy",
     remove: "Remove from the organization",
     removeAction: "Delete",
+    impersonate: (name: string) => `Sign in as ${name}`,
+    imessage: "iMessage",
+    imessageNumber: "Linked number",
+    imessageNone: "Not linked",
+    imessageShare: "Share the link",
+    imessageShareTitle: (name: string) => `Link ${name}'s iPhone`,
+    imessageShareHelp: (name: string) =>
+      `Send ${name} this link, or have them scan the code with their iPhone's camera: Messages opens with the message ready. It works for 7 days, and a new link replaces this one.`,
+    imessageCode: (address: string) => `Or they send this code to ${address}:`,
+    imessageMail: "Send by email",
+    imessageMailed: (email: string) => `Link sent to ${email}.`,
+    imessageCodeFailed: "Couldn't create a code.",
     removeTitle: (name: string) => `Delete ${name}'s account?`,
     removeBody:
       "They are signed out everywhere and lose access to the app. Their messages, tasks and conversations stay, without their name. This can't be undone, but you can invite them again.",
@@ -126,6 +140,18 @@ const messages = defineMessages({
     copy: "Copier",
     remove: "Retirer de l'organisation",
     removeAction: "Supprimer",
+    impersonate: (name: string) => `Se connecter en tant que ${name}`,
+    imessage: "iMessage",
+    imessageNumber: "Numéro lié",
+    imessageNone: "Non lié",
+    imessageShare: "Partager le lien",
+    imessageShareTitle: (name: string) => `Lier l'iPhone de ${name}`,
+    imessageShareHelp: (name: string) =>
+      `Envoie ce lien à ${name}, ou fais-lui scanner le code avec l'appareil photo de son iPhone : Messages s'ouvre avec le message prêt. Il fonctionne 7 jours, et un nouveau lien remplace celui-ci.`,
+    imessageCode: (address: string) => `Ou envoyer ce code à ${address} :`,
+    imessageMail: "Envoyer par e-mail",
+    imessageMailed: (email: string) => `Lien envoyé à ${email}.`,
+    imessageCodeFailed: "Impossible de créer un code.",
     removeTitle: (name: string) => `Supprimer le compte de ${name} ?`,
     removeBody:
       "Ses sessions sont fermées partout et l'app ne lui est plus accessible. Ses messages, tâches et conversations restent, sans son nom. C'est définitif, mais tu pourras l'inviter à nouveau.",
@@ -391,6 +417,21 @@ function UserDetail({ user: u, onRemoved }: { user: AdminUser; onRemoved: () => 
       qc.invalidateQueries({ queryKey: adminUsersQuery.queryKey });
     },
   });
+  const impersonate = useMutation({
+    mutationFn: async () => {
+      const { error } = await authClient.admin.impersonateUser({ userId: u.id });
+      if (error) throw new Error(error.message);
+    },
+    // A fresh page: nothing of the admin's (queries, events stream) carries over.
+    onSuccess: () => window.location.assign("/"),
+  });
+  const [sharing, setSharing] = useState(false);
+  const imessage = useQuery({
+    queryKey: ["admin", "imessage", u.id],
+    queryFn: () => api<IMessageState>(`/admin/users/${encodeURIComponent(u.id)}/imessage`),
+    // While the link is shown, watch for the message that links their number.
+    refetchInterval: sharing ? 3000 : false,
+  });
   const saveTitle = () => {
     const next = title.trim();
     if (!next) return setTitle(u.title);
@@ -455,6 +496,22 @@ function UserDetail({ user: u, onRemoved }: { user: AdminUser; onRemoved: () => 
         </SettingsCard>
       </SettingsSection>
 
+      {imessage.data?.available && (
+        <SettingsSection title={t.imessage}>
+          <SettingsCard>
+            <SettingsItem label={t.imessageNumber} value={imessage.data.linked?.handle ?? t.imessageNone} valueTone={imessage.data.linked ? "success" : undefined} />
+            <SettingsItem label={t.imessageShare} onClick={() => setSharing(true)} />
+          </SettingsCard>
+        </SettingsSection>
+      )}
+
+      {/* Better Auth doesn't let an admin be impersonated. */}
+      {!isMe && access !== "admin" && (
+        <SettingsCard>
+          <SettingsItem label={t.impersonate(u.name)} disabled={impersonate.isPending} onClick={() => impersonate.mutate()} chevron={false} />
+        </SettingsCard>
+      )}
+
       {!isMe && (
         <SettingsCard>
           <SettingsItem
@@ -487,6 +544,9 @@ function UserDetail({ user: u, onRemoved }: { user: AdminUser; onRemoved: () => 
           </form>
         </DialogContent>
       </Dialog>
+      {imessage.data?.available && (
+        <ShareIMessageDialog user={u} open={sharing} linkedAt={imessage.data.linked?.linkedAt ?? null} onClose={() => setSharing(false)} />
+      )}
       <Dialog open={scheduling} onOpenChange={setScheduling}>
         <DialogContent className="max-h-5/6 overflow-y-auto sm:max-w-2xl">
           <DialogHeader>
@@ -497,6 +557,77 @@ function UserDetail({ user: u, onRemoved }: { user: AdminUser; onRemoved: () => 
         </DialogContent>
       </Dialog>
     </SettingsPage>
+  );
+}
+
+type IMessageState = { available: false } | { available: true; address: string; linked: { handle: string; linkedAt: string } | null };
+type SharedCode = { code: string; address: string; expiresAt: string; link: string };
+
+/**
+ * A link for a colleague to tie their iPhone to iMessage (API admin.ts): the QR code to scan on the
+ * spot, the page to paste in a chat, or an email with it. Closes once their number is linked.
+ */
+function ShareIMessageDialog({ user: u, open, linkedAt, onClose }: { user: AdminUser; open: boolean; linkedAt: string | null; onClose: () => void }) {
+  const t = useT(messages);
+  const c = useT(common);
+  // The number linked (or moved) since the dialog opened: the message arrived.
+  const linkedBefore = useRef(linkedAt);
+  useEffect(() => {
+    if (!open) linkedBefore.current = linkedAt;
+    else if (linkedAt && linkedAt !== linkedBefore.current) onClose();
+  }, [open, linkedAt, onClose]);
+  const code = useQuery({
+    queryKey: ["admin", "imessage", u.id, "code"],
+    queryFn: () => api<SharedCode>(`/admin/users/${encodeURIComponent(u.id)}/imessage/code`, { method: "POST" }),
+    enabled: open,
+    gcTime: 0,
+    staleTime: Infinity,
+  });
+  const mail = useMutation({
+    mutationFn: (code: string) => api<{ sent: boolean }>(`/admin/users/${encodeURIComponent(u.id)}/imessage/mail`, { method: "POST", body: JSON.stringify({ code }) }),
+    meta: { loading: t.sending, success: (r: { sent: boolean }) => (r.sent ? t.imessageMailed(u.email) : undefined), error: false },
+  });
+  const [copied, setCopied] = useState(false);
+  const data = code.data;
+
+  return (
+    <Dialog open={open} onOpenChange={(o) => (o || (onClose(), setCopied(false), mail.reset()))}>
+      <DialogContent className="sm:max-w-sm">
+        <DialogHeader>
+          <DialogTitle>{t.imessageShareTitle(u.name)}</DialogTitle>
+          <DialogDescription>{t.imessageShareHelp(u.name)}</DialogDescription>
+        </DialogHeader>
+        <IMessageQr url={data ? smsUrl(data.address, data.code) : null} placeholder={code.isError ? t.imessageCodeFailed : c.loading} />
+        {data && (
+          <>
+            <div className="flex flex-col items-center gap-1 text-center">
+              <p className="text-sm text-muted-foreground">{t.imessageCode(data.address)}</p>
+              <p className="font-mono text-2xl font-semibold tracking-widest select-all">{data.code}</p>
+            </div>
+            <Field orientation="horizontal">
+              <Input readOnly aria-label={t.imessageShare} value={data.link} onFocus={(e) => e.currentTarget.select()} />
+              <Button
+                variant="outline"
+                onClick={async () => {
+                  await navigator.clipboard.writeText(data.link);
+                  setCopied(true);
+                }}
+              >
+                {copied ? t.copied : t.copy}
+              </Button>
+            </Field>
+            {mail.data && !mail.data.sent && <ErrorText error={new Error(t.mailOff)} />}
+            <ErrorText error={mail.error} />
+          </>
+        )}
+        <DialogFooter>
+          <DialogClose render={<Button variant="outline" />}>{c.close}</DialogClose>
+          <Button disabled={!data || mail.isPending} onClick={() => data && mail.mutate(data.code)}>
+            {mail.isPending ? t.sending : t.imessageMail}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 
