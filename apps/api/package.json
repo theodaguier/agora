@@ -12,11 +12,14 @@
   },
   "dependencies": {
     "@agora/core": "workspace:*",
+    "@fontsource/geist": "5.3.0",
     "@modelcontextprotocol/sdk": "1.32.1",
+    "@resvg/resvg-js": "2.6.2",
     "better-auth": "^1.7.7",
     "drizzle-orm": "^0.45.3",
     "hono": "^4.13.14",
     "postgres": "^3.4.9",
+    "satori": "0.64.3",
     "yaml": "^2.9.1",
     "zod": "^4.6.7"
   },

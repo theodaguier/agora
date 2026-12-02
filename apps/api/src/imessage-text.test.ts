@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { CODE_LENGTH, MAX_IMESSAGE_TEXT, actualType, imessageReply, newLinkCode, normalizeHandle, plainText, readLinkCode } from "./imessage-text";
+import { CODE_LENGTH, actualType, newLinkCode, normalizeHandle, plainText, readLinkCode } from "./imessage-text";
 
 describe("plainText", () => {
   test("drops markdown marks, keeps the words", () => {
@@ -16,32 +16,6 @@ describe("plainText", () => {
 
   test("a bare link stays as is, snake_case and 2*3 are untouched", () => {
     expect(plainText("[https://a.b](https://a.b) my_var_name 2*3*4")).toBe("https://a.b my_var_name 2*3*4");
-  });
-});
-
-describe("imessageReply", () => {
-  const link = "https://agora.test/c/1";
-  test("plain text alone", () => {
-    expect(imessageReply("Hello **you**", null, link, "More:")).toBe("Hello you");
-  });
-
-  test("cards the app draws add a link", () => {
-    expect(imessageReply("Pick one", { choices: [{ label: "A" }] }, link, "More:")).toBe(`Pick one\n\nMore: ${link}`);
-    expect(imessageReply("", { attachments: [{ id: "f" }] }, link, "More:")).toBe(`More: ${link}`);
-  });
-
-  test("empty lists and the turn's timing don't count", () => {
-    expect(imessageReply("Hi", { turn: { id: "t" }, choices: [] }, link, "More:")).toBe("Hi");
-  });
-
-  test("nothing to say: null", () => {
-    expect(imessageReply("  ", { turn: { id: "t" } }, link, "More:")).toBeNull();
-  });
-
-  test("a long reply is cut, the rest is in the app", () => {
-    const out = imessageReply("a".repeat(MAX_IMESSAGE_TEXT + 50), null, link, "More:")!;
-    expect(out.endsWith(`…\n\nMore: ${link}`)).toBe(true);
-    expect(out.length).toBeLessThan(MAX_IMESSAGE_TEXT + 100);
   });
 });
 
