@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { activeCodexAccountId, codexEnv } from "./codex-accounts";
 import { codexAppServer } from "./codex-app-server";
 import { codexMcpArgs, noMcp, type EngineMcp } from "./engine-mcp";
+import { BROWSER_SERVER, type EngineBrowser } from "./engine-browser";
+import { AGORA_SERVER } from "./engine-tools";
 import { env } from "./env";
 import type { HermesEvent, ModelInfo, Reasoning } from "./hermes";
 import { readLines } from "./lines";
@@ -122,6 +124,31 @@ async function saveThread(sessionKey: string, threadId: string | null) {
  */
 const DISABLED = ["shell_tool", "unified_exec", "code_mode_host", "multi_agent", "plugins", "apps", "browser_use", "computer_use", "image_generation", "hooks", "goals"];
 
+/** Its browser, a local MCP server Codex starts itself (a JSON array of strings is a valid TOML one). */
+const codexBrowserArgs = (browser: EngineBrowser) => {
+  const key = `mcp_servers.${BROWSER_SERVER}`;
+  return [
+    "-c", `${key}.command=${JSON.stringify(browser.command)}`,
+    "-c", `${key}.args=${JSON.stringify(browser.args)}`,
+    // Nobody is there to approve a call, as for the connectors.
+    "-c", `${key}.default_tools_approval_mode="approve"`,
+    // Its first start can download Playwright MCP (npx, outside the API image).
+    "-c", `${key}.startup_timeout_sec=120`,
+  ];
+};
+
+/** Agora's own tools, its token in the environment (never in the arguments). A vault card can wait 5 minutes. */
+const TOOLS_TOKEN_VAR = "AGORA_TOOLS_TOKEN";
+const codexToolsArgs = (url: string) => {
+  const key = `mcp_servers.${AGORA_SERVER}`;
+  return [
+    "-c", `${key}.url=${JSON.stringify(url)}`,
+    "-c", `${key}.bearer_token_env_var="${TOOLS_TOKEN_VAR}"`,
+    "-c", `${key}.default_tools_approval_mode="approve"`,
+    "-c", `${key}.tool_timeout_sec=330`,
+  ];
+};
+
 function imageFile(dataUrl: string, dir: string, i: number) {
   const m = dataUrl.match(/^data:image\/([\w.+-]+);base64,(.+)$/);
   if (!m) return null;
@@ -139,6 +166,10 @@ export async function* codexChat(opts: {
   system?: string;
   /** The bot's connectors (engine-mcp.ts). */
   mcp?: EngineMcp;
+  /** Its web browser (engine-browser.ts). */
+  browser?: EngineBrowser | null;
+  /** Agora's own tools, the vault (engine-tools.ts). */
+  tools?: { url: string; token: string } | null;
   signal?: AbortSignal;
 }): AsyncGenerator<HermesEvent> {
   const cwd = await workspace();
@@ -167,6 +198,8 @@ async function* runCodex(opts: {
   reasoning?: Reasoning;
   system?: string;
   mcp?: EngineMcp;
+  browser?: EngineBrowser | null;
+  tools?: { url: string; token: string } | null;
   signal?: AbortSignal;
   cwd: string;
   thread: string | undefined;
@@ -196,13 +229,15 @@ async function* runCodex(opts: {
     // A JSON string is a valid TOML string.
     ...(opts.system ? ["-c", `developer_instructions=${JSON.stringify(opts.system)}`] : []),
     ...mcp.args,
+    ...(opts.browser ? codexBrowserArgs(opts.browser) : []),
+    ...(opts.tools ? codexToolsArgs(opts.tools.url) : []),
     ...images.flatMap((f) => ["--image", f.path]),
     "-",
   ];
 
   let proc: Subprocess<"pipe", "pipe", "pipe">;
   try {
-    proc = Bun.spawn(args, { cwd: opts.cwd, env: { ...(await codexEnv()), ...mcp.env }, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+    proc = Bun.spawn(args, { cwd: opts.cwd, env: { ...(await codexEnv()), ...mcp.env, ...(opts.tools && { [TOOLS_TOKEN_VAR]: opts.tools.token }) }, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
   } catch (err) {
     await mcp.dispose();
     throw err;

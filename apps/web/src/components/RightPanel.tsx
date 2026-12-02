@@ -2,7 +2,9 @@ import { useQuery } from "@tanstack/react-query";
 import { useRouteContext } from "@tanstack/react-router";
 import { CloseIcon } from "@/components/icons";
 import { useState, type ReactNode } from "react";
-import { AgentScreen } from "@/components/AgentScreen";
+import { AgentScreen, ScreenDialog, useAgentScreen } from "@/components/AgentScreen";
+import { SiteIcon, hostOf } from "@/components/BrowserWindow";
+import { connectorName } from "@agora/core";
 import { FilesPanel } from "@/components/ConversationPanels";
 import { useTurns } from "@/lib/realtime";
 import { AgentSheet } from "@/components/AgentSheet";
@@ -19,7 +21,7 @@ import { AgentOrb } from "@/components/AgentOrb";
 import type { AgentSummary } from "@/lib/api";
 import { defineMessages, useT } from "@/i18n";
 import { dividerLabel } from "@/lib/dates";
-import { routinesQuery, type Routine } from "@/lib/queries";
+import { commandsQuery, routinesQuery, type Routine } from "@/lib/queries";
 import { scheduleLabel } from "@/lib/routines";
 
 const messages = defineMessages({
@@ -34,6 +36,11 @@ const messages = defineMessages({
     next: (when: string) => `Next: ${when}`,
     paused: "Paused",
     failed: "Action failed.",
+    on: (host: string) => `On ${host}`,
+    show: "Show",
+    takeControl: "Take control",
+    connectors: "Connectors",
+    screenOf: (name: string) => `${name}'s screen`,
   },
   fr: {
     edit: "Modifier",
@@ -46,6 +53,11 @@ const messages = defineMessages({
     next: (when: string) => `Prochaine : ${when.charAt(0).toLowerCase()}${when.slice(1)}`,
     paused: "En pause",
     failed: "Action impossible.",
+    on: (host: string) => `Sur ${host}`,
+    show: "Afficher",
+    takeControl: "Prendre la main",
+    connectors: "Connecteurs",
+    screenOf: (name: string) => `Écran de ${name}`,
   },
 });
 
@@ -99,7 +111,7 @@ export function RightPanel({
         {initialTab === "library" ? (
           <FilesPanel conversationId={conversationId} onJump={onJump} />
         ) : initialTab === "computer" ? (
-          <AgentScreen conversationId={conversationId} agentName={agent.name} mascotColor={agent.avatar.color} waking={turns.length > 0} />
+          <AgentComputer conversationId={conversationId} agent={agent} waking={turns.length > 0} />
         ) : (
           <div className="flex flex-col gap-5">
             <div className="flex flex-wrap justify-center gap-2">
@@ -143,6 +155,62 @@ export function RightPanel({
 }
 
 export type PanelTab = "details" | "library" | "computer";
+
+/**
+ * Its computer, as in Grok Bot: its screen in place of its portrait, its name and the site it is on,
+ * « Prendre la main » (admins: the browser reaches the server's network) and « Afficher », then the
+ * connectors it works with.
+ */
+function AgentComputer({ conversationId, agent, waking }: { conversationId: string; agent: AgentSummary; waking: boolean }) {
+  const t = useT(messages);
+  const { user } = useRouteContext({ from: "/app" });
+  const { frame } = useAgentScreen(conversationId);
+  const [open, setOpen] = useState<null | "show" | "control">(null);
+  const connectors = useQuery(commandsQuery(conversationId)).data?.mcp ?? [];
+  return (
+    <div className="flex flex-col gap-5">
+      <div className="flex flex-col gap-3">
+        <AgentScreen conversationId={conversationId} agentName={agent.name} mascotColor={agent.avatar.color} waking={waking} frame={frame} onEnlarge={() => setOpen("show")} />
+        <div className="flex flex-col gap-0.5">
+          <h2 className="text-lg font-medium">{agent.name}</h2>
+          {frame?.url && (
+            <p className="flex min-w-0 items-center gap-1.5 text-sm text-muted-foreground">
+              <SiteIcon url={frame.url} />
+              <span className="truncate">{t.on(hostOf(frame.url))}</span>
+            </p>
+          )}
+        </div>
+        {frame && (
+          <div className="flex flex-wrap gap-2">
+            {user.role === "admin" && (
+              <Button variant="secondary" onClick={() => setOpen("control")}>
+                {t.takeControl}
+              </Button>
+            )}
+            <Button variant="secondary" onClick={() => setOpen("show")}>
+              {t.show}
+            </Button>
+          </div>
+        )}
+      </div>
+      {connectors.length > 0 && (
+        <PanelSection title={t.connectors} card>
+          <ListCardRows>
+            {connectors.map((c) => (
+              <Item key={c.name} size="sm" role="listitem">
+                <ItemContent className="min-w-0">
+                  <ItemTitle>{connectorName(c.name)}</ItemTitle>
+                  {c.description && <ItemDescription className="line-clamp-1">{c.description}</ItemDescription>}
+                </ItemContent>
+              </Item>
+            ))}
+          </ListCardRows>
+        </PanelSection>
+      )}
+      <ScreenDialog conversationId={conversationId} open={open !== null} onOpenChange={(o) => !o && setOpen(null)} control={open === "control"} title={t.screenOf(agent.name)} />
+    </div>
+  );
+}
 
 const noRoutines: Routine[] = [];
 

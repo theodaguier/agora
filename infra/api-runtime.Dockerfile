@@ -48,6 +48,12 @@ RUN browsers="$(find "$PLAYWRIGHT_BROWSERS_PATH" -mindepth 3 -maxdepth 3 -type f
  && for b in $browsers; do mv "$b" "$b.real" && install -m 0755 /opt/agora-browser/chromium-screen.sh "$b"; done \
  && chromium --headless=new --no-sandbox --dump-dom about:blank > /dev/null \
  && install -m 0755 /opt/agora-browser/agora-browser.sh /usr/local/bin/agora-browser
+# Playwright MCP: the web browser of the bots on Claude Code and Codex, connected over CDP to their
+# conversation's Chromium above (apps/api engine-browser.ts, same version as PLAYWRIGHT_MCP_VERSION there).
+# It drives an existing browser: none to download.
+ARG PLAYWRIGHT_MCP_VERSION=0.0.86
+RUN PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm install -g "@playwright/mcp@${PLAYWRIGHT_MCP_VERSION}" && npm cache clean --force \
+ && playwright-mcp --version
 # Whisper for voice messages (apps/api transcribe.ts): faster-whisper in a venv of its own, on Hermes's
 # Python, apart from Hermes's packages. The model is downloaded on the data volume at first start.
 ARG FASTER_WHISPER_VERSION=1.2.1

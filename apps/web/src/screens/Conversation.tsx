@@ -33,6 +33,7 @@ import { PersonPanel } from "@/components/PersonPanel";
 import { SentAttachments } from "@/components/Attachments";
 import { ChatMessage, MessageRow, PendingRow, useDeleteMessage } from "@/components/MessageParts";
 import { RightPanel } from "@/components/RightPanel";
+import { BrowserWindow } from "@/components/BrowserWindow";
 import {
   CodeSessionCard,
   CodeSessionPanel,
@@ -137,6 +138,7 @@ const strings = defineMessages({
     unavailable: "Conversation unavailable.",
     messageTo: (name: string) => `Message ${name}…`,
     runCommand: "Run this command and look at what it returns:",
+    browserDone: "Done",
     writeGroupMention: "Message the project (@ to call a bot)",
     writeGroup: "Message the project",
     dropTo: (name: string) => `Drop your files to send them to ${name}`,
@@ -165,6 +167,7 @@ const strings = defineMessages({
     unavailable: "Conversation indisponible.",
     messageTo: (name: string) => `Écrire à ${name}…`,
     runCommand: "Exécute cette commande et analyse ce qu'elle renvoie :",
+    browserDone: "C'est fait",
     writeGroupMention: "Écrire dans le projet (@ pour appeler un bot)",
     writeGroup: "Écrire dans le projet",
     dropTo: (name: string) => `Dépose tes fichiers pour les envoyer à ${name}`,
@@ -275,6 +278,9 @@ function DayDivider({ label }: { label: string }) {
 
 const dayOf = (d: Date) => new Date(d).setHours(0, 0, 0, 0);
 
+/** Its browser's tools, as every engine reports them (engine-browser.ts names them as Hermes does). */
+const isBrowserTool = (tool: { name: string }) => tool.name.startsWith("browser_");
+
 /** A reply being written: its tools, the streamed text or the typing dots, and a pending approval. */
 function LiveTurn({
   turn,
@@ -308,10 +314,13 @@ function LiveTurn({
   // A mockup being written says so on its card.
   const quiet = !!turn.approval || previews.some((p) => !p.done);
   const typing = <TypingBubble label={t.botTyping(bot?.name ?? t.theBot)} className="chat-arrive" />;
+  // It took its browser: the window shows at once, live.
+  const browsing = turn.tools.some(isBrowserTool);
   const text = (value: string, streaming: boolean) => <FlatText text={value} streaming={streaming} mentionables={mentions} />;
   return (
     <Post head={head && bot ? { avatar: <AgentAvatar agent={bot} className="size-5" />, name: bot.name, time: clockTime(at) } : undefined} className={className}>
-      <ToolLine tools={turn.tools} running={!visible} className="chat-arrive" />
+      <ToolLine tools={browsing ? turn.tools.filter((x) => !isBrowserTool(x)) : turn.tools} running={!visible} className="chat-arrive" />
+      {browsing && bot && <BrowserWindow conversationId={conversationId} bot={{ name: bot.name, color: bot.avatar.color }} page={null} live />}
       {turn.codeSessions?.length ? (
         <div className="w-full">
           <ReplyWithSessions
@@ -653,6 +662,15 @@ export function ConversationView({ conversationId, focus }: { conversationId: st
       if (wide && !panel && !codeSession && !previewKey) setPreviewKey(`${turn.turnId}:0`);
     }
   }, [turns, user.id, wide, panel, codeSession, previewKey]);
+  // The bot takes its browser: its screen comes up beside the thread, as in Grok Bot, in place of its details but of nothing else.
+  const watched = useRef(new Set<string>());
+  useEffect(() => {
+    for (const turn of turns) {
+      if (watched.current.has(turn.turnId) || !turn.tools.some((x) => x.name.startsWith("browser_"))) continue;
+      watched.current.add(turn.turnId);
+      if (wide && (!panel || panel === "info") && !codeSession && !previewKey) setPanel("screen");
+    }
+  }, [turns, wide, panel, codeSession, previewKey]);
   const [dismissed, setDismissed] = useState<string | null>(null);
   const [replyTo, setReplyTo] = useState<ReplyTo | null>(null);
   const [forwarding, setForwarding] = useState<Message | null>(null);
@@ -728,7 +746,8 @@ export function ConversationView({ conversationId, focus }: { conversationId: st
   useLayoutEffect(() => {
     if (atBottom.current) scroller.current?.scrollTo({ top: scroller.current.scrollHeight });
   }, [messages, sending.length, turns, typing]);
-  // The composer growing (a quote, several lines, files) shortens the thread: its last message stays in view.
+  // The composer growing (a quote, several lines, files) shortens the thread, and a message growing once shown
+  // (an image loaded, a browser window streaming) lengthens it: its last message stays in view.
   useEffect(() => {
     const el = scroller.current;
     if (!el) return;
@@ -736,6 +755,7 @@ export function ConversationView({ conversationId, focus }: { conversationId: st
       if (atBottom.current) el.scrollTo({ top: el.scrollHeight });
     });
     observer.observe(el);
+    if (el.firstElementChild) observer.observe(el.firstElementChild);
     return () => observer.disconnect();
   }, []);
 
@@ -859,6 +879,9 @@ export function ConversationView({ conversationId, focus }: { conversationId: st
   const mine = turns.filter((t) => t.requestedBy === user.id);
   const placeholder = directBot ? t.messageTo(directBot.name) : group ? (conv.agents.length ? t.writeGroupMention : t.writeGroup) : t.messageTo(title);
   const timeline = conversationTimeline(messages, turns);
+  // The browser's current window: a reply using it right now, else the last message that left a page open.
+  const browsingNow = turns.some((x) => x.tools.some(isBrowserTool));
+  const currentWindow = browsingNow ? null : ([...messages].reverse().find((m) => m.data?.browser)?.id ?? null);
   // Sessions already shown in the reply that started them: their « started » event adds no second card.
   const sessionPulls = new Set((convSessions ?? []).flatMap((cs) => (cs.git?.repo && cs.git.pr ? [`${cs.git.repo.toLowerCase()}#${cs.git.pr.number}`] : [])));
   const shownSessions = new Set([...messages.flatMap((m) => m.data?.codeSessions ?? []), ...turns.flatMap((t) => t.codeSessions ?? [])].map((s) => s.id));
@@ -1127,7 +1150,20 @@ export function ConversationView({ conversationId, focus }: { conversationId: st
                     <Post className={gap || undefined} head={postHead}>
                       {/* What it used, before what it says: as while it works (the live turn starts with it). */}
                       {m.data?.routine && <RoutineLine routine={m.data.routine} />}
-                      {(m.data?.tools || m.data?.approvals) && <ToolLine tools={m.data.tools ?? []} approvals={m.data.approvals} />}
+                      {(m.data?.tools || m.data?.approvals) && (
+                        <ToolLine tools={(m.data.tools ?? []).filter((x) => !m.data?.browser || !isBrowserTool(x))} approvals={m.data.approvals} />
+                      )}
+                      {m.data?.browser && m.author?.kind === "agent" && (
+                        <BrowserWindow
+                          conversationId={conversationId}
+                          bot={{ name: m.author.name, color: m.author.avatar.color }}
+                          page={m.data.browser}
+                          live={currentWindow === m.id}
+                          // Its request stands until someone writes after it.
+                          pending={!!m.data.browser.handoff && last?.id === m.id && !turns.length}
+                          onDone={() => void send(t.browserDone, [], [], [])}
+                        />
+                      )}
                       {(m.text || !!m.data?.codeSessions?.length) && (
                         <MessageRow
                           id={m.id}

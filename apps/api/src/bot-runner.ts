@@ -24,6 +24,10 @@ import { attributeSession, recordEngineUsage, syncHermesUsage } from "./usage";
 import { agentAuthor, listMessages, postEvent, postMessage, unseenMessages, type MessageDto } from "./messages";
 import { connectorsPrompt, createRequest, MCP_REQUEST_PROMPT } from "./mcp-requests";
 import { engineMcpOrNone } from "./engine-mcp";
+import { browserPrompt, browserToolName, engineBrowser, type EngineBrowser } from "./engine-browser";
+import { currentPage } from "./screen";
+import { engineTools, type EngineTools } from "./engine-tools";
+import { deniedToolsets } from "./sandbox";
 import { onboardingPrompt, parseReply, writeSoul } from "./onboarding";
 import { QUESTIONS_PROMPT } from "./questions";
 import { createSkillCreation, createSkillRequest, SKILL_CREATE_PROMPT, SKILL_REQUEST_PROMPT } from "./skill-requests";
@@ -318,7 +322,7 @@ async function pickModel(
 function openChat(
   bot: typeof agent.$inferSelect,
   engine: Engine,
-  opts: { sessionId: string; text: string; images?: string[]; system?: string; readDirs?: string[]; requestedBy: string | null; conversationId: string; signal: AbortSignal },
+  opts: { sessionId: string; text: string; images?: string[]; system?: string; readDirs?: string[]; requestedBy: string | null; conversationId: string; signal: AbortSignal; browser?: EngineBrowser | null; tools?: EngineTools | null },
   turn?: Turn,
 ) {
   if (engine.kind !== "hermes") {
@@ -334,10 +338,15 @@ function openChat(
         system: [await readSoul(bot.hermesProfile), opts.system].filter(Boolean).join("\n\n"),
         // Nor its connectors: the ones enabled for it in Hermes, declared to the engine.
         mcp: await engineMcpOrNone(bot.hermesProfile),
+        // Nor its browser: the conversation's own, through Playwright MCP (engine-browser.ts).
+        browser: opts.browser,
+        // Nor Agora's plugins: its own tools (the vault) through an MCP server of this API.
+        tools: opts.tools,
         signal: opts.signal,
       };
-      if (engine.kind === "codex") yield* codexChat(common);
-      else yield* claudeCodeChat({ ...common, readDirs: opts.readDirs ?? [] });
+      const events = engine.kind === "codex" ? codexChat(common) : claudeCodeChat({ ...common, readDirs: opts.readDirs ?? [] });
+      // Its browser's tools by the names Hermes gives its own, so every app reads them the same way.
+      for await (const ev of events) yield ev.type === "tool" ? { ...ev, name: browserToolName(ev.name) } : ev;
     })();
   }
   return (async function* () {
@@ -673,13 +682,23 @@ async function runTurn(turn: Turn) {
     await postEvent(conversationId, event);
     return;
   }
+  let browser: Awaited<ReturnType<typeof engineBrowser>> | null = null;
+  let tools: EngineTools | null = null;
   if (!bot.onboarding) {
     const connectors = await connectorsPrompt(bot.hermesProfile, engine.kind).catch((err) => {
       console.error("bot-runner: connectors context", err);
       return "";
     });
     if (connectors) system = [system, connectors].filter(Boolean).join("\n\n");
-    // Coffre-fort: the agora_vault plugin is Hermes's (Claude Code and Codex: not yet).
+    if (engine.kind !== "hermes") {
+      tools = await engineTools(engine.kind, turn.requestedBy ? { conversationId, agentId, requestedBy: turn.requestedBy } : null).catch((err) => (console.error("bot-runner: engine tools", err), null));
+      if (tools) system = [system, tools.prompt].filter(Boolean).join("\n\n");
+      browser = await engineBrowser(bot.hermesProfile, conversationId);
+      if (browser.server) system = [system, browserPrompt(engine.kind, conversationId)].filter(Boolean).join("\n\n");
+    } else if (!(await deniedToolsets(bot.hermesProfile).catch(() => new Set(["browser"]))).has("browser")) {
+      system = [system, browserPrompt("hermes", conversationId)].filter(Boolean).join("\n\n");
+    }
+    // Coffre-fort on Hermes: its agora_vault plugin (Claude Code and Codex: engine-tools.ts, above).
     const vault = engine.kind === "hermes" && (await hasReadableVault(agentId, turn.requestedBy).catch((err) => (console.error("bot-runner: vaults", err), false)));
     if (vault) system = [system, VAULT_PROMPT].join("\n\n");
   }
@@ -688,7 +707,7 @@ async function runTurn(turn: Turn) {
   const events = openChat(
     bot,
     engine,
-    { sessionId, text: prompt.text, images: prompt.images, system, readDirs: files.map((f) => dirname(f.path)), requestedBy: turn.requestedBy, conversationId, signal: turn.controller.signal },
+    { sessionId, text: prompt.text, images: prompt.images, system, readDirs: files.map((f) => dirname(f.path)), requestedBy: turn.requestedBy, conversationId, signal: turn.controller.signal, browser: browser?.server, tools },
     turn,
   );
 
@@ -726,6 +745,9 @@ async function runTurn(turn: Turn) {
   } catch (err) {
     failed = !turn.controller.signal.aborted;
     if (failed) console.error(`${engine.kind} chat failed`, err);
+  } finally {
+    browser?.dispose();
+    tools?.dispose();
   }
 
   // Before the next turn in this session, which may be another employee's (group).
@@ -811,7 +833,10 @@ async function runTurn(turn: Turn) {
       })
     : [];
   const routineCards = [...new Set([...createdRoutines, ...(parsed.routineList ?? [])])];
-  if (parsed.text || parsed.choices || parsed.questions || parsed.views || previews.length || sentFiles.length || request || skill || bots || turn.codeSessions.length || routineCards.length || parsed.taskList) {
+  // Its browser used during the turn (any engine): the page it left open shows as a window in its message.
+  const usedBrowser = turn.tools.some((t) => t.name.startsWith("browser_")) || !!parsed.browserHandoff;
+  const page = usedBrowser && !turn.controller.signal.aborted ? await currentPage(conversationId).catch(() => null) : null;
+  if (page || parsed.text || parsed.choices || parsed.questions || parsed.views || previews.length || sentFiles.length || request || skill || bots || turn.codeSessions.length || routineCards.length || parsed.taskList) {
     const extra = {
       turn: { id: turn.turnId, startedAt: turn.startedAt! },
       ...(turn.tools.length && { tools: turn.tools }),
@@ -829,6 +854,7 @@ async function runTurn(turn: Turn) {
       // Cards of tasks and routines (```task-list```, ```routine-list```, a routine just created).
       ...(parsed.taskList && { tasks: parsed.taskList }),
       ...(routineCards.length && { routines: routineCards }),
+      ...(page && { browser: { url: page.url, title: page.title, ...(parsed.browserHandoff && { handoff: parsed.browserHandoff }) } }),
     };
     saved = await postMessage(
       {
