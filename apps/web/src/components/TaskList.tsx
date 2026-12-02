@@ -349,7 +349,7 @@ export function TaskRow({ task, owner, table }: { task: Task; owner: string | nu
     onSettled: refresh,
     meta: { error: t.failed },
   });
-  const remove = useMutation({ mutationFn: () => api(`/tasks/${task.id}`, { method: "DELETE" }), onSettled: refresh, meta: { success: c.deleted } });
+  const remove = useMutation({ mutationFn: () => api(`/tasks/${task.id}`, { method: "DELETE" }), onSettled: refresh });
 
   const done = task.status === "done";
   const from = task.assignedBy
@@ -520,7 +520,7 @@ function TaskTableRow({ task }: { task: Task }) {
     onSettled: refresh,
     meta: { error: t.failed },
   });
-  const remove = useMutation({ mutationFn: () => api(`/tasks/${task.id}`, { method: "DELETE" }), onSettled: refresh, meta: { success: c.deleted } });
+  const remove = useMutation({ mutationFn: () => api(`/tasks/${task.id}`, { method: "DELETE" }), onSettled: refresh });
   const done = task.status === "done";
   const overdue = !done && isOverdue(task.dueOn);
   const agent = task.assignedBy?.kind === "agent" ? task.assignedBy : null;

@@ -580,6 +580,22 @@ export const MenuIcon = createIcon("menu", {
   ),
 });
 
+/** An arrow pointing left: back to where you came from. */
+export const ArrowLeftIcon = createIcon("arrow-left", {
+  line: (
+    <>
+      <path d="M19 12H5" />
+      <path d="m12 19-7-7 7-7" />
+    </>
+  ),
+});
+
+/** Two speech bubbles, one behind the other: the discussions. */
+export const ChatsIcon = createIcon("chats", {
+  fill: <path d="M3 5.5A2.5 2.5 0 0 1 5.5 3h7A2.5 2.5 0 0 1 15 5.5v4a2.5 2.5 0 0 1-2.5 2.5H8l-3.5 3v-3A2.5 2.5 0 0 1 3 9.5z" />,
+  line: <path d="M18 9h.5A2.5 2.5 0 0 1 21 11.5v4a2.5 2.5 0 0 1-2.5 2.5V21L15 18h-3.5A2.5 2.5 0 0 1 9 15.5V15" />,
+});
+
 export const PanelLeftIcon = createIcon("panel-left", {
   fill: <rect x="2" y="3" width="20" height="18" rx="4.5" />,
   cut: <path d="M9 3v18" />,

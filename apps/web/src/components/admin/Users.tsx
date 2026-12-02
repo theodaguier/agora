@@ -1,38 +1,34 @@
 import { confirmAction } from "@/lib/confirm";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouteContext } from "@tanstack/react-router";
-import { CalendarClockIcon, CloseIcon, ComposeIcon, GridIcon, MailIcon, MoreIcon, PencilIcon, ShieldCheckIcon, TrashIcon, UserIcon } from "@/components/icons";
+import { ComposeIcon, GridIcon, MailIcon, PlusIcon, ShieldCheckIcon, UserIcon } from "@/components/icons";
 import { isSimple, UI_MODES, type UiMode } from "@agora/core";
-import { simple } from "@agora/core/i18n";
+import { common, simple } from "@agora/core/i18n";
 import { AvailabilityEditor } from "@/components/AvailabilityEditor";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuGroup,
-  DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useState, type FormEvent } from "react";
 import { PersonAvatar } from "@/components/ConversationAvatar";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { ListCard, ListCardHeader, ListCardRows } from "@/components/list-card";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { Field } from "@/components/ui/field";
-import { Item, ItemActions, ItemContent, ItemDescription, ItemMedia, ItemTitle } from "@/components/ui/item";
+import { PaneBody, PaneGroup, PaneHeader, paneRow, RowText, TwoPane } from "@/components/TwoPane";
+import { IdentityHeader, PageTitle, SettingsCard, SettingsItem, SettingsPage, SettingsSection, useSettingsSelection } from "@/components/settings/parts";
 import { api, type AdminInvitation, type AdminUser, type InvitationSent } from "@/lib/api";
 import { adminInvitationsQuery, adminUsersQuery } from "@/lib/queries";
-import { common } from "@agora/core/i18n";
 import { defineMessages, intlLocale, useLocale, useT } from "@/i18n";
-import { ErrorText, LoadError, Loading, SectionHeader } from "./ui";
+import { ErrorText, LoadError, Loading } from "./ui";
 import { cn } from "@/lib/utils";
 
 const messages = defineMessages({
@@ -43,25 +39,35 @@ const messages = defineMessages({
     text: "Invite someone by email: they create their profile from the link they receive. You can then change their role and access.",
     email: "Email",
     emailPlaceholder: "firstname@example.com",
+    username: "Username",
     sending: "Sending…",
     invite: "Invite",
     inviteLegend: "Invite someone",
-    members: "Members",
-    noMembers: "No members yet. Invite someone above.",
+    noMembers: "No members yet.",
     pending: "Pending",
     member: "Member",
     admin: "Admin",
     access: "Access",
+    profile: "Profile",
+    orgRole: "Role in the organization",
+    shownRole: "Displayed role",
+    availability: "Availability",
+    memberSince: (date: string) => `member since ${date}`,
+    twoFactor: "Two-factor authentication",
+    on: "On",
+    off: "Off",
     roleOf: (name: string) => `${name}'s role`,
     scheduleOf: (name: string) => `${name}'s availability`,
     scheduleHelp: "Working hours, absences and do not disturb, seen by colleagues and bots.",
     roleTitle: "Role shown on the profile",
     addRole: "Add a role",
     ownAccess: "You can't change your own access.",
-    expired: "link expired",
-    invitedOn: (date: string) => `invited ${date}`,
-    resend: "Resend",
-    revoke: "Cancel invitation",
+    expired: "Link expired",
+    invitedOn: (date: string) => `Invited on ${date}`,
+    invitation: "Invitation",
+    status: "Status",
+    resend: "Resend the invitation",
+    revoke: "Cancel the invitation",
     revokeTitle: (email: string) => `Cancel the invitation for ${email}?`,
     revokeBody: "The link sent by email will stop working. You can invite them again later.",
     sentTo: (email: string) => `Invitation sent to ${email}.`,
@@ -69,28 +75,34 @@ const messages = defineMessages({
     passLink: (email: string) => `Send this link to ${email}:`,
     copied: "Copied",
     copy: "Copy",
-    actions: "Actions",
-    remove: "Delete",
+    remove: "Remove from the organization",
+    removeAction: "Delete",
     removeTitle: (name: string) => `Delete ${name}'s account?`,
     removeBody:
       "They are signed out everywhere and lose access to the app. Their messages, tasks and conversations stay, without their name. This can't be undone, but you can invite them again.",
-    removed: (name: string) => `${name}'s account was deleted.`,
-    revoked: "Invitation canceled.",
   },
   fr: {
     title: "Utilisateurs",
     text: "Invite quelqu'un par email : il crée son profil depuis le lien reçu. Tu peux ensuite changer son rôle et son accès.",
-    email: "Email",
+    email: "E-mail",
     emailPlaceholder: "prenom@exemple.com",
+    username: "Nom d'utilisateur",
     sending: "Envoi…",
     invite: "Inviter",
     inviteLegend: "Inviter quelqu'un",
-    members: "Membres",
-    noMembers: "Aucun membre pour l'instant. Invite quelqu'un ci-dessus.",
+    noMembers: "Aucun membre pour l'instant.",
     pending: "En attente",
     member: "Membre",
     admin: "Admin",
     access: "Accès",
+    profile: "Profil",
+    orgRole: "Rôle dans l'organisation",
+    shownRole: "Rôle affiché",
+    availability: "Disponibilité",
+    memberSince: (date: string) => `membre depuis le ${date}`,
+    twoFactor: "Double authentification",
+    on: "Activée",
+    off: "Désactivée",
     roleOf: (name: string) => `Rôle de ${name}`,
     scheduleOf: (name: string) => `Disponibilité de ${name}`,
     scheduleHelp: "Horaires, absences et ne pas déranger, visibles par les collègues et les bots.",
@@ -99,9 +111,11 @@ const messages = defineMessages({
     saveRole: "Enregistrer",
     addRole: "Ajouter un rôle",
     ownAccess: "Tu ne peux pas modifier ton propre accès.",
-    expired: "lien expiré",
-    invitedOn: (date: string) => `invité le ${date}`,
-    resend: "Renvoyer",
+    expired: "Lien expiré",
+    invitedOn: (date: string) => `Invité le ${date}`,
+    invitation: "Invitation",
+    status: "État",
+    resend: "Renvoyer l'invitation",
     revoke: "Annuler l'invitation",
     revokeTitle: (email: string) => `Annuler l'invitation de ${email} ?`,
     revokeBody: "Le lien envoyé par email ne fonctionnera plus. Tu pourras l'inviter à nouveau.",
@@ -110,34 +124,122 @@ const messages = defineMessages({
     passLink: (email: string) => `Transmets ce lien à ${email} :`,
     copied: "Copié",
     copy: "Copier",
-    actions: "Actions",
-    remove: "Supprimer",
+    remove: "Retirer de l'organisation",
+    removeAction: "Supprimer",
     removeTitle: (name: string) => `Supprimer le compte de ${name} ?`,
     removeBody:
       "Ses sessions sont fermées partout et l'app ne lui est plus accessible. Ses messages, tâches et conversations restent, sans son nom. C'est définitif, mais tu pourras l'inviter à nouveau.",
-    removed: (name: string) => `Le compte de ${name} a été supprimé.`,
-    revoked: "Invitation annulée.",
   },
 });
 
 type InviteBody = { email: string; role: string; uiMode: string };
+/** What `?open=` holds on this page: a member's id, `inv:<id>` for an invitation, `new` to invite. */
+const INVITE = "new";
+const invitationKey = (id: string) => `inv:${id}`;
 
+/**
+ * Figma 774:1441: the members on the left (pending invitations under them, « + » to invite), the
+ * selected one on the right, its access and profile in cards.
+ */
 export function Users() {
   const t = useT(messages);
-  const qc = useQueryClient();
+  const c = useT(common);
+  const me = useRouteContext({ from: "/app" }).user.id;
   const { data: users, isPending, error } = useQuery(adminUsersQuery);
   const { data: invitations = [] } = useQuery(adminInvitationsQuery);
+  const { open, selected, select } = useSettingsSelection(users?.[0]?.id);
   /** Result of the last send, shown until the next invitation. */
   const [result, setResult] = useState<(InvitationSent & { email: string }) | null>(null);
 
-  const refresh = () => qc.invalidateQueries({ queryKey: adminInvitationsQuery.queryKey });
+  const user = users?.find((u) => u.id === selected);
+  const invitation = invitations.find((i) => invitationKey(i.id) === selected);
+
+  const list = (
+    <>
+      <PaneHeader
+        title={t.title}
+        count={users?.length}
+        action={
+          <Button variant="secondary" size="icon-sm" aria-label={t.inviteLegend} title={t.inviteLegend} aria-pressed={selected === INVITE} onClick={() => select(INVITE)}>
+            <PlusIcon />
+          </Button>
+        }
+      />
+      <PaneBody>
+        {isPending ? (
+          <Loading />
+        ) : !users ? (
+          <LoadError error={error} />
+        ) : !users.length ? (
+          <p className="px-2 text-ui text-muted-foreground">{t.noMembers}</p>
+        ) : (
+          <div role="list" className="flex flex-col gap-px">
+            {users.map((u) => (
+              <button key={u.id} type="button" role="listitem" aria-current={selected === u.id || undefined} className={paneRow(selected === u.id)} onClick={() => select(u.id)}>
+                <PersonAvatar person={u} className="size-6" />
+                <RowText title={u.name} preview={u.title || undefined} />
+                {(u.id === me || u.role === "admin") && <span className="shrink-0 text-xs text-muted-foreground">{u.id === me ? c.you : t.admin}</span>}
+              </button>
+            ))}
+          </div>
+        )}
+        {invitations.length > 0 && (
+          <PaneGroup label={t.pending} count={invitations.length}>
+            {invitations.map((inv) => (
+              <button
+                key={inv.id}
+                type="button"
+                aria-current={selected === invitationKey(inv.id) || undefined}
+                className={paneRow(selected === invitationKey(inv.id))}
+                onClick={() => select(invitationKey(inv.id))}
+              >
+                <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground [&_svg]:size-3.5">
+                  <MailIcon />
+                </span>
+                <RowText title={inv.email} preview={<InvitationState invitation={inv} />} />
+              </button>
+            ))}
+          </PaneGroup>
+        )}
+      </PaneBody>
+    </>
+  );
+
+  // A member or invitation that went away (deleted, accepted) leaves the pane empty.
+  const detail =
+    selected === INVITE ? (
+      <InviteForm result={result} onResult={setResult} />
+    ) : user ? (
+      <UserDetail key={user.id} user={user} onRemoved={() => select(undefined)} />
+    ) : invitation ? (
+      <InvitationDetail
+        key={invitation.id}
+        invitation={invitation}
+        result={result?.email === invitation.email ? result : null}
+        onSent={(sent) => setResult({ ...sent, email: invitation.email })}
+        onRevoked={() => select(undefined)}
+      />
+    ) : null;
+
+  return (
+    <TwoPane list={list} detailOpen={!!open} onBack={() => select(undefined)}>
+      {detail}
+    </TwoPane>
+  );
+}
+
+/** The right pane when inviting: the address, their access and interface, send; the link to pass on if no email went out. */
+function InviteForm({ result, onResult }: { result: (InvitationSent & { email: string }) | null; onResult: (r: (InvitationSent & { email: string }) | null) => void }) {
+  const t = useT(messages);
+  const qc = useQueryClient();
   const invite = useMutation({
     mutationFn: (body: InviteBody) => api<InvitationSent>("/admin/invitations", { method: "POST", body: JSON.stringify(body) }),
-    onMutate: () => setResult(null),
+    onMutate: () => onResult(null),
     onSuccess: (sent, body) => {
-      setResult({ ...sent, email: body.email });
-      refresh();
+      onResult({ ...sent, email: body.email });
+      qc.invalidateQueries({ queryKey: adminInvitationsQuery.queryKey });
     },
+    // The form stays open: the toast is the only sign it went out.
     meta: { loading: t.sending, success: (sent: InvitationSent, body: InviteBody) => (sent.sent ? t.sentTo(body.email) : undefined), error: false },
   });
 
@@ -153,16 +255,13 @@ export function Users() {
   };
 
   return (
-    <>
-      <SectionHeader title={t.title} text={t.text} />
+    <SettingsPage>
+      <PageTitle title={t.inviteLegend} text={t.text} />
       <Card>
-        <CardHeader>
-          <CardTitle>{t.inviteLegend}</CardTitle>
-        </CardHeader>
         <CardContent className="flex flex-col gap-3">
           {/* A single row: address, access, send. The invitee fills in the rest of the profile. */}
           <form onSubmit={submit} className="flex items-center gap-2">
-            <Input name="email" type="email" required aria-label={t.email} placeholder={t.emailPlaceholder} autoComplete="off" />
+            <Input name="email" type="email" required aria-label={t.email} placeholder={t.emailPlaceholder} autoComplete="off" autoFocus />
             <AccessSelect name="role" defaultValue="user" className="w-32 shrink-0" />
             <UiModeSelect name="uiMode" defaultValue="full" className="w-32 shrink-0" />
             <Button type="submit" disabled={invite.isPending}>
@@ -173,37 +272,7 @@ export function Users() {
           {result && <SentNotice result={result} email={result.email} />}
         </CardContent>
       </Card>
-
-      {invitations.length > 0 && (
-        <ListCard>
-          <ListCardHeader>
-            <CardTitle>{t.pending}</CardTitle>
-          </ListCardHeader>
-          <ListCardRows>
-            {invitations.map((inv) => (
-              <PendingInvitation key={inv.id} invitation={inv} onSent={(sent) => setResult({ ...sent, email: inv.email })} onChange={refresh} />
-            ))}
-          </ListCardRows>
-        </ListCard>
-      )}
-
-      <ListCard>
-        <ListCardHeader>
-          <CardTitle>{t.members}</CardTitle>
-        </ListCardHeader>
-        {users?.length ? (
-          <ListCardRows>
-            {users.map((u) => (
-              <UserRow key={u.id} user={u} />
-            ))}
-          </ListCardRows>
-        ) : (
-          <CardContent className="py-(--card-spacing)">
-            {isPending ? <Loading /> : !users ? <LoadError error={error} /> : <p className="text-sm text-muted-foreground">{t.noMembers}</p>}
-          </CardContent>
-        )}
-      </ListCard>
-    </>
+    </SettingsPage>
   );
 }
 
@@ -300,10 +369,10 @@ function UiModeSelect({ className, defaultValue, name }: { className?: string; d
 
 const modeIcon: Record<UiMode, React.ReactNode> = { simple: <ComposeIcon />, full: <GridIcon /> };
 
-function UserRow({ user: u }: { user: AdminUser }) {
+/** A member: who they are, their access (role, interface), their profile, and removing them. */
+function UserDetail({ user: u, onRemoved }: { user: AdminUser; onRemoved: () => void }) {
   const t = useT(messages);
   const ts = useT(simple);
-  const c = useT(common);
   const qc = useQueryClient();
   const me = useRouteContext({ from: "/app" }).user.id;
   const [title, setTitle] = useState(u.title);
@@ -314,12 +383,13 @@ function UserRow({ user: u }: { user: AdminUser }) {
       api(`/admin/users/${encodeURIComponent(u.id)}`, { method: "PATCH", body: JSON.stringify(patch) }),
     onSettled: () => qc.invalidateQueries({ queryKey: adminUsersQuery.queryKey }),
     onError: () => setTitle(u.title),
-    meta: { success: c.saved },
   });
   const remove = useMutation({
     mutationFn: () => api(`/admin/users/${encodeURIComponent(u.id)}`, { method: "DELETE" }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: adminUsersQuery.queryKey }),
-    meta: { success: t.removed(u.name) },
+    onSuccess: () => {
+      onRemoved();
+      qc.invalidateQueries({ queryKey: adminUsersQuery.queryKey });
+    },
   });
   const saveTitle = () => {
     const next = title.trim();
@@ -327,40 +397,22 @@ function UserRow({ user: u }: { user: AdminUser }) {
     if (next !== u.title) update.mutate({ title: next });
   };
 
+  const locale = intlLocale(useLocale());
   const isMe = u.id === me;
   const access = u.role === "admin" ? "admin" : "user";
+  const busy = remove.isPending || update.isPending;
+  const since = t.memberSince(new Date(u.createdAt).toLocaleDateString(locale, { day: "numeric", month: "long", year: new Date(u.createdAt).getFullYear() === new Date().getFullYear() ? undefined : "numeric" }));
   return (
-    <>
-      <Item size="xs" role="listitem">
-        <ItemMedia>
-          <PersonAvatar person={u} className="size-6" />
-        </ItemMedia>
-        <ItemContent className="min-w-0">
-          <ItemTitle>
-            <span className="truncate">{u.name}</span>
-            {u.title && <span className="truncate text-sm text-muted-foreground">{u.title}</span>}
-          </ItemTitle>
-          <ItemDescription className="truncate">{u.username ? `@${u.username}, ${u.email}` : u.email}</ItemDescription>
-        </ItemContent>
-        <ItemActions>
-          <Badge variant="secondary">{access === "admin" ? t.admin : t.member}</Badge>
-          {isSimple(u) && <Badge variant="outline">{ts.uiMode.simple}</Badge>}
+    <SettingsPage>
+      <IdentityHeader media={<PersonAvatar person={u} className="size-14" />} name={u.name} line={u.title ? `${u.title}, ${since}` : since.charAt(0).toUpperCase() + since.slice(1)} />
+
+      <SettingsSection title={t.access}>
+        <SettingsCard>
           <DropdownMenu>
-            <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label={t.actions} disabled={remove.isPending || update.isPending} />}>
-              <MoreIcon />
-            </DropdownMenuTrigger>
+            <DropdownMenuTrigger render={<SettingsItem interactive label={t.orgRole} value={access === "admin" ? t.admin : t.member} disabled={busy} />} />
             <DropdownMenuContent align="end" className="w-60">
-              <DropdownMenuItem onClick={() => setEditing(true)}>
-                <PencilIcon />
-                {t.editRole}
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => setScheduling(true)}>
-                <CalendarClockIcon />
-                {t.scheduleOf(u.name)}
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
               <DropdownMenuGroup>
-                <DropdownMenuLabel>{isMe ? t.ownAccess : t.access}</DropdownMenuLabel>
+                <DropdownMenuLabel>{isMe ? t.ownAccess : t.orgRole}</DropdownMenuLabel>
                 <DropdownMenuRadioGroup value={access} onValueChange={(role) => role !== access && update.mutate({ role: role as string })}>
                   <DropdownMenuRadioItem value="user" disabled={isMe}>
                     <UserIcon />
@@ -372,7 +424,11 @@ function UserRow({ user: u }: { user: AdminUser }) {
                   </DropdownMenuRadioItem>
                 </DropdownMenuRadioGroup>
               </DropdownMenuGroup>
-              <DropdownMenuSeparator />
+            </DropdownMenuContent>
+          </DropdownMenu>
+          <DropdownMenu>
+            <DropdownMenuTrigger render={<SettingsItem interactive label={ts.interface} value={ts.uiMode[isSimple(u) ? "simple" : "full"]} disabled={busy} />} />
+            <DropdownMenuContent align="end" className="w-60">
               <DropdownMenuGroup>
                 <DropdownMenuLabel>{access === "admin" ? ts.adminsFull : ts.interface}</DropdownMenuLabel>
                 <DropdownMenuRadioGroup value={u.uiMode} onValueChange={(mode) => mode !== u.uiMode && update.mutate({ uiMode: mode as UiMode })}>
@@ -384,22 +440,32 @@ function UserRow({ user: u }: { user: AdminUser }) {
                   ))}
                 </DropdownMenuRadioGroup>
               </DropdownMenuGroup>
-              {!isMe && (
-                <>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem
-                    variant="destructive"
-                    onClick={async () => (await confirmAction({ title: t.removeTitle(u.name), description: t.removeBody, action: t.remove })) && remove.mutate()}
-                  >
-                    <TrashIcon />
-                    {t.remove}
-                  </DropdownMenuItem>
-                </>
-              )}
             </DropdownMenuContent>
           </DropdownMenu>
-        </ItemActions>
-      </Item>
+          <SettingsItem label={t.twoFactor} value={u.twoFactorEnabled ? t.on : t.off} valueTone={u.twoFactorEnabled ? "success" : undefined} />
+        </SettingsCard>
+      </SettingsSection>
+
+      <SettingsSection title={t.profile}>
+        <SettingsCard>
+          <SettingsItem label={t.shownRole} value={u.title || t.addRole} title={t.editRole} disabled={busy} onClick={() => setEditing(true)} />
+          <SettingsItem label={t.email} value={u.email} />
+          {u.username && <SettingsItem label={t.username} value={`@${u.username}`} />}
+          <SettingsItem label={t.availability} title={t.scheduleOf(u.name)} onClick={() => setScheduling(true)} />
+        </SettingsCard>
+      </SettingsSection>
+
+      {!isMe && (
+        <SettingsCard>
+          <SettingsItem
+            label={t.remove}
+            tone="destructive"
+            disabled={busy}
+            onClick={async () => (await confirmAction({ title: t.removeTitle(u.name), description: t.removeBody, action: t.removeAction })) && remove.mutate()}
+          />
+        </SettingsCard>
+      )}
+
       <Dialog open={editing} onOpenChange={(o) => (setEditing(o), o || setTitle(u.title))}>
         <DialogContent className="sm:max-w-sm">
           <DialogHeader>
@@ -430,65 +496,83 @@ function UserRow({ user: u }: { user: AdminUser }) {
           {scheduling && <AvailabilityEditor userId={u.id} self={isMe} />}
         </DialogContent>
       </Dialog>
-    </>
+    </SettingsPage>
   );
 }
 
-function PendingInvitation({
-  invitation: inv,
-  onSent,
-  onChange,
-}: {
-  invitation: AdminInvitation;
-  onSent: (sent: InvitationSent) => void;
-  onChange: () => void;
-}) {
+/** Where an invitation stands: its access and when it went out, or its link expired (in red). */
+function InvitationState({ invitation: inv }: { invitation: AdminInvitation }) {
   const t = useT(messages);
   const locale = intlLocale(useLocale());
   const expired = new Date(inv.expiresAt) < new Date();
+  return (
+    <span className={cn(expired && "text-destructive")}>
+      {expired ? t.expired : t.invitedOn(new Date(inv.createdAt).toLocaleDateString(locale, { day: "numeric", month: "long" }))}
+    </span>
+  );
+}
+
+/** A pending invitation: its access and state, resend it or cancel it. */
+function InvitationDetail({
+  invitation: inv,
+  result,
+  onSent,
+  onRevoked,
+}: {
+  invitation: AdminInvitation;
+  result: InvitationSent | null;
+  onSent: (sent: InvitationSent) => void;
+  onRevoked: () => void;
+}) {
+  const t = useT(messages);
+  const ts = useT(simple);
+  const qc = useQueryClient();
+  const refresh = () => qc.invalidateQueries({ queryKey: adminInvitationsQuery.queryKey });
   const resend = useMutation({
     mutationFn: () => api<InvitationSent>(`/admin/invitations/${encodeURIComponent(inv.id)}/resend`, { method: "POST" }),
     onSuccess: (sent) => {
       onSent(sent);
-      onChange();
+      refresh();
     },
     meta: { loading: t.sending, success: (sent: InvitationSent) => (sent.sent ? t.sentTo(inv.email) : undefined) },
   });
   const revoke = useMutation({
     mutationFn: () => api(`/admin/invitations/${encodeURIComponent(inv.id)}`, { method: "DELETE" }),
-    onSuccess: onChange,
-    meta: { success: t.revoked },
+    onSuccess: () => {
+      onRevoked();
+      refresh();
+    },
   });
 
   return (
-    <Item size="xs" role="listitem">
-      <ItemMedia variant="icon">
-        <MailIcon />
-      </ItemMedia>
-      <ItemContent className="min-w-0">
-        <ItemTitle>
-          <span className="truncate">{inv.email}</span>
-        </ItemTitle>
-        <ItemDescription className={cn("truncate", expired ? "text-destructive" : "text-warning-foreground")}>
-          {`${inv.role === "admin" ? t.admin : t.member}, ${expired ? t.expired : t.invitedOn(new Date(inv.createdAt).toLocaleDateString(locale, { day: "numeric", month: "short" }))}`}
-        </ItemDescription>
-      </ItemContent>
-      <ItemActions>
-        <Button variant="outline" size="sm" disabled={resend.isPending} onClick={() => resend.mutate()}>
-          {t.resend}
-        </Button>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label={t.revoke}
-          title={t.revoke}
+    <SettingsPage>
+      <IdentityHeader
+        media={
+          <span className="flex size-14 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground [&_svg]:size-6">
+            <MailIcon />
+          </span>
+        }
+        name={inv.email}
+        line={t.invitation}
+      />
+      <SettingsSection title={t.access}>
+        <SettingsCard>
+          <SettingsItem label={t.orgRole} value={inv.role === "admin" ? t.admin : t.member} />
+          <SettingsItem label={ts.interface} value={ts.uiMode[inv.uiMode === "simple" ? "simple" : "full"]} />
+          <SettingsItem label={t.status} value={<InvitationState invitation={inv} />} />
+        </SettingsCard>
+      </SettingsSection>
+      {result && <SentNotice result={result} email={inv.email} />}
+      <SettingsCard>
+        <SettingsItem label={t.resend} disabled={resend.isPending} onClick={() => resend.mutate()} chevron={false} />
+        <SettingsItem
+          label={t.revoke}
+          tone="destructive"
           disabled={revoke.isPending}
           onClick={async () => (await confirmAction({ title: t.revokeTitle(inv.email), description: t.revokeBody, action: t.revoke })) && revoke.mutate()}
-        >
-          <CloseIcon />
-        </Button>
-      </ItemActions>
-    </Item>
+        />
+      </SettingsCard>
+    </SettingsPage>
   );
 }
 

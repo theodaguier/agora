@@ -15,6 +15,8 @@ export const safeMessages = defineMessages({
     editKind: { login: "Edit login", card: "Edit payment card", contact: "Edit contact details" } as Record<VaultItemKind, string>,
     tabs: { all: "All", login: "Logins", card: "Payments", contact: "Contact details" } as Record<"all" | VaultItemKind, string>,
     newItem: "New item",
+    botsNote:
+      "Bots never see a card's number or security code. They see logins (with your approval) and contact details, to fill them in for you.",
     field: {
       title: "Title",
       website: "Website",
@@ -41,6 +43,8 @@ export const safeMessages = defineMessages({
     editKind: { login: "Modifier l'identifiant", card: "Modifier la carte de paiement", contact: "Modifier les coordonnées" },
     tabs: { all: "Tout", login: "Identifiants", card: "Paiements", contact: "Coordonnées" },
     newItem: "Nouvel élément",
+    botsNote:
+      "Les bots ne voient jamais le numéro ni le code de sécurité d'une carte. Ils voient les identifiants (sur ton accord) et les coordonnées pour les saisir à ta place.",
     field: {
       title: "Titre",
       website: "Site web",

@@ -97,7 +97,6 @@ export function Updates() {
   const unreject = useMutation({
     mutationFn: (b: { target: string; version: string }) => api(`/admin/updates/rejected/${b.target}/${b.version}`, { method: "DELETE" }),
     onSettled: refresh,
-    meta: { success: t.retryAllowed },
   });
 
   if (!data)

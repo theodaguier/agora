@@ -238,7 +238,7 @@ function EditProject({ conversation: conv, onSaved }: { conversation: Conversati
       else if (logo === null) await api(conversationPath(conv.id, "/avatar"), { method: "DELETE" });
     },
     onSuccess: onSaved,
-    meta: { success: c.saved, error: t.actionFailed },
+    meta: { error: t.actionFailed },
   });
   const valid = title.trim().length > 0;
   const formId = `project-${conv.id}`;
@@ -343,7 +343,7 @@ function AddMembers({ conversation: conv }: { conversation: ConversationDetail }
         qc.invalidateQueries({ queryKey: conversationQuery(conv.id).queryKey }),
         qc.invalidateQueries({ queryKey: conversationsQuery.queryKey }),
       ]),
-    meta: { success: c.added, error: t.addFailed },
+    meta: { error: t.addFailed },
   });
   const pending = add.isPending ? (add.variables.agentIds[0] ?? add.variables.userIds[0]) : null;
 

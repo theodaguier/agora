@@ -233,7 +233,7 @@ export function HostClis() {
   const check = useMutation({
     mutationFn: () => api<{ clis: HostCli[] }>("/admin/host/clis/check", { method: "POST" }),
     onSuccess: (d) => qc.setQueryData(clisKey, d),
-    meta: { loading: t.checking, success: t.checked },
+    meta: { loading: t.checking },
   });
   const update = useMutation({
     mutationFn: (id: string) => api(`/admin/host/clis/${id}/update`, { method: "POST" }),
@@ -350,12 +350,10 @@ function SubscriptionAccountRows({ engine }: { engine: EngineId }) {
   const activate = useMutation({
     mutationFn: (id: string | null) => api<SubscriptionAccounts>(`/admin/host/${engine}/active`, { method: "PUT", body: JSON.stringify({ id }) }),
     onSuccess: saved,
-    meta: { success: (d: SubscriptionAccounts, id: string | null) => (id ? t.nowUsing(name, d.accounts.find((a) => a.id === id)?.email ?? "") : t.nowUsingMachine(name)) },
   });
   const remove = useMutation({
     mutationFn: (id: string) => api<SubscriptionAccounts>(`/admin/host/${engine}/accounts/${encodeURIComponent(id)}`, { method: "DELETE" }),
     onSuccess: saved,
-    meta: { success: t.accountRemoved },
   });
   if (!data) return null;
 
@@ -452,7 +450,7 @@ function AddClaudeAccount({ onSaved }: { onSaved: (d: SubscriptionAccounts) => v
       setCode("");
       void start.refetch();
     },
-    meta: { success: (d: SubscriptionAccounts) => t.accountAdded(d.accounts.at(-1)?.email ?? ""), error: false },
+    meta: { error: false },
   });
   // Closed before the end: the waiting `claude auth login` is stopped (a no-op once the account is added).
   useEffect(

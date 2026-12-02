@@ -20,6 +20,7 @@ import {
   AppWindow, Workflow, Cpu, Combine, FileInput, Shapes, X,
   Bold, Italic, Underline, Strikethrough, List, ListOrdered, TextQuote, Type, Heading1, Heading2, Heading3, ListTodo, ListCollapse,
   SquareCode, Table, MessageSquareText, SeparatorHorizontal, GripVertical, Highlighter, AlignLeft, AlignCenter, AlignRight, ArrowDown, CodeXml,
+  MessagesSquare, Menu, Gauge, Zap, ArrowLeft,
 } from "lucide-react";
 
 /**
@@ -56,6 +57,11 @@ export const LUCIDE: Record<string, LucideIcon> = {
   "mail-integration": Mail,
   "calendar-integration": Calendar,
   "chat-integration": MessageCircle,
+  chats: MessagesSquare,
+  "arrow-left": ArrowLeft,
+  menu: Menu,
+  gauge: Gauge,
+  flash: Zap,
   "tasks-integration": SquareCheck,
   "files-integration": Folder,
   "contacts-integration": Contact,

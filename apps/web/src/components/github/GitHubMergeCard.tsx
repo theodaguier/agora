@@ -67,7 +67,7 @@ export function GitHubMergeCard({ id, bot, repo, number }: { id: string; bot: st
     },
     // Already answered or expired: show where it stands.
     onError: () => qc.invalidateQueries({ queryKey: githubMergeRequestQuery(id).queryKey }),
-    meta: { success: (next: GitHubMergeRequestDto) => (next.status === "approved" ? t.approved : next.status === "denied" ? t.denied : t.status[next.status]), error: false },
+    meta: { error: false },
   });
 
   if (error)

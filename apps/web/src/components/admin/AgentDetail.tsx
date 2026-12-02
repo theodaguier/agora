@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { IntegrationIcon, TrashIcon } from "@/components/icons";
 import { useState, type ReactNode } from "react";
 import { AgentAvatar } from "@/components/AgentAvatar";
-import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from "@/components/ui/breadcrumb";
+import { IdentityHeader, SettingsPage } from "@/components/settings/parts";
 import { Button } from "@/components/ui/button";
 import { ListCard, ListCardHeader, ListCardRows } from "@/components/list-card";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -134,27 +134,13 @@ const messages = defineMessages<{
   },
 });
 
-export function AgentDetail({ agent, onBack }: { agent: AdminAgent; onBack: () => void }) {
-  const t = useT(messages);
+/** Figma « Agora v3 · réglages »: the agent selected in Paramètres › Agents, in the right pane: who it is, then its settings. */
+export function AgentDetail({ agent }: { agent: AdminAgent }) {
   return (
-    <>
-      <Breadcrumb>
-        <BreadcrumbList>
-          <BreadcrumbItem>
-            <BreadcrumbLink render={<button type="button" onClick={onBack} />}>{t.agents}</BreadcrumbLink>
-          </BreadcrumbItem>
-          <BreadcrumbSeparator />
-          <BreadcrumbItem>
-            <BreadcrumbPage>{agent.name}</BreadcrumbPage>
-          </BreadcrumbItem>
-        </BreadcrumbList>
-      </Breadcrumb>
-      <div className="flex items-center gap-3">
-        <AgentAvatar agent={{ avatar: { shape: agent.avatarShape, color: agent.avatarColor } }} className="size-10" />
-        <h2 className="text-base font-medium">{agent.name}</h2>
-      </div>
+    <SettingsPage>
+      <IdentityHeader media={<AgentAvatar agent={{ avatar: { shape: agent.avatarShape, color: agent.avatarColor } }} className="size-14" />} name={agent.name} />
       <AgentEditor agent={agent} />
-    </>
+    </SettingsPage>
   );
 }
 
@@ -366,7 +352,6 @@ function SkillsSection({ agentId }: { agentId: string }) {
       setAction({ id: r.name, skill });
       toast.loading(t.uninstalling, { id: r.name });
     },
-    meta: { success: (r: { name?: string } | undefined, skill: string) => (r?.name ? undefined : t.uninstalled(skill)) },
   });
   useAction(action?.id ?? null, (ok) => {
     if (action) toast[ok ? "success" : "error"](ok ? t.uninstalled(action.skill) : t.uninstallFailed(action.skill), { id: action.id });

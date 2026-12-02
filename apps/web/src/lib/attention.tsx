@@ -35,26 +35,50 @@ export function notifyCodeSession(session: CodeSession, before: CodeSessionState
   const state = codeSessionState(session);
   if (!before || state === before || !TOLD.includes(state) || sessionOnScreen(session)) return;
   const t = tr(codeSessions);
-  const title = { waiting: t.notify.waiting, finished: t.notify.finished, merged: t.notify.merged, failed: t.notify.failed }[state as "waiting" | "finished" | "merged" | "failed"](session.title);
-  const description = state === "waiting" ? (session.question?.text ?? session.approval?.title) : (session.result?.split("\n", 1)[0] ?? undefined);
-  toast(title, {
+  // Figma « Agora v3 · toasts »: the session's name as the title, its state then what it says underneath.
+  const said = state === "waiting" ? (session.question?.text ?? session.approval?.title) : (session.result?.split("\n", 1)[0] ?? undefined);
+  const head = t.notify.state[state as "waiting" | "finished" | "merged" | "failed"];
+  const description = said ? t.notify.said(head, said) : head;
+  toast(session.title, {
     id: `code:${session.id}`,
-    description: description && description.length > 140 ? `${description.slice(0, 139)}…` : description,
+    description: description.length > 140 ? `${description.slice(0, 139)}…` : description,
     icon: <CodeStateIcon state={state} />,
     duration: state === "waiting" ? 12_000 : 6_000,
     action: { label: state === "waiting" ? t.notify.reply : t.notify.open, onClick: () => openCodeSession(session) },
   });
 }
 
-/** A bot's message for you, in a conversation you are not looking at: its toast. */
-export function notifyBotMessage(conversationId: string, message: Message) {
+/** Bot messages each conversation's toast stands for, until it goes away: they are counted, not stacked. */
+const unseen = new Map<string, number>();
+
+/**
+ * A bot's message for you, in a conversation you are not looking at: one toast per conversation, which
+ * the next messages update in place (so a reply in three messages, or a return to the tab, is one toast).
+ * `where` names a group conversation; null for a direct one, the bot's name saying it already.
+ */
+export function notifyBotMessage(conversationId: string, message: Message, where: string | null) {
   const author = message.author as Author;
   if (author?.kind !== "agent" || message.kind !== "bot" || !message.text.trim() || conversationOnScreen(conversationId)) return;
-  const text = message.text.replace(/\s+/g, " ").trim();
-  toast(author.name, {
-    id: `message:${message.id}`,
+  const t = tr(codeSessions).notify;
+  const count = (unseen.get(conversationId) ?? 0) + 1;
+  unseen.set(conversationId, count);
+  const flat = message.text.replace(/\s+/g, " ").trim();
+  const text = where ? t.said(author.name, flat) : flat;
+  const title = count === 1 ? (where ?? author.name) : where ? t.messagesIn(count, where) : t.messagesFrom(count, author.name);
+  const forget = () => unseen.delete(conversationId);
+  toast(title, {
+    id: `chat:${conversationId}`,
     description: text.length > 140 ? `${text.slice(0, 139)}…` : text,
     icon: <AgentAvatar agent={author} className="size-5" />,
-    action: { label: tr(codeSessions).notify.open, onClick: () => void go(conversationId) },
+    duration: 8_000,
+    onDismiss: forget,
+    onAutoClose: forget,
+    action: {
+      label: t.open,
+      onClick: () => {
+        forget();
+        void go(conversationId);
+      },
+    },
   });
 }

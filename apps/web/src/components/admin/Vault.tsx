@@ -1,26 +1,22 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
-import { AgentAvatar } from "@/components/AgentAvatar";
+import { useState, type ReactNode } from "react";
 import { confirmAction } from "@/lib/confirm";
 import { FormLabel } from "@/components/FormLabel";
-import { LockIcon, MoreIcon, TrashIcon, KeyIcon } from "@/components/icons";
+import { KeyIcon, TerminalIcon } from "@/components/icons";
 import { Button } from "@/components/ui/button";
-import { ListCard, ListCardHeader, ListCardRows } from "@/components/list-card";
-import { Card, CardAction, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { PaneGroup, paneRow, RowText } from "@/components/TwoPane";
+import { IdentityHeader, SettingsCard, SettingsItem, SettingsPage } from "@/components/settings/parts";
+import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { AgentTargets } from "@/components/marketplace/AgentTargets";
-import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Field, FieldDescription, FieldGroup } from "@/components/ui/field";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
 import { Input } from "@/components/ui/input";
-import { Item, ItemActions, ItemContent, ItemDescription, ItemTitle } from "@/components/ui/item";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { api, type AdminAgent } from "@/lib/api";
 import { adminAgentsQuery } from "@/lib/queries";
 import { defineMessages, useT } from "@/i18n";
 import { common } from "@agora/core/i18n";
-import { ErrorText, LoadError, Loading, SectionHeader, useRestartNeeded, SettingTile } from "./ui";
+import { ErrorText, LoadError, Loading, useRestartNeeded } from "./ui";
 
 type Secret = { key: string; preview: string | null; description: string; instance: boolean; agents: string[] };
 
@@ -118,150 +114,116 @@ const messages = defineMessages({
 
 const isMain = (a: AdminAgent) => a.hermesProfile === "default";
 
-/**
- * The organization's technical secrets. `embedded`: a section of the Coffre-fort tab (one place for
- * everything secret), its title as a section's rather than a tab's.
- */
-export function Vault({ embedded }: { embedded?: boolean } = {}) {
-  const t = useT(messages);
-  const c = useT(common);
-  const qc = useQueryClient();
-  const flagRestart = useRestartNeeded();
-  const { data: secrets, isPending, error } = useQuery(vaultQuery);
-  const { data: agents = [] } = useQuery(adminAgentsQuery);
-  // null: closed; "": new credential; otherwise the key being edited.
-  const [editing, setEditing] = useState<string | null>(null);
-  const remove = useMutation({
-    mutationFn: (key: string) => api(`/admin/hermes/vault/${encodeURIComponent(key)}`, { method: "DELETE" }),
-    onSuccess: flagRestart,
-    onSettled: () => qc.invalidateQueries({ queryKey: vaultQuery.queryKey }),
-    meta: { success: c.deleted },
-  });
+export const technicalSecrets = messages;
 
-  const summary = (s: Secret) => {
+/** What the Coffre-fort's `?open=` holds for the technical secrets: `secret:<KEY>`, `secret:new`, `secret:env` (the developer view). */
+export const SECRET_NEW = "secret:new";
+export const SECRET_ENV = "secret:env";
+export const secretId = (key: string) => `secret:${key}`;
+
+/**
+ * The organization's technical secrets, a group of the Coffre-fort's list (admins): one row per
+ * secret, its masked value and who may read it, then the instance's .env as text.
+ */
+export function TechnicalSecretsGroup({ selected, onSelect }: { selected: string | undefined; onSelect: (id: string) => void }) {
+  const t = useT(messages);
+  const { data: secrets, isPending, error } = useQuery(vaultQuery);
+  const summary = useSecretSummary();
+  return (
+    <PaneGroup label={t.title} count={secrets?.length}>
+      {isPending ? (
+        <Loading />
+      ) : error ? (
+        <div className="px-2">
+          <LoadError error={error} />
+        </div>
+      ) : (
+        secrets?.map((s) => (
+          <button key={s.key} type="button" aria-current={selected === secretId(s.key) || undefined} className={paneRow(selected === secretId(s.key))} onClick={() => onSelect(secretId(s.key))}>
+            <RowIcon>
+              <KeyIcon />
+            </RowIcon>
+            <RowText title={<span className="font-mono text-xs">{s.key}</span>} preview={[s.preview, summary(s)].filter(Boolean).join(", ")} />
+          </button>
+        ))
+      )}
+      <button type="button" aria-current={selected === SECRET_ENV || undefined} className={paneRow(selected === SECRET_ENV)} onClick={() => onSelect(SECRET_ENV)}>
+        <RowIcon>
+          <TerminalIcon />
+        </RowIcon>
+        <RowText title={t.devLabel} preview={t.developer} />
+      </button>
+    </PaneGroup>
+  );
+}
+
+/** A row's icon in a small muted tile. */
+function RowIcon({ children }: { children: ReactNode }) {
+  return <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground [&_svg]:size-3.5">{children}</span>;
+}
+
+/** Who may read a secret: all agents, none, or some of them. */
+function useSecretSummary() {
+  const t = useT(messages);
+  const { data: agents = [] } = useQuery(adminAgentsQuery);
+  return (s: Secret) => {
     const granted = new Set(s.agents);
     const n = agents.filter((a) => granted.has(a.id) || (isMain(a) && s.instance)).length;
     return n === 0 ? t.none : n === agents.length ? t.all : t.some(n, agents.length);
   };
+}
 
+/**
+ * The right pane for a technical secret (`id` from the list): a new one, one to edit, or the
+ * instance's .env as text. Saving flags the gateway restart.
+ */
+export function TechnicalSecretPane({ id, onSelect }: { id: string; onSelect: (id: string | undefined) => void }) {
+  const { data: secrets, isPending } = useQuery(vaultQuery);
+  const { data: agents = [], isPending: agentsPending } = useQuery(adminAgentsQuery);
+  if (id === SECRET_ENV) return <DeveloperView />;
+  if (isPending || agentsPending) return null;
+  const secret = id === SECRET_NEW ? undefined : secrets?.find((s) => secretId(s.key) === id);
+  if (id !== SECRET_NEW && !secret) return null;
   return (
-    <>
-      {embedded ? (
-        <div className="mt-4 flex flex-col gap-0.5">
-          <h3 className="text-ui font-medium">{t.title}</h3>
-          <p className="text-xs text-muted-foreground">{t.text}</p>
-        </div>
-      ) : (
-        <SectionHeader title={t.title} text={t.text} />
-      )}
-      <Tabs defaultValue="list" className="gap-4">
-        <TabsList>
-          <TabsTrigger value="list">{t.list}</TabsTrigger>
-          <TabsTrigger value="developer">{t.developer}</TabsTrigger>
-        </TabsList>
-        <TabsContent value="developer">
-          <DeveloperView />
-        </TabsContent>
-        <TabsContent value="list">
-          <ListCard>
-            <ListCardHeader>
-              <CardTitle>{t.listTitle}</CardTitle>
-              <CardAction>
-                <Button variant="outline" size="sm" onClick={() => setEditing("")}>
-                  {t.add}
-                </Button>
-              </CardAction>
-            </ListCardHeader>
-            {isPending ? (
-              <CardContent className="py-(--card-spacing)">
-                <Loading />
-              </CardContent>
-            ) : error ? (
-              <CardContent className="py-(--card-spacing)">
-                <LoadError error={error} />
-              </CardContent>
-            ) : secrets?.length ? (
-              <ListCardRows>
-                {secrets.map((s) => (
-                  <Item size="xs" key={s.key}>
-                    <SettingTile>
-                      <KeyIcon />
-                    </SettingTile>
-                    <ItemContent className="min-w-0">
-                      <ItemTitle>{s.key}</ItemTitle>
-                      <ItemDescription className="truncate">{[s.preview, summary(s)].filter(Boolean).join(", ")}</ItemDescription>
-                    </ItemContent>
-                    <ItemActions>
-                      <Button variant="outline" size="sm" onClick={() => setEditing(s.key)}>
-                        {t.edit}
-                      </Button>
-                      <DropdownMenu>
-                        <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label={t.more(s.key)} />}>
-                          <MoreIcon />
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end" className="w-40">
-                          <DropdownMenuItem
-                            variant="destructive"
-                            onClick={async () =>
-                              (await confirmAction({ title: t.removeTitle(s.key), description: t.removeText, action: c.delete })) && remove.mutate(s.key)
-                            }
-                          >
-                            <TrashIcon />
-                            {c.delete}
-                          </DropdownMenuItem>
-                        </DropdownMenuContent>
-                      </DropdownMenu>
-                    </ItemActions>
-                  </Item>
-                ))}
-              </ListCardRows>
-            ) : (
-              <CardContent className="py-(--card-spacing)">
-                <p className="text-sm text-muted-foreground">{t.emptyText}</p>
-              </CardContent>
-            )}
-          </ListCard>
-        </TabsContent>
-      </Tabs>
-      <Dialog open={editing !== null} onOpenChange={(open) => !open && setEditing(null)}>
-        {editing !== null && (
-          <SecretDialog
-            key={editing}
-            secret={secrets?.find((s) => s.key === editing)}
-            taken={(key) => !!secrets?.some((s) => s.key === key)}
-            agents={agents}
-            onSaved={() => {
-              flagRestart();
-              setEditing(null);
-            }}
-          />
-        )}
-      </Dialog>
-    </>
+    <SecretPane
+      key={id}
+      secret={secret}
+      taken={(key) => !!secrets?.some((s) => s.key === key)}
+      agents={agents}
+      onSaved={(key) => onSelect(secretId(key))}
+      onRemoved={() => onSelect(undefined)}
+      onCancel={() => onSelect(undefined)}
+    />
   );
 }
 
-function SecretDialog({
+function SecretPane({
   secret,
   taken,
   agents,
   onSaved,
+  onRemoved,
+  onCancel,
 }: {
   secret?: Secret;
   taken: (key: string) => boolean;
   agents: AdminAgent[];
-  onSaved: () => void;
+  onSaved: (key: string) => void;
+  onRemoved: () => void;
+  onCancel: () => void;
 }) {
   const t = useT(messages);
   const c = useT(common);
   const qc = useQueryClient();
+  const flagRestart = useRestartNeeded();
   const [key, setKey] = useState(secret?.key ?? "");
   const [value, setValue] = useState("");
   const [shown, setShown] = useState(false);
-  const [picked, setPicked] = useState(() => {
+  const initialPicked = () => {
     const granted = secret && new Set(secret.agents);
     return agents.filter((a) => !isMain(a) && (granted ? granted.has(a.id) : true)).map((a) => a.id);
-  });
+  };
+  const [picked, setPicked] = useState(initialPicked);
   const save = useMutation({
     mutationFn: () =>
       api(`/admin/hermes/vault/${encodeURIComponent(key)}`, {
@@ -269,97 +231,132 @@ function SecretDialog({
         body: JSON.stringify({ ...(value && { value }), agentIds: picked }),
       }),
     onSuccess: async () => {
+      flagRestart();
+      setValue("");
       await qc.invalidateQueries({ queryKey: vaultQuery.queryKey });
-      onSaved();
+      onSaved(key);
     },
-    meta: { success: c.saved, error: false },
+    // An edited secret stays on screen: the toast says it was written.
+    meta: { error: false, success: secret ? c.saved : undefined },
+  });
+  const remove = useMutation({
+    mutationFn: () => api(`/admin/hermes/vault/${encodeURIComponent(secret!.key)}`, { method: "DELETE" }),
+    onSuccess: () => {
+      flagRestart();
+      onRemoved();
+    },
+    onSettled: () => qc.invalidateQueries({ queryKey: vaultQuery.queryKey }),
   });
 
   const nameError = key && !KEY.test(key) ? t.nameInvalid : !secret && taken(key) ? t.nameTaken : null;
   const valid = !!key && !nameError && (secret ? true : !!value);
+  const dirty = !secret || !!value || picked.join() !== initialPicked().join();
 
   return (
-    <DialogContent className="sm:max-w-md">
-      <DialogHeader>
-        <DialogTitle>{secret ? t.editTitle(secret.key) : t.newTitle}</DialogTitle>
-        <DialogDescription>{t.dialogText}</DialogDescription>
-      </DialogHeader>
+    <SettingsPage>
+      <IdentityHeader
+        media={
+          <span className="flex size-14 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground [&_svg]:size-6">
+            <KeyIcon />
+          </span>
+        }
+        name={secret ? <span className="font-mono">{secret.key}</span> : t.newTitle}
+        line={t.dialogText}
+      />
       <form
-        id="vault-secret"
         onSubmit={(e) => {
           e.preventDefault();
           if (valid) save.mutate();
         }}
       >
-        <FieldGroup>
-          {!secret && (
-            <Field data-invalid={!!nameError}>
-              <FormLabel htmlFor="vault-key" required>
-                {t.name}
-              </FormLabel>
-              <Input
-                id="vault-key"
-                autoComplete="off"
-                spellCheck={false}
-                autoFocus
-                aria-invalid={!!nameError}
-                value={key}
-                onChange={(e) => setKey(e.target.value.toUpperCase())}
-                onPaste={(e) => {
-                  // A whole KEY=value line from a .env fills both fields.
-                  const line = e.clipboardData.getData("text").trim().replace(/^export\s+/, "");
-                  const m = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/.exec(line);
-                  if (!m) return;
-                  e.preventDefault();
-                  setKey(m[1]!.toUpperCase());
-                  setValue(m[2]!.replace(/^(["'])(.*)\1$/, "$2"));
-                }}
-              />
-              <FieldDescription>{nameError ?? t.nameHelp}</FieldDescription>
-            </Field>
+        <Card>
+          <CardContent>
+            <FieldGroup>
+              {!secret && (
+                <Field data-invalid={!!nameError}>
+                  <FormLabel htmlFor="vault-key" required>
+                    {t.name}
+                  </FormLabel>
+                  <Input
+                    id="vault-key"
+                    autoComplete="off"
+                    spellCheck={false}
+                    autoFocus
+                    aria-invalid={!!nameError}
+                    value={key}
+                    onChange={(e) => setKey(e.target.value.toUpperCase())}
+                    onPaste={(e) => {
+                      // A whole KEY=value line from a .env fills both fields.
+                      const line = e.clipboardData.getData("text").trim().replace(/^export\s+/, "");
+                      const m = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/.exec(line);
+                      if (!m) return;
+                      e.preventDefault();
+                      setKey(m[1]!.toUpperCase());
+                      setValue(m[2]!.replace(/^(["'])(.*)\1$/, "$2"));
+                    }}
+                  />
+                  <FieldDescription>{nameError ?? t.nameHelp}</FieldDescription>
+                </Field>
+              )}
+              <Field>
+                <FormLabel htmlFor="vault-value" required={!secret}>
+                  {secret ? t.newValue : t.value}
+                </FormLabel>
+                <InputGroup>
+                  <InputGroupInput
+                    id="vault-value"
+                    type={shown ? "text" : "password"}
+                    autoComplete="new-password"
+                    spellCheck={false}
+                    value={value}
+                    onChange={(e) => setValue(e.target.value)}
+                  />
+                  <InputGroupAddon align="inline-end">
+                    <InputGroupButton size="sm" onClick={() => setShown((s) => !s)}>
+                      {shown ? t.hide : t.show}
+                    </InputGroupButton>
+                  </InputGroupAddon>
+                </InputGroup>
+                {secret?.preview && <FieldDescription>{t.keepValue(secret.preview)}</FieldDescription>}
+              </Field>
+              {agents.length > 0 && (
+                <AgentTargets
+                  legend={t.agents}
+                  hint={t.agentsHelp}
+                  value={picked}
+                  onChange={setPicked}
+                  locked={agents.filter(isMain).map((a) => a.id)}
+                  lockedLabel={t.main}
+                />
+              )}
+              <ErrorText error={save.error} />
+            </FieldGroup>
+          </CardContent>
+          {dirty && (
+            <CardFooter className="justify-end gap-2">
+              {!secret && (
+                <Button type="button" variant="outline" onClick={onCancel}>
+                  {c.cancel}
+                </Button>
+              )}
+              <Button type="submit" disabled={!valid || save.isPending}>
+                {save.isPending ? c.saving : c.save}
+              </Button>
+            </CardFooter>
           )}
-          <Field>
-            <FormLabel htmlFor="vault-value" required={!secret}>
-              {secret ? t.newValue : t.value}
-            </FormLabel>
-            <InputGroup>
-              <InputGroupInput
-                id="vault-value"
-                type={shown ? "text" : "password"}
-                autoComplete="new-password"
-                spellCheck={false}
-                autoFocus={!!secret}
-                value={value}
-                onChange={(e) => setValue(e.target.value)}
-              />
-              <InputGroupAddon align="inline-end">
-                <InputGroupButton size="sm" onClick={() => setShown((s) => !s)}>
-                  {shown ? t.hide : t.show}
-                </InputGroupButton>
-              </InputGroupAddon>
-            </InputGroup>
-            {secret?.preview && <FieldDescription>{t.keepValue(secret.preview)}</FieldDescription>}
-          </Field>
-          {agents.length > 0 && (
-            <AgentTargets
-              legend={t.agents}
-              hint={t.agentsHelp}
-              value={picked}
-              onChange={setPicked}
-              locked={agents.filter(isMain).map((a) => a.id)}
-              lockedLabel={t.main}
-            />
-          )}
-          <ErrorText error={save.error} />
-        </FieldGroup>
+        </Card>
       </form>
-      <DialogFooter>
-        <DialogClose render={<Button variant="outline" />}>{c.cancel}</DialogClose>
-        <Button type="submit" form="vault-secret" disabled={!valid || save.isPending}>
-          {save.isPending ? c.saving : c.save}
-        </Button>
-      </DialogFooter>
-    </DialogContent>
+      {secret && (
+        <SettingsCard>
+          <SettingsItem
+            label={c.delete}
+            tone="destructive"
+            disabled={remove.isPending}
+            onClick={async () => (await confirmAction({ title: t.removeTitle(secret.key), description: t.removeText, action: c.delete })) && remove.mutate()}
+          />
+        </SettingsCard>
+      )}
+    </SettingsPage>
   );
 }
 
@@ -412,50 +409,61 @@ function DeveloperView() {
   const dirty = draft !== null && draft !== original;
 
   return (
-    <form
-      onSubmit={(e) => {
-        e.preventDefault();
-        void submit();
-      }}
-    >
-      <Card>
-        <CardHeader>
-          <CardTitle>
-            <label htmlFor="vault-raw">{t.devLabel}</label>
-          </CardTitle>
-          <CardDescription>{t.devHelp}</CardDescription>
-        </CardHeader>
-        <CardContent>
-          {raw.isPending ? (
-            <Loading />
-          ) : raw.error ? (
-            <LoadError error={raw.error} />
-          ) : (
-            <Textarea
-              id="vault-raw"
-              rows={12}
-              spellCheck={false}
-              autoComplete="off"
-              autoCapitalize="off"
-              wrap="off"
-              placeholder="OPENAI_API_KEY=sk-…"
-              value={text}
-              onChange={(e) => setDraft(e.target.value)}
-            />
+    <SettingsPage>
+      <IdentityHeader
+        media={
+          <span className="flex size-14 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground [&_svg]:size-6">
+            <TerminalIcon />
+          </span>
+        }
+        name={t.devLabel}
+        line={t.text}
+      />
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          void submit();
+        }}
+      >
+        <Card>
+          <CardHeader>
+            <CardTitle>
+              <label htmlFor="vault-raw">{t.devLabel}</label>
+            </CardTitle>
+            <CardDescription>{t.devHelp}</CardDescription>
+          </CardHeader>
+          <CardContent>
+            {raw.isPending ? (
+              <Loading />
+            ) : raw.error ? (
+              <LoadError error={raw.error} />
+            ) : (
+              <Textarea
+                id="vault-raw"
+                rows={12}
+                spellCheck={false}
+                autoComplete="off"
+                autoCapitalize="off"
+                wrap="off"
+                placeholder="OPENAI_API_KEY=sk-…"
+                value={text}
+                onChange={(e) => setDraft(e.target.value)}
+              />
+            )}
+          </CardContent>
+          {/* Saved on demand: the buttons only show once the text changed. */}
+          {dirty && (
+            <CardFooter className="justify-end">
+              <Button type="button" variant="outline" disabled={save.isPending} onClick={() => setDraft(null)}>
+                {t.reset}
+              </Button>
+              <Button type="submit" disabled={save.isPending}>
+                {save.isPending ? c.saving : c.save}
+              </Button>
+            </CardFooter>
           )}
-        </CardContent>
-        {/* Saved on demand: the buttons only show once the text changed. */}
-        {dirty && (
-          <CardFooter className="justify-end">
-            <Button type="button" variant="outline" disabled={save.isPending} onClick={() => setDraft(null)}>
-              {t.reset}
-            </Button>
-            <Button type="submit" disabled={save.isPending}>
-              {save.isPending ? c.saving : c.save}
-            </Button>
-          </CardFooter>
-        )}
-      </Card>
-    </form>
+        </Card>
+      </form>
+    </SettingsPage>
   );
 }

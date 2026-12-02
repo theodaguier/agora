@@ -23,11 +23,12 @@ export type TabTarget =
   | { kind: "preview"; conversationId: string; previewKey: string }
   | { kind: "artifact"; artifactId: string }
   | { kind: "project"; projectId: string }
-  | { kind: "new" | "tasks" | "inbox" | "sessions" | "artifacts" };
+  | { kind: "new" | "tasks" | "inbox" | "sessions" | "artifacts" | "discussions" | "agents" };
 
 /** What a path shows in a tab; null for a path that is not one (home, settings routes…). */
 export function parseTab(path: string): TabTarget | null {
-  if (path === "/new" || path === "/tasks" || path === "/inbox" || path === "/sessions" || path === "/artifacts") return { kind: path.slice(1) as "new" | "tasks" | "inbox" | "sessions" | "artifacts" };
+  if (["/new", "/tasks", "/inbox", "/sessions", "/artifacts", "/discussions", "/agents"].includes(path))
+    return { kind: path.slice(1) as "new" | "tasks" | "inbox" | "sessions" | "artifacts" | "discussions" | "agents" };
   const project = /^\/p\/([^/]+)$/.exec(path);
   if (project) return { kind: "project", projectId: decodeURIComponent(project[1]!) };
   const artifact = /^\/artifacts\/([^/]+)$/.exec(path);

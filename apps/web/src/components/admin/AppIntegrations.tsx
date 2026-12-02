@@ -4,23 +4,20 @@ import type { IntegrationType } from "@agora/core";
 import { common } from "@agora/core/i18n";
 import { confirmAction } from "@/lib/confirm";
 import { FormLabel } from "@/components/FormLabel";
-import { LogOutIcon, MoreIcon } from "@/components/icons";
 import { IntegrationTile } from "@/components/marketplace/IntegrationType";
 import { StatusLine } from "@/components/views/block";
 import { Button } from "@/components/ui/button";
-import { ListCard, ListCardHeader, ListCardRows } from "@/components/list-card";
-import { CardContent, CardTitle } from "@/components/ui/card";
+import { PaneBody, PaneHeader, paneRow, RowText, TwoPane } from "@/components/TwoPane";
+import { IdentityHeader, SettingsCard, SettingsItem, SettingsPage, useSettingsSelection } from "@/components/settings/parts";
+import { Card, CardContent, CardFooter } from "@/components/ui/card";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Field, FieldDescription, FieldGroup } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
-import { Item, ItemActions, ItemContent, ItemDescription, ItemMedia, ItemTitle } from "@/components/ui/item";
 import { defineMessages, useT } from "@/i18n";
 import { api, type AppIntegration } from "@/lib/api";
 import { brandsQuery } from "@/lib/queries";
-import { cn } from "@/lib/utils";
-import { ErrorText, LoadError, Loading, SectionHeader } from "./ui";
+import { ErrorText, LoadError, Loading } from "./ui";
 
 type Id = AppIntegration["id"];
 type FieldSpec = { name: string; secret?: boolean };
@@ -193,15 +190,69 @@ const integrationsQuery = { queryKey: ["admin", "integrations"], queryFn: () => 
 type GithubApp = { slug: string; owner: string; url: string; installUrl: string; accounts: string[] } | null;
 export const githubAppQuery = { queryKey: ["admin", "github-app"], queryFn: () => api<GithubApp>("/admin/github-app") };
 
-/** Settings › Integrations (admin): the third-party services the app itself uses. */
+/**
+ * Settings › Integrations (admin): the third-party services the app itself uses. Figma « Agora v3 ·
+ * réglages » list pages: the services on the left, the selected one on the right, its keys in a card.
+ */
 export function AppIntegrations() {
   const t = useT(messages);
-  const c = useT(common);
-  const qc = useQueryClient();
   const { data, error, isPending } = useQuery(integrationsQuery);
-  const [editing, setEditing] = useState<Id | null>(null);
-  const [connectingGithub, setConnectingGithub] = useState(false);
   const githubApp = useQuery(githubAppQuery).data ?? null;
+  // `?open=`: the service's id; the first one until another is picked.
+  const { open, selected, select } = useSettingsSelection(data?.[0]?.id);
+  const integration = data?.find((i) => i.id === selected);
+
+  const list = (
+    <>
+      <PaneHeader title={t.title} count={data?.length} />
+      <PaneBody>
+        {isPending ? (
+          <Loading />
+        ) : error ? (
+          <LoadError error={error} />
+        ) : (
+          <div role="list" className="flex flex-col gap-px">
+            {data?.map((i) => {
+              const spec = SPECS[i.id];
+              return (
+                <button key={i.id} type="button" role="listitem" aria-current={selected === i.id || undefined} className={paneRow(selected === i.id)} onClick={() => select(i.id)}>
+                  <IntegrationTile type={spec.type} domain={spec.domain} className="size-6 rounded-md [&_img]:size-5 [&_svg]:size-4" />
+                  <RowText title={spec.name} preview={t.purpose[i.id]} />
+                  <IntegrationState integration={i} app={i.id === "github" ? githubApp : null} />
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </PaneBody>
+    </>
+  );
+
+  return (
+    <TwoPane list={list} detailOpen={!!open} onBack={() => select(undefined)}>
+      {integration && <IntegrationPane key={integration.id} integration={integration} app={integration.id === "github" ? githubApp : null} />}
+    </TwoPane>
+  );
+}
+
+/** Where a service stands: connected here, set by the server's environment, or (GitHub's app) still to install. */
+function IntegrationState({ integration: i, app }: { integration: AppIntegration; app: GithubApp }) {
+  const t = useT(messages);
+  if (app && !app.accounts.length) return <StatusLine tone="warning">{t.github.toInstall}</StatusLine>;
+  const source = app ? "app" : i.source;
+  if (!source) return null;
+  return <StatusLine tone={source === "app" ? "success" : "info"}>{source === "app" ? t.connected : t.fromEnv}</StatusLine>;
+}
+
+/** A service in the right pane: what it's for, its keys (or GitHub's app and its accounts), disconnecting it. */
+function IntegrationPane({ integration: i, app }: { integration: AppIntegration; app: GithubApp }) {
+  const t = useT(messages);
+  const qc = useQueryClient();
+  const spec = SPECS[i.id];
+  const [connectingGithub, setConnectingGithub] = useState(false);
+  // GitHub without anything set up: through Agora's app first, a token only if asked.
+  const [tokenAsked, setTokenAsked] = useState(false);
+  const source = app ? "app" : i.source;
   // The project page's repository picker and the code sessions' list of repositories.
   const reposChanged = () => {
     qc.invalidateQueries({ queryKey: ["github"] });
@@ -218,202 +269,150 @@ export function AppIntegrations() {
       qc.setQueryData(githubAppQuery.queryKey, null);
       reposChanged();
     },
-    meta: { success: c.removed },
   });
   const remove = useMutation({
-    mutationFn: (id: Id) => api<AppIntegration[]>(`/admin/integrations/${id}`, { method: "DELETE" }),
+    mutationFn: () => api<AppIntegration[]>(`/admin/integrations/${i.id}`, { method: "DELETE" }),
     onSuccess: onChange,
-    meta: { success: c.removed },
   });
+  const offerApp = i.id === "github" && !app && !i.source;
 
   return (
-    <>
-      <SectionHeader title={t.title} text={t.intro} />
-      <ListCard>
-        <ListCardHeader>
-          <CardTitle>{t.services}</CardTitle>
-        </ListCardHeader>
-        {isPending ? (
-          <CardContent className="py-(--card-spacing)">
-            <Loading />
-          </CardContent>
-        ) : error ? (
-          <CardContent className="py-(--card-spacing)">
-            <LoadError error={error} />
-          </CardContent>
-        ) : (
-          <ListCardRows>
-            {data?.map((i) => {
-              const spec = SPECS[i.id];
-              // Keys and sender as saved: on hover only, they're raw technical strings.
-              const details = spec.fields.map((f) => i.values[f.name]).filter(Boolean);
-              // GitHub through Agora's app: installed on accounts, or still to install.
-              const app = i.id === "github" ? githubApp : null;
-              const source = app ? "app" : i.source;
-              return (
-                <Item size="xs" key={i.id}>
-                  <ItemMedia>
-                    <IntegrationTile type={spec.type} domain={spec.domain} className="size-6 rounded-md [&_img]:size-5 [&_svg]:size-4" />
-                  </ItemMedia>
-                  <ItemContent className="min-w-0">
-                    <ItemTitle>
-                      {spec.name}
-                      {app && !app.accounts.length ? (
-                        <StatusLine tone="warning">{t.github.toInstall}</StatusLine>
-                      ) : (
-                        source && <StatusLine tone={source === "app" ? "success" : "info"}>{source === "app" ? t.connected : t.fromEnv}</StatusLine>
-                      )}
-                    </ItemTitle>
-                    <ItemDescription className="truncate" title={details.length ? details.join(", ") : undefined}>
-                      {app ? (app.accounts.length ? t.github.installedOn(app.accounts.join(", ")) : t.github.notInstalled) : t.purpose[i.id]}
-                    </ItemDescription>
-                  </ItemContent>
-                  <ItemActions>
-                    {app ? (
-                      <Button variant="outline" size="sm" nativeButton={false} render={<a href={app.installUrl} />}>
-                        {app.accounts.length ? t.github.addAccount : t.github.install}
-                      </Button>
-                    ) : (
-                      <Button variant="outline" size="sm" onClick={() => (i.id === "github" && !i.source ? setConnectingGithub(true) : setEditing(i.id))}>
-                        {i.source ? t.edit : t.connect}
-                      </Button>
-                    )}
-                    {source === "app" && (
-                      <DropdownMenu>
-                        <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label={t.more(spec.name)} />}>
-                          <MoreIcon />
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end" className="w-40">
-                          <DropdownMenuItem
-                            variant="destructive"
-                            onClick={async () =>
-                              (await confirmAction({
-                                title: t.disconnectTitle(spec.name),
-                                description: app ? t.github.disconnectText : `${t.disconnectText[i.id]} ${t.envNote}`,
-                                action: t.disconnect,
-                              })) && (app ? removeApp.mutate() : remove.mutate(i.id))
-                            }
-                          >
-                            <LogOutIcon />
-                            {t.disconnect}
-                          </DropdownMenuItem>
-                        </DropdownMenuContent>
-                      </DropdownMenu>
-                    )}
-                  </ItemActions>
-                </Item>
-              );
-            })}
-          </ListCardRows>
-        )}
-      </ListCard>
+    <SettingsPage>
+      <IdentityHeader
+        media={<IntegrationTile type={spec.type} domain={spec.domain} className="size-14 rounded-xl [&_img]:size-10 [&_svg]:size-7" />}
+        name={spec.name}
+        line={t.purpose[i.id]}
+        action={<IntegrationState integration={i} app={app} />}
+      />
+      {app ? (
+        <SettingsCard>
+          <SettingsItem label={app.accounts.length ? t.github.installedOn(app.accounts.join(", ")) : t.github.notInstalled} />
+          <SettingsItem label={app.accounts.length ? t.github.addAccount : t.github.install} onClick={() => window.location.assign(app.installUrl)} />
+        </SettingsCard>
+      ) : (
+        <>
+          {offerApp && (
+            <SettingsCard>
+              <SettingsItem label={t.github.title} onClick={() => setConnectingGithub(true)} />
+            </SettingsCard>
+          )}
+          {(!offerApp || tokenAsked) && <IntegrationForm integration={i} onSaved={onChange} />}
+        </>
+      )}
+      {source === "app" && (
+        <SettingsCard>
+          <SettingsItem
+            label={t.disconnect}
+            tone="destructive"
+            disabled={remove.isPending || removeApp.isPending}
+            onClick={async () =>
+              (await confirmAction({
+                title: t.disconnectTitle(spec.name),
+                description: app ? t.github.disconnectText : `${t.disconnectText[i.id]} ${t.envNote}`,
+                action: t.disconnect,
+              })) && (app ? removeApp.mutate() : remove.mutate())
+            }
+          />
+        </SettingsCard>
+      )}
       <Dialog open={connectingGithub} onOpenChange={setConnectingGithub}>
         {connectingGithub && (
           <GithubAppDialog
             onUseToken={() => {
               setConnectingGithub(false);
-              setEditing("github");
+              setTokenAsked(true);
             }}
           />
         )}
       </Dialog>
-      <Dialog open={editing !== null} onOpenChange={(open) => !open && setEditing(null)}>
-        {editing && (
-          <IntegrationDialog
-            key={editing}
-            integration={data!.find((i) => i.id === editing)!}
-            onSaved={(list) => {
-              onChange(list);
-              setEditing(null);
-            }}
-          />
-        )}
-      </Dialog>
-    </>
+    </SettingsPage>
   );
 }
 
-function IntegrationDialog({ integration, onSaved }: { integration: AppIntegration; onSaved: (list: AppIntegration[]) => void }) {
+/** A service's keys, checked with it before being saved; secrets start empty (only their preview is known). */
+function IntegrationForm({ integration, onSaved }: { integration: AppIntegration; onSaved: (list: AppIntegration[]) => void }) {
   const t = useT(messages);
   const c = useT(common);
   const spec = SPECS[integration.id];
-  // Secrets start empty (only their preview is known); the other values are prefilled.
-  const [values, setValues] = useState<Record<string, string>>(() =>
-    Object.fromEntries(spec.fields.map((f) => [f.name, f.secret ? "" : (integration.values[f.name] ?? "")])),
-  );
+  const initial = () => Object.fromEntries(spec.fields.map((f) => [f.name, f.secret ? "" : (integration.values[f.name] ?? "")]));
+  const [values, setValues] = useState<Record<string, string>>(initial);
   const [shown, setShown] = useState(false);
   const save = useMutation({
     mutationFn: () => api<AppIntegration[]>(`/admin/integrations/${integration.id}`, { method: "PUT", body: JSON.stringify(values) }),
-    onSuccess: onSaved,
-    meta: { success: c.saved, error: false },
+    onSuccess: (list) => {
+      onSaved(list);
+      setValues(Object.fromEntries(spec.fields.map((f) => [f.name, f.secret ? "" : (values[f.name] ?? "")])));
+    },
+    // The form stays on screen: the toast says it was checked and saved.
+    meta: { error: false, success: c.saved },
   });
   // A secret already set can stay empty: the server keeps it.
   const required = (f: FieldSpec) => !(f.secret && integration.values[f.name]);
   const valid = spec.fields.every((f) => !required(f) || values[f.name]?.trim());
+  const dirty = spec.fields.some((f) => (values[f.name] ?? "") !== (f.secret ? "" : (integration.values[f.name] ?? "")));
   const formId = `integration-${integration.id}`;
 
   return (
-    <DialogContent className="sm:max-w-md">
-      <DialogHeader>
-        <DialogTitle>{t.dialogTitle(spec.name)}</DialogTitle>
-        <DialogDescription>
-          {t.dialogText}{" "}
-          <a href={spec.docs} target="_blank" rel="noreferrer" className="underline underline-offset-4 hover:text-foreground">
-            {t.getKey(spec.name)}
-          </a>
-        </DialogDescription>
-      </DialogHeader>
-      <form
-        id={formId}
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (valid) save.mutate();
-        }}
-      >
-        <FieldGroup className="gap-5">
-          {spec.fields.map((f, n) => {
-            const id = `${formId}-${f.name}`;
-            const props = {
-              id,
-              className: "font-mono",
-              autoComplete: "off",
-              spellCheck: false,
-              autoFocus: n === 0,
-              value: values[f.name] ?? "",
-              onChange: (e: React.ChangeEvent<HTMLInputElement>) => setValues((v) => ({ ...v, [f.name]: e.target.value })),
-            };
-            const preview = f.secret ? integration.values[f.name] : undefined;
-            return (
-              <Field key={f.name}>
-                <FormLabel htmlFor={id} required={required(f)}>
-                  {t.fields[f.name]}
-                </FormLabel>
-                {f.secret ? (
-                  <InputGroup>
-                    <InputGroupInput {...props} type={shown ? "text" : "password"} autoComplete="new-password" />
-                    <InputGroupAddon align="inline-end">
-                      <InputGroupButton size="sm" onClick={() => setShown((s) => !s)}>
-                        {shown ? t.hide : t.show}
-                      </InputGroupButton>
-                    </InputGroupAddon>
-                  </InputGroup>
-                ) : (
-                  <Input {...props} />
-                )}
-                <FieldDescription title={preview}>{preview ? t.keep : t.help[f.name]}</FieldDescription>
-              </Field>
-            );
-          })}
-          <ErrorText error={save.error} />
-        </FieldGroup>
-      </form>
-      <DialogFooter>
-        <DialogClose render={<Button variant="outline" />}>{c.cancel}</DialogClose>
-        <Button type="submit" form={formId} disabled={!valid || save.isPending}>
-          {save.isPending ? t.checking : c.save}
-        </Button>
-      </DialogFooter>
-    </DialogContent>
+    <form
+      id={formId}
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (valid) save.mutate();
+      }}
+    >
+      <Card>
+        <CardContent className="flex flex-col gap-5">
+          <p className="text-ui text-muted-foreground">
+            {t.dialogText}{" "}
+            <a href={spec.docs} target="_blank" rel="noreferrer" className="underline underline-offset-4 hover:text-foreground">
+              {t.getKey(spec.name)}
+            </a>
+          </p>
+          <FieldGroup className="gap-5">
+            {spec.fields.map((f) => {
+              const id = `${formId}-${f.name}`;
+              const props = {
+                id,
+                className: "font-mono",
+                autoComplete: "off",
+                spellCheck: false,
+                value: values[f.name] ?? "",
+                onChange: (e: React.ChangeEvent<HTMLInputElement>) => setValues((v) => ({ ...v, [f.name]: e.target.value })),
+              };
+              const preview = f.secret ? integration.values[f.name] : undefined;
+              return (
+                <Field key={f.name}>
+                  <FormLabel htmlFor={id} required={required(f)}>
+                    {t.fields[f.name]}
+                  </FormLabel>
+                  {f.secret ? (
+                    <InputGroup>
+                      <InputGroupInput {...props} type={shown ? "text" : "password"} autoComplete="new-password" />
+                      <InputGroupAddon align="inline-end">
+                        <InputGroupButton size="sm" onClick={() => setShown((s) => !s)}>
+                          {shown ? t.hide : t.show}
+                        </InputGroupButton>
+                      </InputGroupAddon>
+                    </InputGroup>
+                  ) : (
+                    <Input {...props} />
+                  )}
+                  <FieldDescription title={preview}>{preview ? t.keep : t.help[f.name]}</FieldDescription>
+                </Field>
+              );
+            })}
+            <ErrorText error={save.error} />
+          </FieldGroup>
+        </CardContent>
+        {dirty && (
+          <CardFooter className="justify-end">
+            <Button type="submit" disabled={!valid || save.isPending}>
+              {save.isPending ? t.checking : integration.source ? c.save : t.connect}
+            </Button>
+          </CardFooter>
+        )}
+      </Card>
+    </form>
   );
 }
 

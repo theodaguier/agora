@@ -115,7 +115,6 @@ export function Providers() {
   const remove = useMutation({
     mutationFn: (slug: string) => api(`/admin/hermes/providers/${slug}/key`, { method: "DELETE" }),
     onSettled: () => refresh(qc),
-    meta: { success: c.removed },
   });
 
   const connected = data?.providers.filter((p) => p.configured) ?? [];
@@ -270,7 +269,7 @@ function KeyDialog({ provider, onSaved }: { provider: AiProvider; onSaved: () =>
       await refresh(qc);
       onSaved();
     },
-    meta: { success: c.saved, error: false },
+    meta: { error: false },
   });
 
   return (

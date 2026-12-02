@@ -13,7 +13,7 @@ createRoot(document.getElementById("root")!).render(
     <QueryClientProvider client={queryClient}>
       <TooltipProvider>
         <RouterProvider router={router} />
-        <Toaster />
+        <Toaster position="top-center" />
       </TooltipProvider>
     </QueryClientProvider>
   </StrictMode>,

@@ -41,7 +41,7 @@ function Review({ request, onClose }: { request: SkillRequest; onClose: () => vo
       qc.invalidateQueries({ queryKey: ["skill-requests"] });
       onClose();
     },
-    meta: { success: t.approved, error: false },
+    meta: { error: false },
   });
 
   return (

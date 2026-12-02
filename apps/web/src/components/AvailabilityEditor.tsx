@@ -334,7 +334,6 @@ function Absences({ userId, settings }: { userId: string; settings: ScheduleSett
   const remove = useMutation({
     mutationFn: (id: string) => api(`/availability/${encodeURIComponent(userId)}/absences/${encodeURIComponent(id)}`, { method: "DELETE" }),
     onSettled: () => qc.invalidateQueries({ queryKey: scheduleSettingsQuery(userId).queryKey }),
-    meta: { success: c.deleted },
   });
   const day = (d: string) => fromDay(d).toLocaleDateString(locale, { weekday: "short", day: "numeric", month: "short" });
 
@@ -409,7 +408,7 @@ function AbsenceForm({ userId, onDone }: { userId: string; onDone: () => void })
       await qc.invalidateQueries({ queryKey: scheduleSettingsQuery(userId).queryKey });
       onDone();
     },
-    meta: { success: c.added, error: false },
+    meta: { error: false },
   });
   const today = fromDay(toDay(new Date()));
 

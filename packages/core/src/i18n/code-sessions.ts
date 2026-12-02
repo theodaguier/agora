@@ -203,6 +203,10 @@ export const codeSessions = defineMessages({
       failed: (title: string) => `${title} failed`,
       reply: "Answer",
       open: "Open",
+      said: (who: string, text: string) => `${who}: ${text}`,
+      state: { waiting: "Waits for your answer", finished: "Done", merged: "Merged", failed: "Failed" } as Record<"waiting" | "finished" | "merged" | "failed", string>,
+      messagesIn: (count: number, where: string) => `${count} new messages in ${where}`,
+      messagesFrom: (count: number, who: string) => `${count} new messages from ${who}`,
     },
     page: {
       title: "Sessions",
@@ -481,6 +485,10 @@ export const codeSessions = defineMessages({
       failed: (title: string) => `${title} a échoué`,
       reply: "Répondre",
       open: "Ouvrir",
+      said: (who: string, text: string) => `${who} : ${text}`,
+      state: { waiting: "Attend ta réponse", finished: "Terminée", merged: "Mergée", failed: "A échoué" } as Record<"waiting" | "finished" | "merged" | "failed", string>,
+      messagesIn: (count: number, where: string) => `${count} nouveaux messages dans ${where}`,
+      messagesFrom: (count: number, who: string) => `${count} nouveaux messages de ${who}`,
     },
     page: {
       title: "Sessions",

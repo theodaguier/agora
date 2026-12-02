@@ -86,7 +86,7 @@ export function VaultRequestCard({ id }: { id: string }) {
     onSuccess: (next) => qc.setQueryData(vaultRequestQuery(id).queryKey, next),
     // Already answered or expired: show where it stands.
     onError: () => qc.invalidateQueries({ queryKey: vaultRequestQuery(id).queryKey }),
-    meta: { success: (next: VaultRequestDto) => (next.status === "approved" ? t.approved : t.denied), error: false },
+    meta: { error: false },
   });
 
   if (error)
@@ -173,13 +173,13 @@ function AskLoginCard({ req, mine, person }: { req: VaultRequestDto; mine: boole
       void qc.invalidateQueries({ queryKey: ["vaults"] });
     },
     onError: refresh,
-    meta: { success: (next: VaultRequestDto) => (next.status === "approved" ? t.sent : t.keptOnly), error: false },
+    meta: { error: false },
   });
   const deny = useMutation({
     mutationFn: () => api<VaultRequestDto>(`/vaults/requests/${encodeURIComponent(req.id)}/deny`, { method: "POST" }),
     onSuccess: done,
     onError: refresh,
-    meta: { success: t.denied, error: false },
+    meta: { error: false },
   });
   const busy = answer.isPending || deny.isPending;
   const canSend = !!vaultId && !!username.trim() && !!password && !busy;

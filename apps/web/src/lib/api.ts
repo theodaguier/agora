@@ -16,6 +16,8 @@ export type AgentSummary = {
   onboarding: boolean;
   /** What it is for, from its SOUL.md (GET /agents only). */
   role?: string | null;
+  /** Messages it wrote in your conversations (GET /agents only). */
+  messageCount?: number;
 };
 
 /** A bot's profile, as everyone sees it; `access`: you may write to it. */
@@ -150,6 +152,8 @@ export type ConversationSummary = {
   title: string | null;
   /** A group's (a project's) one-line description. */
   description: string | null;
+  /** A project's emoji; null = a folder. */
+  emoji: string | null;
   /** A group's logo; null = its participants' faces. */
   image: string | null;
   /** The project a discussion belongs to; null for a project, a direct conversation. */
@@ -191,6 +195,8 @@ export type ConversationDetail = {
   onBehalfOf?: string | null;
   /** A group's (a project's) one-line description. */
   description: string | null;
+  /** A project's emoji; null = a folder. */
+  emoji: string | null;
   /** A group's logo; null = its participants' faces. */
   image: string | null;
   /** The project a discussion belongs to; null for a project, a direct conversation. */
@@ -472,6 +478,9 @@ export type AdminUser = {
   uiMode: import("@agora/core").UiMode;
   /** Model their conversations start on (`provider::model`); null = each bot's own. */
   defaultModel: string | null;
+  /** When they joined (ISO). */
+  createdAt: string;
+  twoFactorEnabled: boolean;
 };
 
 export type AdminInvitation = {

@@ -3,6 +3,7 @@ import { useEffect, useSyncExternalStore } from "react";
 import type { ActiveTurn, ConversationDetail, ConversationKind, ConversationSummary, Inbox, Message, PendingApproval } from "./api";
 import { codeSessionState, insertMessage, removeMessage, type CodeSessionState, type QueuedMessageDto, type Schedule } from "@agora/core";
 import { notifyBotMessage, notifyCodeSession } from "./attention";
+import { conversationTitle } from "./participants";
 import { applySchedule } from "./availability";
 import { applyAgentStatus, applyPresence, presenceQuery } from "./presence";
 import type { CodeSession, CodeSessionRef, CodeStep } from "@agora/core";
@@ -117,6 +118,12 @@ const kindOf = (qc: QueryClient, conversationId: string): ConversationKind | und
   qc.getQueryData<ConversationSummary[]>(["conversations"])?.find((c) => c.id === conversationId)?.kind ??
   qc.getQueryData<ConversationDetail>(["conversation", conversationId])?.kind;
 
+/** A group conversation's name, as the sidebar shows it, for a toast to say where; null for a direct one. */
+function whereOf(qc: QueryClient, me: string, conversationId: string) {
+  const c = qc.getQueryData<ConversationSummary[]>(["conversations"])?.find((x) => x.id === conversationId) ?? qc.getQueryData<ConversationDetail>(["conversation", conversationId]);
+  return c && c.kind !== "direct" ? conversationTitle(c, me) : null;
+}
+
 /** A reply that asks something back: its answer waits for you. */
 const asksBack = (m: Message | undefined) => !!(m?.data?.questions || m?.data?.choices || m?.data?.mcpRequest || m?.data?.skillRequest || m?.data?.botRequest);
 
@@ -230,7 +237,7 @@ function apply(qc: QueryClient, me: string, ev: ServerEvent | GlobalEvent) {
       // A bot's answer for you, in a conversation you are not looking at.
       if (author?.kind === "agent") {
         const turn = state.turns[cid]?.find((t) => t.turnId === ev.message.data?.turn?.id);
-        if (yours(qc, me, cid, turn) || kindOf(qc, cid) === "direct") notifyBotMessage(cid, ev.message);
+        if (yours(qc, me, cid, turn) || kindOf(qc, cid) === "direct") notifyBotMessage(cid, ev.message, whereOf(qc, me, cid));
       }
       qc.invalidateQueries({ queryKey: ["conversations"] });
       return;

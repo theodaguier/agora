@@ -91,6 +91,7 @@ const detail = (c: LoadedConversation) => ({
   kind: c.conversation.kind,
   title: c.conversation.title,
   description: c.conversation.description,
+  emoji: c.conversation.emoji,
   image: c.conversation.image,
   parentId: c.conversation.parentId,
   pinned: !!c.conversation.pinnedAt,
@@ -559,6 +560,8 @@ export const conversations = new Hono<AppEnv>()
       .object({
         title: z.string().trim().max(80).optional(),
         description: z.string().trim().max(200).optional(),
+        // A project's emoji (one grapheme, a few code points at most); null takes it off.
+        emoji: z.string().trim().max(16).nullable().optional(),
         // A discussion's place: kept in the sidebar, put away, or moved to another project.
         pinned: z.boolean().optional(),
         archived: z.boolean().optional(),
@@ -596,10 +599,10 @@ export const conversations = new Hono<AppEnv>()
     if (!conv) return c.json({ error: "not_found" }, 404);
     if (conv.conversation.kind !== "group") return c.json({ error: "not_a_group" }, 400);
     const id = conv.conversation.id;
-    const { title, description, pinned, archived, parentId, status, leadId, repo, dueOn, context, resources, botAccess } = body.data;
+    const { title, description, emoji, pinned, archived, parentId, status, leadId, repo, dueOn, context, resources, botAccess } = body.data;
     const discussion = !!conv.conversation.parentId;
     if (!discussion && (pinned !== undefined || archived !== undefined || parentId !== undefined)) return c.json({ error: "not_a_discussion" }, 400);
-    const page = [status, leadId, repo, dueOn, context, resources, botAccess].some((v) => v !== undefined);
+    const page = [emoji, status, leadId, repo, dueOn, context, resources, botAccess].some((v) => v !== undefined);
     if (page && discussion) return c.json({ error: "not_a_project" }, 400);
     // The lead is one of its members.
     if (leadId && !conv.members.some((m) => m.id === leadId)) return c.json({ error: "not_a_member" }, 400);
@@ -616,6 +619,7 @@ export const conversations = new Hono<AppEnv>()
       .set({
         ...(title !== undefined && { title: title || null }),
         ...(description !== undefined && { description: description || null }),
+        ...(emoji !== undefined && { emoji: emoji || null }),
         ...(pinned !== undefined && { pinnedAt: pinned ? new Date() : null }),
         ...(archived !== undefined && { archivedAt: archived ? new Date() : null }),
         ...(target && { parentId: target.conversation.id }),

@@ -71,12 +71,16 @@ export const admin = new Hono<AppEnv>()
           image: user.image,
           username: user.username,
           title: user.title,
+          createdAt: user.createdAt,
+          twoFactorEnabled: user.twoFactorEnabled,
         })
         .from(user)
         .orderBy(user.createdAt),
       db.select().from(agentAccess),
     ]);
-    return c.json(users.map((u) => ({ ...u, agents: access.filter((a) => a.userId === u.id).map((a) => a.agentId) })));
+    return c.json(
+      users.map((u) => ({ ...u, twoFactorEnabled: !!u.twoFactorEnabled, agents: access.filter((a) => a.userId === u.id).map((a) => a.agentId) })),
+    );
   })
 
   /** Invitations not yet accepted (including expired ones, so they can be resent). */

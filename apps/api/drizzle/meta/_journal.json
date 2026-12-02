@@ -372,6 +372,13 @@
       "when": 1795601171984,
       "tag": "0052_simple_mode",
       "breakpoints": true
+    },
+    {
+      "idx": 53,
+      "version": "7",
+      "when": 1796206521945,
+      "tag": "0053_project_emoji",
+      "breakpoints": true
     }
   ]
 }

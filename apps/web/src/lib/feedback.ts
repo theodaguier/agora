@@ -9,6 +9,10 @@ import { tr } from "@/i18n";
  *
  *   useMutation({ mutationFn, meta: { loading: t.installing, success: t.installed } })
  *   meta: { error: false }  // the form shows the error itself, next to its button
+ *
+ * A success toast only when the outcome isn't on screen: an email sent, a job started in the
+ * background, a form that stays open. A change the screen already shows (a model picked, a row
+ * removed, a pin, a dialog that closes on the new item) gets none: the toast would only distract.
  */
 export type MutationFeedback = {
   /** Shown while a slow action runs, then replaced by its outcome; a function gets the variables. */

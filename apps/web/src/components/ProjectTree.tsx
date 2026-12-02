@@ -5,6 +5,7 @@ import { Link, useLocation, useNavigate, useRouteContext } from "@tanstack/react
 import { useState, type ReactNode } from "react";
 import { ArchiveIcon, CheckIcon, ChevronDownIcon, FolderIcon, LinkIcon, MoreIcon, PencilIcon, PinIcon, PlusIcon, TrashIcon } from "@/components/icons";
 import { ConversationAvatar } from "@/components/ConversationAvatar";
+import { EmojiPicker } from "@/components/EmojiPicker";
 import { ProjectStatusIcon, useProjectStatusLabel } from "@/components/ProjectMarks";
 import { PROJECT_STATUSES, type ProjectStatus } from "@agora/core";
 import { toast } from "sonner";
@@ -31,6 +32,12 @@ import { conversationQuery, conversationsQuery } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 import { closeOrGoHome, closeTab, tabPath } from "@/lib/workspace";
 
+/** A project's mark, everywhere it is named: its emoji, else a folder. */
+export function ProjectMark({ project, className }: { project: Pick<ConversationSummary, "emoji">; className?: string }) {
+  if (project.emoji) return <span aria-hidden className={cn("inline-flex size-4 shrink-0 items-center justify-center text-[13px] leading-none", className)}>{project.emoji}</span>;
+  return <FolderIcon className={cn("size-4 shrink-0 text-muted-foreground", className)} />;
+}
+
 const messages = defineMessages({
   en: {
     general: "General",
@@ -52,6 +59,8 @@ const messages = defineMessages({
     fold: (name: string) => `Fold ${name}`,
     unfold: (name: string) => `Unfold ${name}`,
     openProject: "Open the project",
+    emoji: "Emoji",
+    noEmoji: "No emoji",
     status: "Status",
     copyLink: "Copy the link",
     linkCopied: "Link copied.",
@@ -88,6 +97,8 @@ const messages = defineMessages({
     fold: (name: string) => `Replier ${name}`,
     unfold: (name: string) => `Déplier ${name}`,
     openProject: "Ouvrir le projet",
+    emoji: "Emoji",
+    noEmoji: "Sans emoji",
     status: "Statut",
     copyLink: "Copier le lien",
     linkCopied: "Lien copié.",
@@ -264,7 +275,13 @@ export function ProjectMenu({ project, trigger, align = "start" }: { project: Co
         closeOrGoHome(tabPath.project(project.id), () => navigate({ to: "/" }));
       else closeTab(tabPath.project(project.id));
     },
-    meta: { success: t.projectDeleted, error: t.failed },
+    meta: { error: t.failed },
+  });
+  const setEmoji = useMutation({
+    mutationFn: (emoji: string | null) => api(conversationPath(project.id), { method: "PATCH", body: JSON.stringify({ emoji }) }),
+    onSuccess: () =>
+      Promise.all([qc.invalidateQueries({ queryKey: conversationsQuery.queryKey }), qc.invalidateQueries({ queryKey: conversationQuery(project.id).queryKey })]),
+    meta: { error: t.failed },
   });
   const status = project.status ?? "in_progress";
   const setStatus = useMutation({
@@ -301,6 +318,29 @@ export function ProjectMenu({ project, trigger, align = "start" }: { project: Co
                   {s === status && <CheckIcon className="ml-auto" />}
                 </DropdownMenuItem>
               ))}
+            </DropdownMenuSubContent>
+          </DropdownMenuSub>
+          <DropdownMenuSub>
+            <DropdownMenuSubTrigger>
+              <ProjectMark project={project} />
+              {t.emoji}
+            </DropdownMenuSubTrigger>
+            <DropdownMenuSubContent className="w-auto p-1.5">
+              <EmojiPicker
+                onPick={(e) => {
+                  setOpen(false);
+                  if (e !== project.emoji) setEmoji.mutate(e);
+                }}
+              />
+              {project.emoji && (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem onClick={() => setEmoji.mutate(null)}>
+                    <FolderIcon />
+                    {t.noEmoji}
+                  </DropdownMenuItem>
+                </>
+              )}
             </DropdownMenuSubContent>
           </DropdownMenuSub>
         </DropdownMenuGroup>
@@ -370,7 +410,7 @@ export function DiscussionMenu({ discussion: d, projects, trigger }: { discussio
       await qc.invalidateQueries({ queryKey: conversationsQuery.queryKey });
       if (location.pathname.startsWith(tabPath.conversation(d.id))) navigate({ to: "/c/$conversationId", params: { conversationId: d.parentId! } });
     },
-    meta: { success: t.deleted, error: t.failed },
+    meta: { error: t.failed },
   });
   const others = projects.filter((p) => p.id !== d.parentId);
   return (

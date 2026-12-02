@@ -71,7 +71,6 @@ export function ArtifactActionsMenu({ artifactId, version, trigger, onDeleted }:
       refresh(a);
       setRenaming(false);
     },
-    meta: { success: t.renamed },
   });
   const remove = useMutation({
     mutationFn: () => deleteArtifact(artifactId),
@@ -80,7 +79,6 @@ export function ArtifactActionsMenu({ artifactId, version, trigger, onDeleted }:
       void qc.invalidateQueries({ queryKey: artifactsQuery.queryKey });
       onDeleted?.();
     },
-    meta: { success: t.deleted },
   });
   const theme = document.documentElement.classList.contains("dark") ? "dark" : "light";
 
