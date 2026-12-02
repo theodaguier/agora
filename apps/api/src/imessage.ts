@@ -16,6 +16,7 @@ import { timingSafeEqual } from "node:crypto";
 import { renderEvent, type ConversationEvent, type DraftView, type ViewAction } from "@agora/core";
 import { and, desc, eq, gt, isNotNull, isNull, ne, or } from "drizzle-orm";
 import { z } from "zod";
+import { appLink, SIGN_IN_LINK_TTL_MS, signAppLinks } from "./app-links";
 import { MAX_FILE, storeAttachment } from "./attachments";
 import { enqueueTurn, onConversationIdle } from "./bot-runner";
 import { accessibleAgentIds } from "./conversations";
@@ -44,6 +45,7 @@ const messages = defineMessages({
     tooMany: "That's a lot of messages at once: wait a few minutes before the next one.",
     newChat: "New conversation: what can I do for you?",
     more: "More in the app:",
+    signIn: "Your link to sign in, valid for 15 minutes. Don't pass it on:",
     retry: "Try again in a few minutes.",
     chatTitle: "iMessage",
   },
@@ -55,6 +57,7 @@ const messages = defineMessages({
     tooMany: "Beaucoup de messages d'un coup : attends quelques minutes avant le suivant.",
     newChat: "Nouvelle conversation : qu'est-ce que je peux faire pour toi ?",
     more: "La suite dans l'app :",
+    signIn: "Ton lien pour te connecter, valable 15 minutes. Ne le transfère à personne :",
     retry: "Réessaie dans quelques minutes.",
     chatTitle: "iMessage",
   },
@@ -552,6 +555,28 @@ async function chatOf(userId: string, previous: LinkRow | null, title: string, f
   return { conversationId, bot };
 }
 
+/* ---------- Sign-in link ---------- */
+
+/** True when this conversation is the person's own iMessage chat: what is sent there reaches their verified phone. */
+export async function isImessageChat(conversationId: string, userId: string) {
+  if (!imessageEnabled()) return false;
+  const [row] = await db
+    .select({ userId: imessageLink.userId })
+    .from(imessageLink)
+    .where(and(eq(imessageLink.userId, userId), eq(imessageLink.conversationId, conversationId), isNotNull(imessageLink.linkedAt)));
+  return !!row;
+}
+
+/** Given to the bot in someone's iMessage chat: it asks for the link, the relay makes it and sends it (the bot never sees it). */
+export const IMESSAGE_SIGN_IN_PROMPT = [
+  "# Sign-in link",
+  "This person writes from iMessage. When they ask for a link or a QR code to sign in to the app (on their computer, in their phone's browser), end your reply with this block: Agora sends them a sign-in link valid for 15 minutes, to their phone only.",
+  "```sign-in",
+  "{}",
+  "```",
+  "Say in one short sentence that the link follows; never write a link yourself. A QR code isn't needed: Messages on their Mac shows the same link.",
+].join("\n");
+
 /* ---------- Replies ---------- */
 
 type Posted = { id: string; conversationId: string; kind: string; text: string; authorAgentId?: string | null; data?: unknown };
@@ -574,18 +599,22 @@ export async function relayToImessage(m: Posted) {
   const failure = turnFailure(m);
   if (!imessageEnabled() || !(failure || (m.kind === "bot" && m.authorAgentId))) return false;
   const [row] = await db
-    .select({ chatGuid: imessageLink.chatGuid, locale: user.locale })
+    .select({ chatGuid: imessageLink.chatGuid, userId: imessageLink.userId, locale: user.locale })
     .from(imessageLink)
     .innerJoin(user, eq(user.id, imessageLink.userId))
     .where(and(eq(imessageLink.conversationId, m.conversationId), isNotNull(imessageLink.linkedAt), or(isNull(user.banned), eq(user.banned, false))));
   if (!row?.chatGuid) return false;
   const locale: Locale = await userLocale(row.locale);
   const t = tr(messages, locale);
-  const link = `${env.WEB_ORIGIN.replace(/\/$/, "")}/c/${m.conversationId}`;
+  // Safari on the phone has no Agora session: the app's links are signed for them (app-links.ts).
+  const toApp = (path: string) => appLink(row.userId, path);
+  const link = toApp(`/c/${m.conversationId}`);
   const parts: Part[] = failure
     ? // The other two already say what to do.
       [{ kind: "text", text: renderEvent(failure, locale) + (failure.type === "bot.failed" ? ` ${t.retry}` : "") }]
-    : imessageParts(m.text, m.data as Record<string, unknown> | null, { link, more: t.more, locale });
+    : imessageParts(signAppLinks(m.text, m.conversationId, toApp), m.data as Record<string, unknown> | null, { link, more: t.more, locale });
+  // ```sign-in```: a link that signs them in, made here, so the bot never has it.
+  if (!failure && (m.data as { signIn?: boolean } | null)?.signIn) parts.push({ kind: "text", text: `${t.signIn} ${appLink(row.userId, "/", SIGN_IN_LINK_TTL_MS)}` });
   if (!parts.length) return false;
   await stopTyping(m.conversationId);
   let missed = false;

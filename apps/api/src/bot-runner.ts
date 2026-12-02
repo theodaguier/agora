@@ -47,6 +47,7 @@ import { PREVIEW_PROMPT, savePreviews } from "./previews";
 import { mediaPrompt, saveBotFiles } from "./bot-files";
 import type { CodeSessionRef, ViewAction } from "@agora/core";
 import { hasReadableVault, VAULT_PROMPT } from "./vaults";
+import { IMESSAGE_SIGN_IN_PROMPT, isImessageChat } from "./imessage";
 
 const { agent, attachment, conversation, conversationAgent, conversationMember, message, pendingTurn, user } = schema;
 
@@ -701,6 +702,8 @@ async function runTurn(turn: Turn) {
     // Coffre-fort on Hermes: its agora_vault plugin (Claude Code and Codex: engine-tools.ts, above).
     const vault = engine.kind === "hermes" && (await hasReadableVault(agentId, turn.requestedBy).catch((err) => (console.error("bot-runner: vaults", err), false)));
     if (vault) system = [system, VAULT_PROMPT].join("\n\n");
+    // Their own iMessage chat: they can ask for a link that signs them in (on a computer, Safari).
+    if (turn.requestedBy && (await isImessageChat(conversationId, turn.requestedBy).catch(() => false))) system = [system, IMESSAGE_SIGN_IN_PROMPT].join("\n\n");
   }
   // The bot's jobs before the turn: one it creates is linked to this conversation and person, and shows as a card under its reply.
   const routinesBefore = group ? null : await jobIds(bot.hermesProfile).catch(() => null);
@@ -836,7 +839,7 @@ async function runTurn(turn: Turn) {
   // Its browser used during the turn (any engine): the page it left open shows as a window in its message.
   const usedBrowser = turn.tools.some((t) => t.name.startsWith("browser_")) || !!parsed.browserHandoff;
   const page = usedBrowser && !turn.controller.signal.aborted ? await currentPage(conversationId).catch(() => null) : null;
-  if (page || parsed.text || parsed.choices || parsed.questions || parsed.views || previews.length || sentFiles.length || request || skill || bots || turn.codeSessions.length || routineCards.length || parsed.taskList) {
+  if (page || parsed.text || parsed.choices || parsed.questions || parsed.views || previews.length || sentFiles.length || request || skill || bots || turn.codeSessions.length || routineCards.length || parsed.taskList || parsed.signIn) {
     const extra = {
       turn: { id: turn.turnId, startedAt: turn.startedAt! },
       ...(turn.tools.length && { tools: turn.tools }),
@@ -855,6 +858,8 @@ async function runTurn(turn: Turn) {
       ...(parsed.taskList && { tasks: parsed.taskList }),
       ...(routineCards.length && { routines: routineCards }),
       ...(page && { browser: { url: page.url, title: page.title, ...(parsed.browserHandoff && { handoff: parsed.browserHandoff }) } }),
+      // ```sign-in```: the iMessage relay adds a sign-in link for the chat's owner (imessage.ts).
+      ...(parsed.signIn && { signIn: true }),
     };
     saved = await postMessage(
       {
