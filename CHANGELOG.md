@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.91.0 — 2026-12-02
+
+### Features
+- **imessage**: typing indicator and read receipts (#207)
+
 ## v0.90.0 — 2026-12-02
 
 ### Features
