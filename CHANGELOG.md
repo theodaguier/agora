@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.97.1 — 2026-12-02
+
+### Fixes
+- **usage**: count each Claude Code run once; avatars in the usage filters (#220)
+
 ## v0.97.0 — 2026-12-02
 
 ### Features
