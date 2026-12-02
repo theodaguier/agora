@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.101.1 — 2026-12-02
+
+### Fixes
+- **browser**: a blank page has a name, a finished or closed window says so (#226)
+
 ## v0.101.0 — 2026-12-02
 
 ### Features
