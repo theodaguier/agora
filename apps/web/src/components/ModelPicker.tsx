@@ -82,7 +82,7 @@ export function ModelPicker({
   });
   // The model a thread was given, even when no longer listed: shown as it runs.
   const withChosen = (g: MenuGroup): MenuGroup =>
-    g.key === value.group && !g.models.some((m) => m.id === value.id) && value.id !== DEFAULT
+    g.key === value.group && value.id && !g.models.some((m) => m.id === value.id) && value.id !== DEFAULT
       ? { ...g, models: [{ id: value.id, label: modelName(value.id) }, ...g.models] }
       : g;
   const agentDefault = data.models.find((m) => m.id === data.defaultModel);
@@ -107,7 +107,10 @@ export function ModelPicker({
       heading: <GroupHeading logo={<ModelLogo provider={e.provider} />} label={e.label} />,
       models: e.models.map((m) => item(e.provider, m)),
     })),
-  ].map(withChosen);
+  ]
+    .map(withChosen)
+    // Hermes unreachable: only the subscription engines have models to offer.
+    .filter((g) => g.models.length);
 
   return (
     <ModelMenu
