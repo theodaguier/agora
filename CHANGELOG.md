@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.89.0 — 2026-12-02
+
+### Features
+- admins sign in as a member and share iMessage links
+
 ## v0.88.1 — 2026-12-02
 
 ### Fixes
