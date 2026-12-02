@@ -20,7 +20,6 @@ import {
   LayersIcon,
   MonitorIcon,
   ServerIcon,
-  UserIcon,
   UsersIcon,
   WarningIcon,
 } from "@/components/icons";
@@ -79,7 +78,7 @@ type UsageReport = {
   byAgent: (Summary & { id: string | null; name: string | null; avatarShape: AvatarShape | null; avatarColor: string | null })[];
   byTask: (Summary & { id: string; taskId: string | null; name: string | null; source: Source })[];
   byModel: (Summary & { provider: string; model: string; priced: PriceSource })[];
-  options: { users: { id: string; name: string }[]; agents: { id: string; name: string }[] } | null;
+  options: { users: { id: string; name: string; image: string | null }[]; agents: { id: string; name: string; avatarShape: string; avatarColor: string }[] } | null;
 };
 
 type PriceSource = "admin" | "models.dev" | "engine";
@@ -269,14 +268,14 @@ export function Usage() {
               aria-label={t.member}
               value={userId}
               onValueChange={setUserId}
-              options={[{ value: ALL, label: t.allUsers, icon: <UsersIcon /> }, ...data.options.users.map((u) => ({ value: u.id, label: u.name, icon: <UserIcon /> }))]}
+              options={[{ value: ALL, label: t.allUsers, icon: <UsersIcon /> }, ...data.options.users.map((u) => ({ value: u.id, label: u.name, icon: <PersonAvatar person={u} className="size-4" /> }))]}
               className="w-auto"
             />
             <OptionSelect
               aria-label={t.bot}
               value={agentId}
               onValueChange={setAgentId}
-              options={[{ value: ALL, label: t.allAgents, icon: <BotIcon /> }, ...data.options.agents.map((a) => ({ value: a.id, label: a.name, icon: <BotIcon /> }))]}
+              options={[{ value: ALL, label: t.allAgents, icon: <BotIcon /> }, ...data.options.agents.map((a) => ({ value: a.id, label: a.name, icon: <AgentAvatar agent={{ avatar: { shape: a.avatarShape, color: a.avatarColor } }} className="size-4" /> }))]}
               className="w-auto"
             />
             <OptionSelect

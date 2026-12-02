@@ -292,28 +292,27 @@ export type ClaudeResult = {
   modelUsage?: Record<string, { inputTokens?: number; outputTokens?: number; cacheReadInputTokens?: number; cacheCreationInputTokens?: number; costUSD?: number }>;
 };
 
-/** Per-model usage from the `result` event (the main model plus any helper model Claude Code called). */
+/**
+ * This run's usage, from the `result` event. Only `usage` is the run's own: `modelUsage` and
+ * `total_cost_usd` add up the whole Claude Code session, restored on `--resume`, so recording them
+ * on every run counted the session again and again. The run goes to the session's main model
+ * (most tokens in `modelUsage`); its cost is the session's, prorated to the run's tokens (only
+ * used when no price is known for the model).
+ */
 export function resultUsage(result: ClaudeResult, model: string): EngineUsage[] {
-  const perModel = Object.entries(result.modelUsage ?? {});
-  if (perModel.length) {
-    return perModel.map(([id, u]) => ({
-      model: id,
-      inputTokens: u.inputTokens ?? 0,
-      outputTokens: u.outputTokens ?? 0,
-      cacheReadTokens: u.cacheReadInputTokens ?? 0,
-      cacheWriteTokens: u.cacheCreationInputTokens ?? 0,
-      costUsd: u.costUSD ?? 0,
-    }));
-  }
   const u = result.usage ?? {};
-  return [
-    {
-      model,
-      inputTokens: u.input_tokens ?? 0,
-      outputTokens: u.output_tokens ?? 0,
-      cacheReadTokens: u.cache_read_input_tokens ?? 0,
-      cacheWriteTokens: u.cache_creation_input_tokens ?? 0,
-      costUsd: result.total_cost_usd ?? 0,
-    },
-  ];
+  const run = {
+    inputTokens: u.input_tokens ?? 0,
+    outputTokens: u.output_tokens ?? 0,
+    cacheReadTokens: u.cache_read_input_tokens ?? 0,
+    cacheWriteTokens: u.cache_creation_input_tokens ?? 0,
+  };
+  const sum = (t: { inputTokens?: number; outputTokens?: number; cacheReadInputTokens?: number; cacheCreationInputTokens?: number }) =>
+    (t.inputTokens ?? 0) + (t.outputTokens ?? 0) + (t.cacheReadInputTokens ?? 0) + (t.cacheCreationInputTokens ?? 0);
+  const perModel = Object.entries(result.modelUsage ?? {});
+  const session = perModel.reduce((a, [, t]) => a + sum(t), 0);
+  const main = perModel.sort(([, a], [, b]) => sum(b) - sum(a))[0]?.[0] ?? model;
+  const runTokens = run.inputTokens + run.outputTokens + run.cacheReadTokens + run.cacheWriteTokens;
+  const costUsd = session > 0 ? ((result.total_cost_usd ?? 0) * Math.min(runTokens, session)) / session : (result.total_cost_usd ?? 0);
+  return [{ model: main, ...run, costUsd }];
 }
