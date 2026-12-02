@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.97.0 — 2026-12-02
+
+### Features
+- **marketplace**: Dropbox signs in with Agora's built-in app, offline tokens (#219)
+
 ## v0.96.0 — 2026-12-02
 
 ### Features
