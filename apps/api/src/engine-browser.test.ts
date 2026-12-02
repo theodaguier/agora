@@ -63,5 +63,6 @@ describe("browserPrompt", () => {
     expect(browserPrompt("claude-code", "c1")).toContain("`mcp__browser__*`");
     expect(browserPrompt("codex", "c1")).toContain("`browser` MCP server");
     expect(browserPrompt("claude-code", "c1")).toContain(`${env.WEB_ORIGIN}/c/c1/screen`);
+    expect(browserPrompt("hermes", "c1")).toContain("```browser");
   });
 });

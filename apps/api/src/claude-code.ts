@@ -11,6 +11,7 @@ import { activeClaudeAccountId, claudeCodeEnv } from "./claude-accounts";
 import { readLines } from "./lines";
 import { claudeMcpConfig, noMcp, type EngineMcp } from "./engine-mcp";
 import { BROWSER_SERVER, type EngineBrowser } from "./engine-browser";
+import { AGORA_SERVER } from "./engine-tools";
 
 /**
  * Claude Code engine: the official `claude -p` binary, on its owner's Claude
@@ -211,13 +212,19 @@ export async function* claudeCodeChat(opts: {
   mcp?: EngineMcp;
   /** Its web browser (engine-browser.ts). */
   browser?: EngineBrowser | null;
+  /** Agora's own tools, the vault (engine-tools.ts). */
+  tools?: { url: string; token: string } | null;
   signal?: AbortSignal;
 }): AsyncGenerator<HermesEvent> {
   const cwd = await workspace();
   const sessionId = sessionUuid(opts.sessionKey);
-  const mcp = await claudeMcpConfig(opts.mcp ?? noMcp(), opts.browser ? { [BROWSER_SERVER]: { type: "stdio", ...opts.browser } } : {});
+  const mcp = await claudeMcpConfig(opts.mcp ?? noMcp(), {
+    ...(opts.browser && { [BROWSER_SERVER]: { type: "stdio", ...opts.browser } }),
+    // In the config file, never in the arguments: its token would show in the process list.
+    ...(opts.tools && { [AGORA_SERVER]: { type: "http", url: opts.tools.url, headers: { Authorization: `Bearer ${opts.tools.token}` } } }),
+  });
   // -p refuses any tool not allowed here: the connectors' tools are.
-  const allowed = [...env.CLAUDE_CODE_ALLOWED_TOOLS.split(/[\s,]+/).filter(Boolean), ...mcp.allowed, ...(opts.browser ? [`mcp__${BROWSER_SERVER}`] : [])];
+  const allowed = [...env.CLAUDE_CODE_ALLOWED_TOOLS.split(/[\s,]+/).filter(Boolean), ...mcp.allowed, ...(opts.browser ? [`mcp__${BROWSER_SERVER}`] : []), ...(opts.tools ? [`mcp__${AGORA_SERVER}`] : [])];
   const args = [
     env.CLAUDE_CODE_BIN,
     "-p",

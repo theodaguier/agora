@@ -85,6 +85,18 @@ async function findBrowser(conversationId: string): Promise<number | null> {
   return null;
 }
 
+/** The page the conversation's browser shows now (its first tab that isn't blank), or null without a browser. */
+export async function currentPage(conversationId: string): Promise<{ url: string; title: string } | null> {
+  const port = await findBrowser(conversationId);
+  if (!port) return null;
+  const targets: (Target & { title?: string })[] = await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(2_000) }).then(
+    (r) => (r.ok ? r.json() : []),
+    () => [],
+  );
+  const page = targets.filter(isPage).find((t) => !isBlank(t));
+  return page ? { url: page.url, title: page.title ?? "" } : null;
+}
+
 /** Text a key types (Enter: a carriage return, which submits forms); none for the others (Tab, arrows…). */
 const typed = (key: string) => (key === "Enter" ? "\r" : key.length === 1 ? key : undefined);
 

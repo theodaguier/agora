@@ -71,16 +71,22 @@ export const internalBrowser = new Hono().get("/:token/json/version", discover).
 /** One of its tools as Hermes names its own (`browser_navigate`): `mcp__browser__browser_navigate` (Claude Code), `browser.browser_navigate` (Codex). */
 export const browserToolName = (name: string) => name.replace(new RegExp(`^(?:mcp__${BROWSER_SERVER}__|${BROWSER_SERVER}\\.)(?=browser_)`), "");
 
-/** What the bot is told about it. */
-export function browserPrompt(engine: "claude-code" | "codex", conversationId: string) {
-  const tools = engine === "codex" ? `the tools of the \`${BROWSER_SERVER}\` MCP server` : `the \`mcp__${BROWSER_SERVER}__*\` tools`;
+/** What the bot is told about its browser, on every engine (Hermes's own browser tools included). */
+export function browserPrompt(engine: "hermes" | "claude-code" | "codex", conversationId: string) {
+  const tools =
+    engine === "codex" ? `the tools of the \`${BROWSER_SERVER}\` MCP server` : engine === "claude-code" ? `the \`mcp__${BROWSER_SERVER}__*\` tools` : "your `browser_*` tools";
   const screen = `${env.WEB_ORIGIN}/c/${conversationId}/screen`;
   return [
     "# Your web browser",
-    `You have a real web browser: ${tools}. It is this conversation's own Chromium, and its members watch it live on the conversation's screen, which opens beside the thread as soon as you use it; they can click and type in it themselves.`,
+    `You have a real web browser: ${tools}. It is this conversation's own Chromium: the page you leave open shows as a live window in your message, and the conversation's members can watch it and take control of it themselves.`,
     "- It stays open between your messages, on the last page, with its cookies: a site someone signed into stays signed in.",
     "- Use it whenever a task needs a website rather than saying you can't: reading a page that needs JavaScript, filling in a form, checking an account. `browser_snapshot` gives you the page's content.",
-    `- A site that needs signing in and whose credentials you don't have: open its sign-in page, then ask the person to sign in themselves on the screen (${screen}) and to tell you when it's done. Never ask them to send you a password in the conversation.`,
-    `- Someone writing from iMessage does not see the screen: give them that link.`,
+    "- Signing in: with the vault tools, get the login through them (the person types a missing one on a card, it is kept in their vault) and fill the form yourself. Never ask for a password in the conversation.",
+    "- When the person must act in the browser themselves (sign in without a stored login, a captcha, a code sent to their phone), leave the page open on that step, end your reply with this block and stop:",
+    "```browser",
+    '{"handoff": "<what they have to do, one short sentence in their language>"}',
+    "```",
+    "  They act in the window and press « C'est fait »: their next message says so, then you carry on from the page as they left it.",
+    `- Someone writing from iMessage does not see the window: give them the screen's link, ${screen}.`,
   ].join("\n");
 }

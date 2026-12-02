@@ -25,7 +25,8 @@ import { INLINE_IMAGE, MAX_INLINE_IMAGES, type AttachmentRow } from "./prompt";
 import { repoEnv } from "./repo-env";
 import { screenEnv } from "./screen";
 import { recordEngineUsage, type EngineUsage } from "./usage";
-import { askLogin, botRequestStatus, botSearch, hasReadableVault, requestLogin, REQUEST_TTL_MS, VaultError, type VaultTurn } from "./vaults";
+import { hasReadableVault } from "./vaults";
+import { VAULT_TOOL_NAMES, VAULT_TOOLS, vaultNote, vaultToolCall } from "./vault-tools";
 
 /**
  * Claude Code sessions: a `claude` agent working in a directory of the
@@ -1718,7 +1719,7 @@ async function execute(s: Live, id: number): Promise<void> {
     // ask_bot is an MCP tool of Claude Code's control protocol.
     s.bot && !headless && askNote(s.bot),
     skills.length > 0 && skillsNote(r.engine, skills.length),
-    s.vault && s.bot && vaultNote(s.bot),
+    s.vault && s.bot && vaultNote(vaultTool, s.bot),
     issueRepo(r) && !headless && issueNote(r.issue),
     sshNote(machines),
     !headless && sshAddNote,
@@ -2188,116 +2189,19 @@ const skillsNote = (engine: CodeEngine, n: number) =>
  * login's password only once the requester agreed on the card posted in the conversation, a payment
  * card's number never. Offered when its bot may read one of the requester's vaults.
  */
-const VAULT_SEARCH = "vault_search";
-const VAULT_LOGIN = "vault_use_login";
-const VAULT_ASK = "vault_ask_login";
-/** How often a login request is read again while its card waits for an answer. */
-const VAULT_POLL_MS = 1_500;
-
-const vaultNote = (bot: string) =>
-  [
-    `Tu peux lire le coffre-fort de la personne qui t'a confié cette session, pour le compte de ${bot} : cherche un identifiant ou des coordonnées avec mcp__${MCP_SERVER}__${VAULT_SEARCH}.`,
-    `Le mot de passe d'un identifiant passe toujours par mcp__${MCP_SERVER}__${VAULT_LOGIN}, avec la raison : la personne reçoit une carte dans la conversation et doit l'autoriser, l'outil attend sa réponse.`,
-    `Un site demande de se connecter et aucun identifiant n'existe pour lui : mcp__${MCP_SERVER}__${VAULT_ASK}, avec l'adresse du site et la raison. La personne le saisit sur une carte dans la conversation, il est enregistré dans son coffre-fort et l'outil te le rend. Ne lui demande jamais un mot de passe dans la conversation.`,
-    "Ne recopie jamais un mot de passe dans un fichier, un commit, un log ou ta réponse : saisis-le là où il sert, puis oublie-le. Le numéro et le code d'une carte de paiement ne te sont jamais donnés.",
-  ].join(" ");
-
-const vaultTools = [
-  {
-    name: VAULT_SEARCH,
-    description:
-      "Cherche dans le coffre-fort de la personne (identifiants, cartes de paiement, coordonnées) par titre, site ou champ. Rend les champs visibles de chaque élément (identifiant, nom, e-mail, adresse…), jamais un mot de passe ni un numéro de carte.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        query: { type: "string", description: "Le texte cherché : un nom de site, un titre, un e-mail. Vide : tout." },
-        kind: { type: "string", enum: ["login", "card", "contact"], description: "Seulement ce type d'élément." },
-      },
-      additionalProperties: false,
-    },
-  },
-  {
-    name: VAULT_LOGIN,
-    description:
-      "Demande le mot de passe d'un identifiant du coffre-fort. La personne reçoit une carte dans la conversation avec ta raison et doit l'autoriser : l'outil attend sa réponse (5 minutes au plus) et rend l'identifiant et le mot de passe si elle accepte.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        item_id: { type: "string", description: "L'id de l'identifiant, rendu par vault_search." },
-        reason: { type: "string", description: "Pourquoi tu en as besoin, en une phrase que la personne lit sur la carte." },
-      },
-      required: ["item_id", "reason"],
-      additionalProperties: false,
-    },
-  },
-  {
-    name: VAULT_ASK,
-    description:
-      "Un site demande de se connecter et vault_search ne trouve aucun identifiant pour lui : la personne reçoit une carte dans la conversation avec ta raison, y saisit son identifiant et son mot de passe, qui sont enregistrés dans son coffre-fort. L'outil attend sa réponse (5 minutes au plus) et les rend.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        website: { type: "string", description: "L'adresse du site, par exemple https://www.exemple.fr (sa page de connexion convient)." },
-        reason: { type: "string", description: "Ce que tu vas y faire, en une phrase que la personne lit sur la carte." },
-      },
-      required: ["website", "reason"],
-      additionalProperties: false,
-    },
-  },
-];
+const vaultTool = (name: string) => `mcp__${MCP_SERVER}__${name}`;
 
 /** A login request of the session, waiting on its card: approving it reaches a session still there. */
 export const codeSessionAwaitsVault = (requestId: string) => [...live.values()].some((s) => s.vaultWaits.has(requestId));
 
-async function vaultCall(s: Live, name: string, args: Json): Promise<string> {
+function vaultCall(s: Live, name: string, args: Json): Promise<string> {
   const r = s.row;
-  if (!s.vault || !r.agentId || !r.requestedBy) throw new Error("Le coffre-fort n'est pas disponible dans cette session.");
-  const turn: VaultTurn = { conversationId: r.conversationId, agentId: r.agentId, requestedBy: r.requestedBy };
-  try {
-    if (name === VAULT_SEARCH) {
-      const kind = ["login", "card", "contact"].includes(args.kind) ? args.kind : undefined;
-      const items = await botSearch(turn, typeof args.query === "string" ? args.query.slice(0, 200) : undefined, kind);
-      return items.length ? JSON.stringify(items, null, 2) : "Aucun élément ne correspond.";
-    }
-    const reason = typeof args.reason === "string" ? args.reason.trim().slice(0, 500) : "";
-    let request: { id: string };
-    if (name === VAULT_ASK) {
-      const website = typeof args.website === "string" ? args.website.trim().slice(0, 500) : "";
-      if (!website || !reason) throw new Error("website et reason sont requis.");
-      request = await askLogin(turn, website, reason);
-    } else {
-      const itemId = typeof args.item_id === "string" ? args.item_id.trim().slice(0, 100) : "";
-      if (!itemId || !reason) throw new Error("item_id et reason sont requis.");
-      request = await requestLogin(turn, itemId, reason);
-    }
-    const proc = s.proc;
-    s.vaultWaits.add(request.id);
-    try {
-      const until = Date.now() + REQUEST_TTL_MS;
-      while (Date.now() < until && s.proc === proc && !s.deleted) {
-        const answer = await botRequestStatus(turn, request.id);
-        if (answer.status === "approved" && "password" in answer) {
-          return [
-            "La personne a autorisé l'accès. Saisis-le là où il sert, sans jamais le recopier ailleurs.",
-            answer.website && `Site : ${answer.website}`,
-            `Identifiant : ${answer.username}`,
-            `Mot de passe : ${answer.password}`,
-          ]
-            .filter(Boolean)
-            .join("\n");
-        }
-        if (answer.status === "denied") return name === VAULT_ASK ? "La personne n'a pas donné d'identifiant pour ce site. Continue sans, ou demande-lui comment faire." : "La personne a refusé l'accès à cet identifiant. Continue sans, ou demande-lui comment faire.";
-        if (answer.status !== "pending") break;
-        await Bun.sleep(VAULT_POLL_MS);
-      }
-      return "La demande a expiré sans réponse. Continue sans cet identifiant, ou redemande-le si c'est indispensable.";
-    } finally {
-      s.vaultWaits.delete(request.id);
-    }
-  } catch (err) {
-    if (err instanceof VaultError) throw new Error(err.message);
-    throw err;
-  }
+  if (!s.vault || !r.agentId || !r.requestedBy) return Promise.reject(new Error("Le coffre-fort n'est pas disponible dans cette session."));
+  const proc = s.proc;
+  return vaultToolCall({ conversationId: r.conversationId, agentId: r.agentId, requestedBy: r.requestedBy }, name, args, {
+    alive: () => s.proc === proc && !s.deleted,
+    waiting: (id, on) => (on ? s.vaultWaits.add(id) : s.vaultWaits.delete(id)),
+  });
 }
 
 /** Its own MCP tools: its question to its bot, its issue on a GitHub repository, its requester's vault. */
@@ -2305,7 +2209,7 @@ function agoraTools(s: Live): Json[] {
   const r = s.row;
   return [
     ...(s.bot && r.engine === "claude" ? [askTool(s.bot)] : []),
-    ...(s.vault && r.engine === "claude" ? vaultTools : []),
+    ...(s.vault && r.engine === "claude" ? VAULT_TOOLS : []),
     ...(r.engine === "claude" ? sshTools : []),
     ...(r.engine === "claude" ? [artifactTool] : []),
     ...(issueRepo(r)
@@ -2465,7 +2369,7 @@ function onMcpMessage(s: Live, requestId: string, msg: Json) {
     case "tools/list":
       return reply({ result: { tools: agoraTools(s) } });
     case "tools/call": {
-      if (msg.params?.name === VAULT_SEARCH || msg.params?.name === VAULT_LOGIN || msg.params?.name === VAULT_ASK) {
+      if (VAULT_TOOL_NAMES.includes(msg.params?.name)) {
         void vaultCall(s, msg.params.name, msg.params?.arguments ?? {}).then(
           (text) => reply({ result: { content: [{ type: "text", text }] } }),
           (err) => toolError(err instanceof Error ? err.message : String(err)),

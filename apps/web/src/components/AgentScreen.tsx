@@ -1,14 +1,13 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { useRouteContext } from "@tanstack/react-router";
-import { SCREEN_VIEWPORTS, type ScreenViewport } from "@agora/core";
+import type { ScreenViewport } from "@agora/core";
 import { common } from "@agora/core/i18n";
 import { BrowserIcon, ChevronLeftIcon, ChevronRightIcon, CloseIcon, RefreshIcon } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Input } from "@/components/ui/input";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { api, conversationPath } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -27,18 +26,10 @@ const messages = defineMessages({
     screenOf: (name: string) => `${name}'s screen`,
     enlarge: "Enlarge",
     live: "Live view of the browser the agent drives.",
-    watch: "Watch",
-    takeControl: "Take control",
-    release: "Release control",
     back: "Back",
     forward: "Forward",
     reload: "Reload",
     address: "Address",
-    size: "Screen size",
-    auto: "Auto",
-    mobile: "Phone",
-    tablet: "Tablet",
-    desktop: "Computer",
   },
   fr: {
     noScreen: "L'agent n'utilise pas d'écran pour le moment",
@@ -50,22 +41,14 @@ const messages = defineMessages({
     screenOf: (name: string) => `Écran de ${name}`,
     enlarge: "Agrandir",
     live: "Vue en direct du navigateur piloté par l'agent.",
-    watch: "Observation",
-    takeControl: "Prendre le contrôle",
-    release: "Rendre la main",
     back: "Précédente",
     forward: "Suivante",
     reload: "Recharger",
     address: "Adresse",
-    size: "Taille de l'écran",
-    auto: "Auto",
-    mobile: "Mobile",
-    tablet: "Tablette",
-    desktop: "Ordinateur",
   },
 });
 
-type Frame = { data: string; url: string; width: number; height: number };
+export type Frame = { data: string; url: string; width: number; height: number };
 
 type ScreenInput =
   | { type: "click"; x: number; y: number }
@@ -87,12 +70,12 @@ const act = (conversationId: string, input: ScreenInput) =>
  * component is on screen (its workspace tab in front, the browser tab visible): that is what makes
  * the API watch the browser.
  */
-function useAgentScreen(conversationId: string) {
+export function useAgentScreen(conversationId: string, enabled = true) {
   const [frame, setFrame] = useState<Frame | null>(null);
   const [viewport, setViewport] = useState<ScreenViewport>("auto");
   const [pageShown, setShown] = useState(visible);
   const place = useTabPlace();
-  const shown = pageShown && place.visible;
+  const shown = enabled && pageShown && place.visible;
 
   useEffect(() => {
     const onChange = () => setShown(visible());
@@ -161,26 +144,29 @@ function IconAction({ label, onClick, children }: { label: string; onClick: () =
 
 /**
  * The live image. As a thumbnail (`onEnlarge`), only the picture: a click opens it. Full size, the page
- * fitted in all the space given and, for an admin, one switch under it between watching and taking
- * control: then clicks, scrolling, keys and pastes on the image go to the page, and the address, history
- * and screen size show above it.
+ * fitted in all the space given; with `control` (admins, as the API checks), clicks, scrolling, keys and
+ * pastes on the image go to the page, with the address and the history above it. `banner`: a strip on
+ * top of the page (the bot handing it over).
  */
-function ScreenView({
+export function ScreenView({
   conversationId,
   frame,
-  viewport,
-  canControl,
+  control = false,
+  banner,
   onEnlarge,
+  className,
 }: {
   conversationId: string;
   frame: Frame;
-  viewport: ScreenViewport;
-  canControl: boolean;
+  control?: boolean;
+  banner?: ReactNode;
   onEnlarge?: () => void;
+  /** The thumbnail's box, edge to edge in a card. */
+  className?: string;
 }) {
   const t = useT(messages);
   const full = !onEnlarge;
-  const [controlling, setControlling] = useState(false);
+  const controlling = full && control;
   const [draft, setDraft] = useState<string | null>(null);
   const img = useRef<HTMLImageElement>(null);
   const surface = useRef<HTMLDivElement>(null);
@@ -247,7 +233,7 @@ function ScreenView({
       ref={surface}
       role={controlling ? "application" : onEnlarge ? "button" : undefined}
       tabIndex={controlling || onEnlarge ? 0 : undefined}
-      aria-label={controlling ? t.release : onEnlarge ? t.enlarge : undefined}
+      aria-label={onEnlarge ? t.enlarge : undefined}
       onClick={onClick}
       onKeyDown={onKeyDown}
       onPaste={(e) => {
@@ -259,6 +245,7 @@ function ScreenView({
       className={cn(
         "outline-none",
         full ? "relative min-h-0 flex-1" : "cursor-zoom-in overflow-hidden rounded-xl border focus-visible:ring-3 focus-visible:ring-ring/50",
+        className,
       )}
     >
       <img
@@ -307,64 +294,99 @@ function ScreenView({
             onKeyDown={(e) => e.key === "Escape" && e.currentTarget.blur()}
             className="min-w-0 flex-1"
           />
-          <ToggleGroup
-            aria-label={t.size}
-            value={[viewport]}
-            onValueChange={(v) => v[0] && v[0] !== viewport && send({ type: "viewport", viewport: v[0] as ScreenViewport })}
-            variant="outline"
-            spacing={0}
-          >
-            {SCREEN_VIEWPORTS.map((v) => (
-              <ToggleGroupItem key={v} value={v}>
-                {t[v]}
-              </ToggleGroupItem>
-            ))}
-          </ToggleGroup>
         </form>
       )}
-
-      {surfaceView}
-
-      {canControl && (
-        <ToggleGroup
-          aria-label={t.screen}
-          value={[controlling ? "control" : "watch"]}
-          onValueChange={(v) => v[0] && setControlling(v[0] === "control")}
-          variant="outline"
-          spacing={0}
-          className="self-center"
-        >
-          <ToggleGroupItem value="watch">{t.watch}</ToggleGroupItem>
-          <ToggleGroupItem value="control">{t.takeControl}</ToggleGroupItem>
-        </ToggleGroup>
+      {banner ? (
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border">
+          {banner}
+          {surfaceView}
+        </div>
+      ) : (
+        surfaceView
       )}
     </div>
   );
 }
 
+/** The live page and what goes around it, in the enlarged view (only mounted while it is open). */
+function DialogScreen({ conversationId, control, banner, onGone }: { conversationId: string; control: boolean; banner?: ReactNode; onGone: () => void }) {
+  const { frame } = useAgentScreen(conversationId);
+  const seen = useRef(false);
+  if (frame) seen.current = true;
+  // The browser closed while enlarged: nothing left to show.
+  useEffect(() => {
+    if (!frame && seen.current) onGone();
+  }, [frame, onGone]);
+  return frame ? <ScreenView conversationId={conversationId} frame={frame} control={control} banner={banner} /> : null;
+}
+
 /**
- * `agentName`: the bot of a direct conversation; without it, the conversation's screen (any of its bots or sessions).
- * `mascotColor` / `waking`: no screen yet, a framed space with the bot's orb, asleep or waking up (as it works),
- * and the screen's name under it; without them, one grey line.
+ * The whole window for the screen alone, as on a remote desktop: « Afficher » (`control` false) or
+ * « Prendre la main » (`control`, admins only: the browser reaches the server's own network).
  */
-export function AgentScreen({ conversationId, agentName, mascotColor, waking }: { conversationId: string; agentName?: string; mascotColor?: string; waking?: boolean }) {
+export function ScreenDialog({
+  conversationId,
+  open,
+  onOpenChange,
+  control,
+  title,
+  banner,
+}: {
+  conversationId: string;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  control: boolean;
+  title?: string;
+  banner?: ReactNode;
+}) {
   const t = useT(messages);
   const { user } = useRouteContext({ from: "/app" });
-  // The browser reaches the server's own network: only admins drive it (as the API checks).
-  const canControl = user.role === "admin";
-  const { frame, viewport } = useAgentScreen(conversationId);
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent finalFocus={false} className="flex h-dvh w-screen max-w-none flex-col rounded-none p-4 pt-12 sm:max-w-none">
+        <DialogTitle className="sr-only">{title ?? t.screen}</DialogTitle>
+        <DialogDescription className="sr-only">{t.live}</DialogDescription>
+        {open && <DialogScreen conversationId={conversationId} control={control && user.role === "admin"} banner={banner} onGone={() => onOpenChange(false)} />}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/**
+ * The conversation's screen as a thumbnail. `agentName`: the bot of a direct conversation; without it,
+ * the conversation's screen (any of its bots or sessions). `mascotColor` / `waking`: no screen yet, a
+ * framed space with the bot's orb, asleep or waking up (as it works); without them, one grey line.
+ * `frame` / `onEnlarge`: given by a parent that shows more around it (the bot's panel); otherwise it
+ * watches the screen itself and a click opens it, in control for an admin.
+ */
+export function AgentScreen({
+  conversationId,
+  agentName,
+  mascotColor,
+  waking,
+  frame: given,
+  onEnlarge,
+}: {
+  conversationId: string;
+  agentName?: string;
+  mascotColor?: string;
+  waking?: boolean;
+  frame?: Frame | null;
+  onEnlarge?: () => void;
+}) {
+  const t = useT(messages);
+  const own = useAgentScreen(conversationId, given === undefined);
+  const frame = given === undefined ? own.frame : given;
   const [enlarged, setEnlarged] = useState(false);
   const wake = useMutation({
     mutationFn: () => api(conversationPath(conversationId, "/screen/wake"), { method: "POST" }),
     meta: { error: false },
   });
-  // The browser closed while enlarged: don't reopen on the next session.
-  if (!frame && enlarged) setEnlarged(false);
 
   return (
     <>
       {frame ? (
-        <ScreenView conversationId={conversationId} frame={frame} viewport={viewport} canControl={canControl} onEnlarge={() => setEnlarged(true)} />
+        <ScreenView conversationId={conversationId} frame={frame} onEnlarge={onEnlarge ?? (() => setEnlarged(true))} />
       ) : mascotColor ? (
         <div className="flex flex-col gap-2">
           {/* Asleep: a click wakes it (a blank browser of the conversation), then the screen shows as soon as it runs. */}
@@ -389,15 +411,7 @@ export function AgentScreen({ conversationId, agentName, mascotColor, waking }: 
         // No screen: one line, not an empty frame reserving the space.
         <p className="text-sm text-muted-foreground">{t.noScreen}.</p>
       )}
-
-      {/* The whole window for the screen alone, as on a remote desktop. */}
-      <Dialog open={enlarged && !!frame} onOpenChange={setEnlarged}>
-        <DialogContent finalFocus={false} className="flex h-dvh w-screen max-w-none flex-col rounded-none p-4 pt-12 sm:max-w-none">
-          <DialogTitle className="sr-only">{agentName ? t.screenOf(agentName) : t.screen}</DialogTitle>
-          <DialogDescription className="sr-only">{t.live}</DialogDescription>
-          {frame && <ScreenView conversationId={conversationId} frame={frame} viewport={viewport} canControl={canControl} />}
-        </DialogContent>
-      </Dialog>
+      {!onEnlarge && <ScreenDialog conversationId={conversationId} open={enlarged} onOpenChange={setEnlarged} control title={agentName ? t.screenOf(agentName) : t.screen} />}
     </>
   );
 }
@@ -407,7 +421,7 @@ export function ScreenPage({ conversationId, title, onClose }: { conversationId:
   const t = useT(messages);
   const c = useT(common);
   const { user } = useRouteContext({ from: "/app" });
-  const { frame, viewport } = useAgentScreen(conversationId);
+  const { frame } = useAgentScreen(conversationId);
   return (
     <section className="flex h-full min-w-0 flex-1 flex-col bg-background">
       <header className="flex h-12 shrink-0 items-center gap-2 border-b px-3">
@@ -421,7 +435,7 @@ export function ScreenPage({ conversationId, title, onClose }: { conversationId:
       </header>
       <div className="flex min-h-0 flex-1 flex-col p-3">
         {frame ? (
-          <ScreenView conversationId={conversationId} frame={frame} viewport={viewport} canControl={user.role === "admin"} />
+          <ScreenView conversationId={conversationId} frame={frame} control={user.role === "admin"} />
         ) : (
           <Empty className="flex-1">
             <EmptyHeader>

@@ -6,6 +6,7 @@ import { activeCodexAccountId, codexEnv } from "./codex-accounts";
 import { codexAppServer } from "./codex-app-server";
 import { codexMcpArgs, noMcp, type EngineMcp } from "./engine-mcp";
 import { BROWSER_SERVER, type EngineBrowser } from "./engine-browser";
+import { AGORA_SERVER } from "./engine-tools";
 import { env } from "./env";
 import type { HermesEvent, ModelInfo, Reasoning } from "./hermes";
 import { readLines } from "./lines";
@@ -136,6 +137,18 @@ const codexBrowserArgs = (browser: EngineBrowser) => {
   ];
 };
 
+/** Agora's own tools, its token in the environment (never in the arguments). A vault card can wait 5 minutes. */
+const TOOLS_TOKEN_VAR = "AGORA_TOOLS_TOKEN";
+const codexToolsArgs = (url: string) => {
+  const key = `mcp_servers.${AGORA_SERVER}`;
+  return [
+    "-c", `${key}.url=${JSON.stringify(url)}`,
+    "-c", `${key}.bearer_token_env_var="${TOOLS_TOKEN_VAR}"`,
+    "-c", `${key}.default_tools_approval_mode="approve"`,
+    "-c", `${key}.tool_timeout_sec=330`,
+  ];
+};
+
 function imageFile(dataUrl: string, dir: string, i: number) {
   const m = dataUrl.match(/^data:image\/([\w.+-]+);base64,(.+)$/);
   if (!m) return null;
@@ -155,6 +168,8 @@ export async function* codexChat(opts: {
   mcp?: EngineMcp;
   /** Its web browser (engine-browser.ts). */
   browser?: EngineBrowser | null;
+  /** Agora's own tools, the vault (engine-tools.ts). */
+  tools?: { url: string; token: string } | null;
   signal?: AbortSignal;
 }): AsyncGenerator<HermesEvent> {
   const cwd = await workspace();
@@ -184,6 +199,7 @@ async function* runCodex(opts: {
   system?: string;
   mcp?: EngineMcp;
   browser?: EngineBrowser | null;
+  tools?: { url: string; token: string } | null;
   signal?: AbortSignal;
   cwd: string;
   thread: string | undefined;
@@ -214,13 +230,14 @@ async function* runCodex(opts: {
     ...(opts.system ? ["-c", `developer_instructions=${JSON.stringify(opts.system)}`] : []),
     ...mcp.args,
     ...(opts.browser ? codexBrowserArgs(opts.browser) : []),
+    ...(opts.tools ? codexToolsArgs(opts.tools.url) : []),
     ...images.flatMap((f) => ["--image", f.path]),
     "-",
   ];
 
   let proc: Subprocess<"pipe", "pipe", "pipe">;
   try {
-    proc = Bun.spawn(args, { cwd: opts.cwd, env: { ...(await codexEnv()), ...mcp.env }, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+    proc = Bun.spawn(args, { cwd: opts.cwd, env: { ...(await codexEnv()), ...mcp.env, ...(opts.tools && { [TOOLS_TOKEN_VAR]: opts.tools.token }) }, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
   } catch (err) {
     await mcp.dispose();
     throw err;

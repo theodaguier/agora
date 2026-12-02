@@ -15,6 +15,7 @@ import { codeSessions, internalCode, mySessions } from "./routes/code-sessions";
 import { github, internalGithub } from "./routes/github";
 import { internalMcp } from "./mcp-gateway";
 import { internalBrowser } from "./engine-browser";
+import { internalAgoraMcp } from "./engine-tools";
 import { digest } from "./routes/digest";
 import { events } from "./routes/events";
 import { hermesAdmin } from "./routes/hermes-admin";
@@ -147,7 +148,9 @@ const app = new Hono()
   // The engines' MCP connectors (127.0.0.1, a token per run).
   .route("/internal/mcp", internalMcp)
   // Their browser (127.0.0.1, a token per run).
-  .route("/internal/browser", internalBrowser);
+  .route("/internal/browser", internalBrowser)
+  // Agora's own tools for them, the vault for now (127.0.0.1, a token per run).
+  .route("/internal/agora-mcp", internalAgoraMcp);
 
 export type AppType = typeof app;
 

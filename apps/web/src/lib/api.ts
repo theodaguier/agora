@@ -345,6 +345,8 @@ export type Message = {
     views?: ViewBlock[];
     /** HTML mockups written by the bot (```preview``` block), kept as files of `attachments`. */
     previews?: PreviewRef[];
+    /** The page its browser was left on (a window in the message); `handoff`: what it asked the person to do in it. */
+    browser?: { url: string; title?: string; handoff?: string };
     /** Employee's answer to a draft the bot showed. */
     viewAction?: ViewAction;
     /** The simple interface: an inbox item their assistant brings to the chat. */
