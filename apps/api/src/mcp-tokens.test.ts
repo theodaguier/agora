@@ -65,7 +65,7 @@ describe("refreshAgentMcp", () => {
     writeFileSync(join(off, "config.yaml"), "mcp_servers:\n  gsc:\n    command: npx\n    enabled: false\n");
     const without = profile("bot-without");
 
-    await refreshAgentMcp("gsc");
+    await refreshAgentMcp("gsc", new Map());
 
     expect(readFileSync(join(on, "config.yaml"), "utf8")).toContain("sc-domain:new.example");
     expect(readFileSync(join(on, "config.yaml"), "utf8")).toContain("enabled: true");

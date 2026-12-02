@@ -13,6 +13,7 @@ export default function Layout() {
       <Stack.Screen name="marketplace/custom" options={sheetOptions()} />
       <Stack.Screen name="marketplace/reconfigure" options={sheetOptions()} />
       <Stack.Screen name="admin/agents/new" options={sheetOptions()} />
+      <Stack.Screen name="admin/agents/[agentId]/mcp-credentials" options={sheetOptions()} />
       <Stack.Screen name="admin/integrations/[integrationId]" options={sheetOptions()} />
       <Stack.Screen name="admin/memory/vault/secret" options={sheetOptions()} />
       <Stack.Screen name="admin/models/provider" options={sheetOptions()} />

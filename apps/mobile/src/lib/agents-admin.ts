@@ -40,7 +40,16 @@ export type Toolset = {
 
 export type Skill = { name: string; description: string; category?: string; enabled: boolean; provenance?: string };
 
-export type AgentMcp = { name: string; url?: string; command?: string; instanceEnabled: boolean; enabled: boolean };
+/** A server of the instance as an agent sees it; `fields`: a local server's variables, which the agent can have values of its own for. */
+export type AgentMcp = {
+  name: string;
+  url?: string;
+  command?: string;
+  instanceEnabled: boolean;
+  enabled: boolean;
+  fields: import("@agora/core").McpEnvField[];
+  ownVariables: string[];
+};
 
 /** The profile's default model and the models its provider offers. */
 export type AgentModelOptions = { provider: string; defaultModel: string; models: { id: string; reasoning: boolean }[] };
@@ -102,6 +111,10 @@ export const soulQuery = (agentId: string) =>
 /** The agent's triggers (apps/web/src/components/admin/AgentWebhooks.tsx). */
 export const agentTriggersQuery = (agentId: string) =>
   queryOptions({ queryKey: ["agents", agentId, "webhooks"], queryFn: () => api<BotWebhook[]>(`/agents/${agentId}/webhooks`) });
+
+/** A bot's own credentials for a connector (apps/web/src/components/admin/AgentMcpCredentials.tsx). */
+export const agentMcpCredentialsHref = (agentId: string, server: string) =>
+  `/profile/admin/agents/${encodeURIComponent(agentId)}/mcp-credentials?${new URLSearchParams({ name: server })}` as Href;
 
 /** A trigger's form: an existing one, or "new". */
 export const agentTriggerHref = (agentId: string, triggerId = "new") =>

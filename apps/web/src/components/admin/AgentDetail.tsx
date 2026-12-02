@@ -18,8 +18,9 @@ import { api, type AdminAgent, type ModelOptions, type Skill, type Toolset } fro
 import { AgentProfile } from "./AgentProfile";
 import { AgentMemory, AgentSoul } from "./AgentSoul";
 import { AgentWebhooks } from "./AgentWebhooks";
+import { AgentMcpCredentials, type AgentMcp } from "./AgentMcpCredentials";
 import { toast } from "sonner";
-import { common } from "@agora/core/i18n";
+import { common, connectors } from "@agora/core/i18n";
 import { defineMessages, useT } from "@/i18n";
 import { agentSkillsQuery } from "@/lib/queries";
 import { LoadError, Loading, useAction } from "./ui";
@@ -168,7 +169,7 @@ export function AgentEditor({ agent, initialTab = "Personnalité" }: { agent: Ad
           <ModelSection agentId={agent.id} />
         </TabsContent>
         <TabsContent value="Outils" className="flex flex-col gap-4">
-          <McpSection agentId={agent.id} isDefault={agent.hermesProfile === "default"} />
+          <McpSection agentId={agent.id} botName={agent.name} isDefault={agent.hermesProfile === "default"} />
           <ToolsSection agentId={agent.id} />
         </TabsContent>
         <TabsContent value="Skills">
@@ -278,11 +279,11 @@ function ToolsSection({ agentId }: { agentId: string }) {
   );
 }
 
-type AgentMcp = { name: string; url?: string; command?: string; instanceEnabled: boolean; enabled: boolean };
-
-function McpSection({ agentId, isDefault }: { agentId: string; isDefault: boolean }) {
+function McpSection({ agentId, botName, isDefault }: { agentId: string; botName: string; isDefault: boolean }) {
   const t = useT(messages);
+  const k = useT(connectors);
   const qc = useQueryClient();
+  const [credentials, setCredentials] = useState<AgentMcp | null>(null);
   const key = ["hermes", "agent-mcp", agentId];
   const { data, isPending, error } = useQuery({ queryKey: key, queryFn: () => api<AgentMcp[]>(`/admin/hermes/agents/${agentId}/mcp`) });
   const { data: types } = useQuery({ queryKey: ["hermes", "mcp", "types"], queryFn: () => api<Record<string, IntegrationType>>("/admin/hermes/mcp/types") });
@@ -311,8 +312,14 @@ function McpSection({ agentId, isDefault }: { agentId: string; isDefault: boolea
               title={m.name}
               hint={m.url ?? m.command}
               media={<IntegrationIcon type={types?.[m.name] ?? guessIntegrationType(m.name)} className="size-5" />}
-              description={m.instanceEnabled ? undefined : t.mcpInstanceOff}
+              description={!m.instanceEnabled ? t.mcpInstanceOff : m.ownVariables.length ? k.ownCredentials : undefined}
             >
+              {/* A local connector can run with this bot's own values, in place of the instance's. */}
+              {!isDefault && m.instanceEnabled && m.fields.length > 0 && (
+                <Button variant="ghost" size="sm" onClick={() => setCredentials(m)}>
+                  {k.credentials}
+                </Button>
+              )}
               <Switch
                 aria-label={m.name}
                 checked={m.enabled}
@@ -323,6 +330,7 @@ function McpSection({ agentId, isDefault }: { agentId: string; isDefault: boolea
           ))}
         </ListCardRows>
       )}
+      <AgentMcpCredentials agentId={agentId} botName={botName} server={credentials} onClose={() => setCredentials(null)} />
     </ListCard>
   );
 }

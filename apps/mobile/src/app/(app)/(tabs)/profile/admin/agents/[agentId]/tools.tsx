@@ -1,11 +1,14 @@
 import { connectorName, guessIntegrationType } from "@agora/core";
+import { connectors } from "@agora/core/i18n";
+import { tr } from "@/lib/i18n";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
 import { ListGroup } from "heroui-native";
-import { AdminGate, ErrorAlert, SettingsScroll, LoadingRows, Section, SwitchRow, useAdminToast } from "@/components/admin/ui";
+import { AdminGate, ErrorAlert, SettingsScroll, LoadingRows, RowMenu, Section, SwitchRow, useAdminToast } from "@/components/admin/ui";
 import { IntegrationTile } from "@/components/marketplace/integration-type";
 import {
   adminAgentsQuery,
+  agentMcpCredentialsHref,
   agentMcpQuery,
   isDefaultProfile,
   mcpTypesQuery,
@@ -39,6 +42,7 @@ const t = defineMessages({
     mcpEmpty: "No MCP servers installed.",
     mcpInstanceOff: "Turned off for the whole instance.",
     addMore: "Add connectors from the Marketplace",
+    credentialsHint: "Touch and hold a connector to give this bot credentials of its own.",
   },
   fr: {
     title: "Outils",
@@ -55,6 +59,7 @@ const t = defineMessages({
     mcpEmpty: "Aucun serveur MCP installé.",
     mcpInstanceOff: "Coupé pour toute l'instance.",
     addMore: "Ajouter des connecteurs depuis le Marketplace",
+    credentialsHint: "Maintiens le doigt sur un connecteur pour donner à ce bot ses propres identifiants.",
   },
 });
 
@@ -65,6 +70,7 @@ export default function AgentToolsScreen() {
   const agent = agents.data?.find((a) => a.id === agentId);
   const qc = useQueryClient();
   const toast = useAdminToast();
+  const k = tr(connectors);
   const mcp = useQuery(agentMcpQuery(agentId));
   const toolsets = useQuery(toolsetsQuery(agentId));
   const types = useQuery(mcpTypesQuery).data;
@@ -103,7 +109,7 @@ export default function AgentToolsScreen() {
             <LoadingRows rows={2} />
           ) : (
             mcp.data && (
-              <Section title={t.mcpTitle} footer={isDefault ? t.mcpDefault : t.mcpIntro}>
+              <Section title={t.mcpTitle} footer={isDefault ? t.mcpDefault : mcp.data.some((m) => m.fields.length) ? `${t.mcpIntro} ${t.credentialsHint}` : t.mcpIntro}>
                 {mcp.data.length === 0 ? (
                   <ListGroup.Item disabled>
                     <ListGroup.ItemContent>
@@ -112,15 +118,24 @@ export default function AgentToolsScreen() {
                   </ListGroup.Item>
                 ) : (
                   mcp.data.map((m) => (
-                    <SwitchRow
+                    // A local connector can run with this bot's own values, in place of the instance's: from the row's menu.
+                    <RowMenu
                       key={m.name}
-                      title={connectorName(m.name)}
-                      description={m.instanceEnabled ? undefined : t.mcpInstanceOff}
-                      prefix={<IntegrationTile type={types?.[m.name] ?? guessIntegrationType(m.name)} size="sm" />}
-                      value={m.enabled}
-                      disabled={locked || !m.instanceEnabled}
-                      onChange={(enabled) => toggleMcp.mutate({ name: m.name, enabled })}
-                    />
+                      actions={
+                        !locked && m.instanceEnabled && m.fields.length
+                          ? [{ label: k.credentials, icon: "key" as const, onPress: () => router.push(agentMcpCredentialsHref(agentId, m.name)) }]
+                          : []
+                      }
+                    >
+                      <SwitchRow
+                        title={connectorName(m.name)}
+                        description={!m.instanceEnabled ? t.mcpInstanceOff : m.ownVariables.length ? k.ownCredentials : undefined}
+                        prefix={<IntegrationTile type={types?.[m.name] ?? guessIntegrationType(m.name)} size="sm" />}
+                        value={m.enabled}
+                        disabled={locked || !m.instanceEnabled}
+                        onChange={(enabled) => toggleMcp.mutate({ name: m.name, enabled })}
+                      />
+                    </RowMenu>
                   ))
                 )}
               </Section>
