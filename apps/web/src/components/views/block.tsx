@@ -38,8 +38,9 @@ export function BlockHeader({
     <CardHeader className={cn(divider && "border-b")}>
       <div className="flex min-w-0 items-center gap-2 text-ui">
         {icon && <span className="flex shrink-0 text-muted-foreground [&_svg]:size-4">{icon}</span>}
-        <CardTitle className={cn("min-w-0 text-ui font-medium", titleClassName)}>{title}</CardTitle>
-        {description && <CardDescription className="min-w-0 shrink truncate text-xs text-subtle-foreground">{description}</CardDescription>}
+        {/* The title first, on one line; the description only gets the space left (basis 0), else it squeezed the title into a column. */}
+        <CardTitle className={cn("min-w-0 text-ui font-medium", titleClassName ?? "truncate")}>{title}</CardTitle>
+        {description && <CardDescription className="min-w-0 flex-1 basis-0 truncate text-xs text-subtle-foreground">{description}</CardDescription>}
       </div>
       {action && <CardAction className="self-center">{action}</CardAction>}
     </CardHeader>
