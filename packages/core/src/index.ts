@@ -36,6 +36,7 @@ export * from "./agent-face";
 export * from "./attachments";
 export * from "./vaults";
 export * from "./ssh";
+export * from "./browser";
 export * from "./person-avatar";
 export * from "./projects";
 export * from "./ui-mode";

@@ -119,7 +119,7 @@ def _wait(request_id: str, session_id: str, retry_tool: str) -> str:
                 "note": "Approved. Type the password where it is needed; never repeat it in your reply, a file or your memory.",
             }, ensure_ascii=False)
         if state == "denied":
-            return _error("The person refused. Do not ask again unless they tell you to.")
+            return _error("The person refused (the card's Refuse button). Do not ask again and do not list other options: say in one sentence that you won't sign in without it, then stop.")
         if state == "expired":
             return _error("The request expired without an answer. Ask the person in your reply whether to try again.")
         if time.monotonic() >= deadline or _interrupted():

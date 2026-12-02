@@ -262,6 +262,7 @@ export async function* claudeCodeChat(opts: {
   proc.stdin.end();
 
   let result: ClaudeResult | null = null;
+  const text = replyText();
   try {
     for await (const line of readLines(proc.stdout)) {
       let ev: any;
@@ -272,8 +273,9 @@ export async function* claudeCodeChat(opts: {
       }
       if (ev.type === "stream_event") {
         const e = ev.event;
-        if (e?.type === "content_block_delta" && e.delta?.type === "text_delta" && e.delta.text) {
-          yield { type: "delta", text: e.delta.text };
+        const delta = text(e);
+        if (delta) {
+          yield { type: "delta", text: delta };
         } else if (e?.type === "content_block_start" && e.content_block?.type === "tool_use") {
           yield { type: "tool", name: String(e.content_block.name ?? "outil"), status: "running" };
         }
@@ -292,6 +294,24 @@ export async function* claudeCodeChat(opts: {
     if (proc.exitCode === null) proc.kill();
     await mcp.dispose();
   }
+}
+
+/**
+ * The reply's text from the stream's events. Each text block is a message of its own, written between
+ * two tool calls ("I look for… ", then "Nothing found…"): a new one after some text starts a paragraph,
+ * as Codex's messages do (codex.ts), instead of running on from the last sentence ("navigateur.Aucun").
+ */
+export function replyText() {
+  let wrote = false;
+  let fresh = false;
+  return (e: any): string | null => {
+    if (e?.type === "content_block_start" && e.content_block?.type === "text") fresh = true;
+    if (e?.type !== "content_block_delta" || e.delta?.type !== "text_delta" || !e.delta.text) return null;
+    const text = `${fresh && wrote ? "\n\n" : ""}${e.delta.text}`;
+    fresh = false;
+    wrote = true;
+    return text;
+  };
 }
 
 export type ClaudeResult = {

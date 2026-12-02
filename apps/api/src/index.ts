@@ -38,6 +38,7 @@ import { updates } from "./routes/updates";
 import { users } from "./routes/users";
 import { wiki } from "./routes/wiki";
 import { internalVault, vaults } from "./routes/vaults";
+import { browserAdmin } from "./routes/browser";
 import { internalSsh, sshHosts } from "./routes/ssh";
 import { setupMemory } from "./memory";
 import { setupScreen } from "./screen";
@@ -137,6 +138,7 @@ const app = new Hono()
   .route("/admin/updates", updates)
   .route("/admin/wiki", wiki)
   .route("/admin/ssh", sshHosts)
+  .route("/admin/browser", browserAdmin)
   .route("/admin", admin)
   // The agora_code Hermes plugin only (127.0.0.1, its own token).
   .route("/internal/code/github", internalGithub)

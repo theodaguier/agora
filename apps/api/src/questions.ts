@@ -67,4 +67,5 @@ export const QUESTIONS_PROMPT = [
   "- `type` : `single` (un choix), `multi` (plusieurs choix) ou `text` (réponse libre). Les choix proposent toujours aussi une réponse libre.",
   "- Libellés courts : une option tient en quelques mots (80 caractères au plus), le détail va dans `description`.",
   "- Regroupe tes questions en un seul bloc (8 au plus). N'utilise pas l'outil clarify.",
+  "- Le formulaire montre déjà les questions et leurs options : ne les écris pas aussi dans ton texte (pas de liste des choix au-dessus du bloc).",
 ].join("\n");
