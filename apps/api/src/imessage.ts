@@ -13,8 +13,8 @@
  * their phone as plain text. One to one only: group chats on the bridge are ignored.
  */
 import { timingSafeEqual } from "node:crypto";
-import { renderEvent, type ConversationEvent } from "@agora/core";
-import { and, eq, gt, isNotNull, isNull, or } from "drizzle-orm";
+import { renderEvent, type ConversationEvent, type DraftView, type ViewAction } from "@agora/core";
+import { and, desc, eq, gt, isNotNull, isNull, ne, or } from "drizzle-orm";
 import { z } from "zod";
 import { MAX_FILE, storeAttachment } from "./attachments";
 import { enqueueTurn, onConversationIdle } from "./bot-runner";
@@ -23,12 +23,17 @@ import { db, schema } from "./db";
 import { env } from "./env";
 import { newChain } from "./group";
 import { defineMessages, orgLocale, tr, type Locale } from "./i18n";
-import { actualType, imessageReply, newLinkCode, normalizeHandle, readLinkCode } from "./imessage-text";
+import { viewImage } from "./imessage-images";
+import { actualType, newLinkCode, normalizeHandle, readLinkCode } from "./imessage-text";
+import { formAnswer, imessageParts, pickedOptions, questionText, saysNo, saysSkip, saysYes, viewName, type Part } from "./imessage-views";
 import { assistantOf } from "./inbox";
 import { postMessage, userAuthor } from "./messages";
+import type { Choices } from "./onboarding";
 import { userLocale } from "./org";
+import type { Questions } from "./questions";
+import { parseDraft } from "./views";
 
-const { conversation, conversationAgent, conversationMember, imessageLink, setting, user } = schema;
+const { attachment, conversation, conversationAgent, conversationMember, imessageLink, message, setting, user } = schema;
 
 const messages = defineMessages({
   en: {
@@ -151,6 +156,18 @@ export async function sendImessage(chatGuid: string, text: string) {
     signal: AbortSignal.timeout(30_000),
   });
   if (!res.ok) throw new Error(`imessage: bridge answered ${res.status} to a send`);
+}
+
+/** Sends a file into the chat (an image, a video): Messages shows it as a photo or a video, not a link. */
+export async function sendImessageFile(chatGuid: string, name: string, mime: string, content: Blob) {
+  const form = new FormData();
+  form.set("chatGuid", chatGuid);
+  form.set("tempGuid", crypto.randomUUID());
+  form.set("name", name);
+  form.set("method", "apple-script");
+  form.set("attachment", new File([content], name, { type: mime }));
+  const res = await bridgeFetch("api/v1/message/attachment", { method: "POST", body: form, signal: AbortSignal.timeout(180_000) });
+  if (!res.ok) throw new Error(`imessage: bridge answered ${res.status} to a file`);
 }
 
 /* ---------- Typing and read receipts (the bridge's Private API) ---------- */
@@ -378,14 +395,18 @@ async function handleMessage(m: Incoming) {
   }
   if (!text && !files.length) return;
 
+  // An answer to what the bot waits for: a draft, a choice, a form's question.
+  const answer = text && !files.length ? await answerWaiting(target.conversationId, text, locale) : null;
+  if (answer && "next" in answer) return sendImessage(chatGuid, answer.next);
+
   const msg = await postMessage(
     {
       id: crypto.randomUUID(),
       conversationId: target.conversationId,
       kind: "user",
       authorUserId: link.user.id,
-      text,
-      data: { via: "imessage", ...(files.length && { attachments: files }) },
+      text: answer?.text ?? text,
+      data: { via: "imessage", ...(files.length && { attachments: files }), ...(answer?.viewAction && { viewAction: answer.viewAction }) },
     },
     userAuthor(link.user),
   );
@@ -396,6 +417,78 @@ async function handleMessage(m: Incoming) {
     .where(and(eq(conversationMember.conversationId, target.conversationId), eq(conversationMember.userId, link.user.id)));
   enqueueTurn({ conversationId: target.conversationId, agentId: target.bot.id, triggerId: msg.id, requestedBy: link.user.id, chain: newChain() });
   startTyping(target.conversationId, chatGuid);
+}
+
+/* ---------- Answers: what the bot waits for ---------- */
+
+/** A form being answered from the phone, question by question (`setting` row per chat). */
+const formKey = (conversationId: string) => `imessage-form:${conversationId}`;
+const formState = z.object({ messageId: z.string(), answers: z.array(z.array(z.string())) });
+
+async function readForm(conversationId: string) {
+  const [row] = await db.select({ value: setting.value }).from(setting).where(eq(setting.key, formKey(conversationId)));
+  try {
+    const parsed = formState.safeParse(row ? JSON.parse(row.value) : null);
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+}
+
+const saveForm = (conversationId: string, state: z.infer<typeof formState>) =>
+  db
+    .insert(setting)
+    .values({ key: formKey(conversationId), value: JSON.stringify(state) })
+    .onConflictDoUpdate({ target: setting.key, set: { value: JSON.stringify(state) } });
+
+const clearForm = (conversationId: string) => db.delete(setting).where(eq(setting.key, formKey(conversationId)));
+
+type Answer = { text: string; viewAction?: ViewAction } | { next: string };
+
+/**
+ * The bot's last message waits for an answer, and this reply gives it, as the app's buttons would:
+ * « oui » confirms a draft (« non » drops it, anything else asks for a change), a number picks an
+ * option, and a form is asked one question at a time, its answers going back together. Null: an
+ * ordinary message.
+ */
+async function answerWaiting(conversationId: string, text: string, locale: Locale): Promise<Answer | null> {
+  const [last] = await db
+    .select({ id: message.id, kind: message.kind, data: message.data })
+    .from(message)
+    .where(and(eq(message.conversationId, conversationId), ne(message.kind, "event")))
+    .orderBy(desc(message.createdAt))
+    .limit(1);
+  if (last?.kind !== "bot" || !last.data) return null;
+  const data = last.data as { views?: { kind: string }[]; choices?: Choices; questions?: Questions };
+
+  const index = (data.views ?? []).findLastIndex((v) => v.kind === "draft");
+  if (index >= 0) {
+    const view = data.views![index] as DraftView;
+    const action = saysYes(text) ? "confirm" : saysNo(text) ? "cancel" : "revise";
+    const values = action === "cancel" ? undefined : parseDraft(view.type, view.draft);
+    if (values === null) return null;
+    return { text, viewAction: { messageId: last.id, index, action, type: view.type, ...(values && { draft: values }), ...(action === "revise" && { note: text }) } };
+  }
+  if (data.choices) {
+    const picked = pickedOptions(text, data.choices.options, false);
+    return picked ? { text: picked[0]! } : null;
+  }
+  if (data.questions?.questions.length) {
+    const form = data.questions;
+    const state = await readForm(conversationId);
+    const answers = state?.messageId === last.id ? state.answers : [];
+    const q = form.questions[answers.length];
+    if (!q) return null;
+    // A number picks options; anything else is the person's own answer, as the form's « other ».
+    answers.push(!q.required && saysSkip(text) ? [] : q.type === "text" ? [text] : (pickedOptions(text, q.options, q.type === "multi") ?? [text]));
+    if (answers.length < form.questions.length) {
+      await saveForm(conversationId, { messageId: last.id, answers });
+      return { next: questionText(form, answers.length, locale) };
+    }
+    await clearForm(conversationId);
+    return { text: formAnswer(form, answers) || text };
+  }
+  return null;
 }
 
 /** An address not linked yet: a code links it, anything else gets told how (once a day). */
@@ -487,14 +580,40 @@ export async function relayToImessage(m: Posted) {
     .where(and(eq(imessageLink.conversationId, m.conversationId), isNotNull(imessageLink.linkedAt), or(isNull(user.banned), eq(user.banned, false))));
   if (!row?.chatGuid) return false;
   const locale: Locale = await userLocale(row.locale);
+  const t = tr(messages, locale);
   const link = `${env.WEB_ORIGIN.replace(/\/$/, "")}/c/${m.conversationId}`;
-  const text = failure
+  const parts: Part[] = failure
     ? // The other two already say what to do.
-      renderEvent(failure, locale) + (failure.type === "bot.failed" ? ` ${tr(messages, locale).retry}` : "")
-    : imessageReply(m.text, m.data as Record<string, unknown> | null, link, tr(messages, locale).more);
-  if (!text) return false;
+      [{ kind: "text", text: renderEvent(failure, locale) + (failure.type === "bot.failed" ? ` ${t.retry}` : "") }]
+    : imessageParts(m.text, m.data as Record<string, unknown> | null, { link, more: t.more, locale });
+  if (!parts.length) return false;
   await stopTyping(m.conversationId);
-  await sendImessage(row.chatGuid, text);
+  let missed = false;
+  for (const part of parts) {
+    try {
+      await sendPart(row.chatGuid, m.conversationId, part, locale);
+    } catch (err) {
+      // One bubble that doesn't go doesn't hold back the others; the app has it all.
+      console.error("imessage: relay", part.kind, err instanceof Error ? err.message : err);
+      missed = true;
+    }
+  }
+  if (missed && !parts.some((p) => p.kind === "text" && p.text.endsWith(link))) await sendImessage(row.chatGuid, `${t.more} ${link}`).catch(() => {});
   return true;
+}
+
+async function sendPart(chatGuid: string, conversationId: string, part: Part, locale: Locale) {
+  if (part.kind === "text") return sendImessage(chatGuid, part.text);
+  if (part.kind === "image") {
+    const png = await viewImage(part.view, locale);
+    if (!png) throw new Error("imessage: view not drawn");
+    return sendImessageFile(chatGuid, `${viewName(part.view)}.png`, "image/png", new Blob([new Uint8Array(png)], { type: "image/png" }));
+  }
+  const [file] = await db
+    .select({ path: attachment.path, name: attachment.name, mime: attachment.mime })
+    .from(attachment)
+    .where(and(eq(attachment.id, part.id), eq(attachment.conversationId, conversationId)));
+  if (!file) throw new Error("imessage: file gone");
+  return sendImessageFile(chatGuid, file.name, file.mime, Bun.file(file.path));
 }
 
