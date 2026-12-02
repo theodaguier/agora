@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.94.0 — 2026-12-02
+
+### Features
+- **connectors**: a bot's own credentials for a shared local connector (#214)
+
+### Fixes
+- **blocks**: read reply blocks models get slightly wrong (#213)
+
 ## v0.93.0 — 2026-12-02
 
 ### Features
