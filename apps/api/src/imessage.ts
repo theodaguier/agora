@@ -284,7 +284,7 @@ async function handleMessage(m: Incoming) {
   if (!take(`turn:${link.user.id}`, MAX_TURNS_PER_HOUR)) return sendImessage(chatGuid, t.tooMany);
 
   const fresh = text.toLowerCase() === "/new";
-  const target = await chatOf(link.user.id, fresh ? null : link.link, t.chatTitle);
+  const target = await chatOf(link.user.id, link.link, t.chatTitle, fresh);
   if (!target) return sendImessage(chatGuid, t.noBot);
   if (fresh) return sendImessage(chatGuid, t.newChat);
 
@@ -356,21 +356,28 @@ type LinkRow = typeof imessageLink.$inferSelect;
 
 /**
  * The chat iMessage writes into: the one already used while its bot is still theirs, otherwise a new
- * one with their assistant (`previous` null: always a new one, « /new »). Null: no bot to talk to.
+ * one with their assistant (`fresh`: always a new one, « /new »). A new chat with the same bot keeps
+ * the model picked in the previous one (Claude Code, say). Null: no bot to talk to.
  */
-async function chatOf(userId: string, previous: LinkRow | null, title: string) {
+async function chatOf(userId: string, previous: LinkRow | null, title: string, fresh = false) {
   const keep =
     previous?.conversationId && previous.agentId && (await accessibleAgentIds(userId)).has(previous.agentId)
       ? await db.select({ agent: schema.agent }).from(schema.agent).where(eq(schema.agent.id, previous.agentId))
       : [];
-  if (keep[0] && previous?.conversationId) return { conversationId: previous.conversationId, bot: keep[0].agent };
-  const bot = await assistantOf(userId);
+  if (keep[0] && previous?.conversationId && !fresh) return { conversationId: previous.conversationId, bot: keep[0].agent };
+  const bot = keep[0]?.agent ?? (await assistantOf(userId));
   if (!bot) return null;
+  const [carry] = previous?.conversationId
+    ? await db
+        .select({ model: conversationAgent.model, effort: conversationAgent.effort, fast: conversationAgent.fast })
+        .from(conversationAgent)
+        .where(and(eq(conversationAgent.conversationId, previous.conversationId), eq(conversationAgent.agentId, bot.id)))
+    : [];
   const conversationId = crypto.randomUUID();
   await db.transaction(async (tx) => {
     await tx.insert(conversation).values({ id: conversationId, kind: "direct", title, createdBy: userId });
     await tx.insert(conversationMember).values({ conversationId, userId });
-    await tx.insert(conversationAgent).values({ conversationId, agentId: bot.id, addedBy: userId });
+    await tx.insert(conversationAgent).values({ conversationId, agentId: bot.id, addedBy: userId, ...carry });
     await tx.update(imessageLink).set({ conversationId, agentId: bot.id }).where(eq(imessageLink.userId, userId));
   });
   return { conversationId, bot };
