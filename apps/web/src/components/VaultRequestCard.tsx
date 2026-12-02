@@ -6,7 +6,8 @@ import { FormLabel } from "@/components/FormLabel";
 import { KeyIcon, LockIcon, UserIcon, UsersIcon } from "@/components/icons";
 import { ItemLogo, safeMessages, useVaultName } from "@/components/safe/shared";
 import { Button } from "@/components/ui/button";
-import { Field, FieldGroup } from "@/components/ui/field";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -44,6 +45,7 @@ const messages = defineMessages({
     sent: "Login saved in your vault and sent.",
     keptOnly: "Login saved in your vault. The bot had stopped waiting: ask it again.",
     savedIn: (vault: string) => `Saved in the vault ${vault}`,
+    always: (bot: string) => `Don't ask again for ${bot}`,
   },
   fr: {
     status: { pending: "En attente de réponse", approved: "Autorisé", denied: "Refusé", expired: "Expiré" },
@@ -67,12 +69,29 @@ const messages = defineMessages({
     sent: "Identifiant enregistré dans ton coffre et transmis.",
     keptOnly: "Identifiant enregistré dans ton coffre. Le bot n'attendait plus : relance-le.",
     savedIn: (vault: string) => `Enregistré dans le coffre ${vault}`,
+    always: (bot: string) => `Ne plus demander pour ${bot}`,
   },
 });
 
 /**
- * A bot asking to use a login of the Coffre-fort during a turn. Only the person who started the
- * turn answers; the password goes to the bot, never into the conversation.
+ * « Don't ask again »: the bot may then use this login for this person without a card, in their
+ * conversations and routines (taken back from the item in the Coffre-fort).
+ */
+function AlwaysField({ id, bot, checked, onChange }: { id: string; bot: string; checked: boolean; onChange: (on: boolean) => void }) {
+  const t = useT(messages);
+  return (
+    <Field orientation="horizontal">
+      <Checkbox id={id} checked={checked} onCheckedChange={(on) => onChange(on === true)} />
+      <FieldLabel htmlFor={id} className="font-normal">
+        {t.always(bot)}
+      </FieldLabel>
+    </Field>
+  );
+}
+
+/**
+ * A bot asking to use a login of the Coffre-fort during a turn (or a routine's run). Only the person who
+ * started it answers; the password goes to the bot, never into the conversation.
  */
 export function VaultRequestCard({ id }: { id: string }) {
   const qc = useQueryClient();
@@ -81,9 +100,16 @@ export function VaultRequestCard({ id }: { id: string }) {
   const { user } = useRouteContext({ from: "/app" });
   const { data: req, error } = useQuery(vaultRequestQuery(id));
   const { data: people } = useQuery(usersQuery);
+  const alwaysId = useId();
+  const [always, setAlways] = useState(false);
   const decide = useMutation({
-    mutationFn: (approve: boolean) => api<VaultRequestDto>(`/vaults/requests/${encodeURIComponent(id)}/${approve ? "approve" : "deny"}`, { method: "POST" }),
-    onSuccess: (next) => qc.setQueryData(vaultRequestQuery(id).queryKey, next),
+    mutationFn: (approve: boolean) =>
+      api<VaultRequestDto>(`/vaults/requests/${encodeURIComponent(id)}/${approve ? "approve" : "deny"}`, { method: "POST", ...(approve && { body: JSON.stringify({ always }) }) }),
+    onSuccess: (next) => {
+      qc.setQueryData(vaultRequestQuery(id).queryKey, next);
+      // The item now lists the bot as allowed.
+      if (always) void qc.invalidateQueries({ queryKey: ["vaults"] });
+    },
     // Already answered or expired: show where it stands.
     onError: () => qc.invalidateQueries({ queryKey: vaultRequestQuery(id).queryKey }),
     meta: { error: false },
@@ -129,6 +155,7 @@ export function VaultRequestCard({ id }: { id: string }) {
         </Item>
         {req.reason && <p className="text-sm">{req.reason}</p>}
         {pending && !mine && <p className="text-sm text-muted-foreground">{t.waiting(person)}</p>}
+        {pending && mine && <AlwaysField id={alwaysId} bot={req.agentName} checked={always} onChange={setAlways} />}
         {decide.error && pending && <p className="text-sm text-destructive">{decide.error.message}</p>}
       </CardContent>
       {pending && mine && (
@@ -161,12 +188,13 @@ function AskLoginCard({ req, mine, person }: { req: VaultRequestDto; mine: boole
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [shown, setShown] = useState(false);
+  const [always, setAlways] = useState(false);
   const pending = req.status === "pending";
   const done = (next: VaultRequestDto) => qc.setQueryData(vaultRequestQuery(req.id).queryKey, next);
   const refresh = () => qc.invalidateQueries({ queryKey: vaultRequestQuery(req.id).queryKey });
   const answer = useMutation({
     mutationFn: () =>
-      api<VaultRequestDto>(`/vaults/requests/${encodeURIComponent(req.id)}/answer`, { method: "POST", body: JSON.stringify({ vaultId, username: username.trim(), password }) }),
+      api<VaultRequestDto>(`/vaults/requests/${encodeURIComponent(req.id)}/answer`, { method: "POST", body: JSON.stringify({ vaultId, username: username.trim(), password, always }) }),
     onSuccess: (next) => {
       setPassword("");
       done(next);
@@ -270,6 +298,7 @@ function AskLoginCard({ req, mine, person }: { req: VaultRequestDto; mine: boole
                   </Select>
                 </Field>
               )}
+              <AlwaysField id={`${id}-always`} bot={req.agentName} checked={always} onChange={setAlways} />
             </FieldGroup>
           </form>
         )}

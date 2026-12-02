@@ -22,6 +22,8 @@ import {
   REQUEST_TTL_MS,
   requestLogin,
   revealItem,
+  revokeGrant,
+  routineAwaits,
   updateItem,
   updateVault,
   vaultTurn,
@@ -53,6 +55,11 @@ describe("vault items", () => {
     expect(vaultTurn(null)).toHaveProperty("error", "no_turn");
     expect(vaultTurn({ conversationId: "c", agentId: "a", requestedBy: null })).toHaveProperty("error", "no_turn");
     expect(vaultTurn({ conversationId: "c", agentId: "a", requestedBy: "u" })).toEqual({ conversationId: "c", agentId: "a", requestedBy: "u" });
+  });
+  test("a routine's run uses the vault for the person who created it", () => {
+    const routine = { jobId: "j1", conversationId: "c", agentId: "a", userId: "u" };
+    expect(vaultTurn(null, routine)).toEqual({ conversationId: "c", agentId: "a", requestedBy: "u", routine: "j1" });
+    expect(vaultTurn(null, null)).toHaveProperty("error", "no_turn");
   });
 });
 
@@ -236,5 +243,58 @@ describe.skipIf(process.env.AGORA_DB_TESTS !== "1")("vault access against Postgr
     expect(dto.vaultName).toBe(colleague.slice(-5));
     expect((await decideVaultRequest({ id: me }, req.id, true)).status).toBe("approved");
     expect(await botRequestStatus(turn(), req.id)).toMatchObject({ status: "approved", password: "team-pass" });
+  });
+
+  test("an item shared with one colleague reaches them and their bots only, and only its owner sees with whom", async () => {
+    const own = (await listVaults(me))[0]!.id;
+    const item = await createItem(me, own, { kind: "login", title: "orange.fr", website: "https://orange.fr", fields: { username: "theo" }, secret: { password: "box-pass" }, shared: false, sharedWith: [colleague, me, "nobody"] });
+    // Unknown people and its owner are dropped.
+    expect(item.sharedWith).toEqual([colleague]);
+    const seen = (await listSharedItems(colleague)).find((i) => i.id === item.id);
+    expect(seen).toMatchObject({ owner: { id: me }, sharedWith: [] });
+    expect((await listSharedItems(outsider)).map((i) => i.id)).not.toContain(item.id);
+    await db.insert(schema.agentAccess).values({ userId: colleague, agentId: dev }).onConflictDoNothing();
+    expect((await botSearch(turn(dev, colleague))).map((i) => i.id)).toContain(item.id);
+    expect((await botSearch(turn(dev, outsider))).map((i) => i.id)).not.toContain(item.id);
+    // Its colleague's bot uses it with the colleague's approval, never seeing it otherwise.
+    const req = await requestLogin(turn(dev, colleague), item.id, "Facture du mois", announce);
+    expect((await decideVaultRequest({ id: colleague }, req.id, true)).status).toBe("approved");
+    expect(await botRequestStatus(turn(dev, colleague), req.id)).toMatchObject({ status: "approved", password: "box-pass" });
+    await expect(revealItem(colleague, own, item.id)).rejects.toMatchObject({ status: 404 });
+    // Shared with the organization instead: the list of colleagues goes.
+    expect((await updateItem(me, own, item.id, { shared: true })).sharedWith).toEqual([]);
+    expect((await botSearch(turn(dev, outsider))).map((i) => i.id)).toContain(item.id);
+    // Made private again: nobody else.
+    await updateItem(me, own, item.id, { shared: false, sharedWith: [] });
+    expect((await botSearch(turn(dev, colleague))).map((i) => i.id)).not.toContain(item.id);
+  });
+
+  test("allowed once and for all: the bot's next requests are approved at once and said, until taken back", async () => {
+    const req = await requestLogin(turn(), loginId, "Relevé du mois", announce);
+    expect((await decideVaultRequest({ id: me }, req.id, true, () => true, true)).status).toBe("approved");
+    const own = (await listVaults(me))[0]!.id;
+    expect((await listItems(me, own)).find((i) => i.id === loginId)?.grants).toEqual([{ agentId: dev, agentName: "Dev" }]);
+    const next = await requestLogin(turn(), loginId, "Relevé du mois suivant", announce);
+    expect(next.status).toBe("approved");
+    expect(announced.at(-1)).toEqual({ type: "vault.used", bot: "Dev", item: "mon-marche.fr" });
+    expect(await botRequestStatus(turn(), next.id)).toMatchObject({ status: "approved", password: "hunter2" });
+    // For this person only: a colleague's turn with the same bot still asks.
+    await revokeGrant(outsider, loginId, dev);
+    expect((await listItems(me, own)).find((i) => i.id === loginId)?.grants).toHaveLength(1);
+    await revokeGrant(me, loginId, dev);
+    expect((await requestLogin(turn(), loginId, "x", announce)).status).toBe("pending");
+  });
+
+  test("a routine's run: its requests wait on the card, then a standing permission lets it run alone", async () => {
+    const run: VaultTurn = { ...turn(), routine: "job-1" };
+    const own = (await listVaults(me))[0]!.id;
+    const ask = await askLogin(run, "https://www.sosh.fr", "Facture mensuelle", announce);
+    expect(routineAwaits(ask.id)).toBe(true);
+    // Answered with « don't ask again »: saved, handed over, and the next runs use it at once.
+    const done = await answerLoginRequest({ id: me }, ask.id, { vaultId: own, username: "theo", password: "sosh-pass", always: true }, (r) => routineAwaits(r.id));
+    expect(done.status).toBe("approved");
+    const next = await requestLogin(run, done.item.id!, "Facture du mois suivant", announce);
+    expect(next.status).toBe("approved");
+    expect(await botRequestStatus(run, next.id)).toMatchObject({ status: "approved", password: "sosh-pass" });
   });
 });

@@ -2,10 +2,11 @@
  * Coffre-fort: logins, payment cards and contact details (@agora/core vaults.ts).
  *
  * Every person has one vault (made on first use), theirs alone. Every bot reads it on behalf of the
- * person who started its turn, except the bots that person excluded. An item its owner marks `shared`
- * is usable by the whole organization: colleagues see it exists and their bots may use it, but only
- * its owner ever sees its secrets. Contact details go to the bot as they are; a login's password only
- * once the person who started the turn agreed, on a card in the conversation (`vault_request`); a
+ * person who started its turn (or created the routine that runs), except the bots that person excluded.
+ * An item its owner shares with the organization (`shared`) or with chosen colleagues (`sharedWith`) is
+ * usable by them: they see it exists and their bots may use it, but only its owner ever sees its
+ * secrets. Contact details go to the bot as they are; a login's password only once that person agreed,
+ * on a card in the conversation (`vault_request`), or once and for all for that bot (`vault_grant`); a
  * payment card's number and security code never.
  *
  * What can be shown lives in `fields`; the rest is sealed (sealed.ts) in `secret`. Never log either.
@@ -17,18 +18,25 @@ import { db, schema } from "./db";
 import { defineMessages, tr } from "./i18n";
 import { seal, unseal } from "./sealed";
 
-const { agent, conversationMember, user, vault, vaultItem, vaultRequest } = schema;
+const { agent, conversationMember, user, vault, vaultGrant, vaultItem, vaultRequest } = schema;
 type VaultRow = typeof vault.$inferSelect;
 type ItemRow = typeof vaultItem.$inferSelect;
 type RequestRow = typeof vaultRequest.$inferSelect;
 type Viewer = { id: string; role?: string | null };
-/** The turn a bot's tool call comes from (bot-runner.ts turnOfHermesSession), started by a person. */
-export type VaultTurn = { conversationId: string; agentId: string; requestedBy: string };
+/**
+ * The turn a bot's tool call comes from (bot-runner.ts turnOfHermesSession), started by a person, or a
+ * run of a routine a person created (`routine`: its job, routines.ts routineOfSession).
+ */
+export type VaultTurn = { conversationId: string; agentId: string; requestedBy: string; routine?: string };
 
-/** The turn of a plugin call: running, and started by a person, whose vaults the bot reads for them. */
-export function vaultTurn(turn: { conversationId: string; agentId: string; requestedBy: string | null } | null): VaultTurn | { error: "no_turn"; message: string } {
-  if (!turn?.requestedBy) return { error: "no_turn", message: "The vault can only be used while replying to a person." };
-  return { conversationId: turn.conversationId, agentId: turn.agentId, requestedBy: turn.requestedBy };
+/** The turn of a plugin call: running, and started by a person (or their routine), whose vaults the bot reads for them. */
+export function vaultTurn(
+  turn: { conversationId: string; agentId: string; requestedBy: string | null } | null,
+  routine?: { jobId: string; conversationId: string; agentId: string; userId: string } | null,
+): VaultTurn | { error: "no_turn"; message: string } {
+  if (turn?.requestedBy) return { conversationId: turn.conversationId, agentId: turn.agentId, requestedBy: turn.requestedBy };
+  if (routine) return { conversationId: routine.conversationId, agentId: routine.agentId, requestedBy: routine.userId, routine: routine.jobId };
+  return { error: "no_turn", message: "The vault can only be used while replying to a person, or in a routine created from a conversation with them." };
 }
 
 const messages = defineMessages({
@@ -108,9 +116,12 @@ export const itemInput = z.object({
   fields: z.record(z.string(), text(500)).default({}),
   secret: secret.default({}),
   shared: z.boolean().default(false),
+  /** Colleagues it is shared with (ignored when shared with the organization). */
+  sharedWith: z.array(z.string().min(1).max(100)).max(200).default([]),
 });
-export const itemPatch = itemInput.extend({ shared: z.boolean() }).partial();
-export type ItemInput = z.infer<typeof itemInput>;
+export const itemPatch = itemInput.extend({ shared: z.boolean(), sharedWith: z.array(z.string().min(1).max(100)).max(200) }).partial();
+/** `sharedWith` may be left out by the app's own callers (private). */
+export type ItemInput = Omit<z.infer<typeof itemInput>, "sharedWith"> & { sharedWith?: string[] };
 export type ItemPatch = z.infer<typeof itemPatch>;
 
 /** "4242 4242-4242 4242" → its digits; throws on anything that isn't a card number. */
@@ -163,7 +174,8 @@ const readSecret = (row: ItemRow): VaultItemSecret => {
   }
 };
 
-export const toItem = (row: ItemRow, owner?: { id: string; name: string }): VaultItem => ({
+/** An item as a person sees it; `owner`: someone else's shared item, whose list of colleagues stays theirs. */
+export const toItem = (row: ItemRow, owner?: { id: string; name: string }, grants: VaultItem["grants"] = []): VaultItem => ({
   id: row.id,
   vaultId: row.vaultId,
   kind: row.kind,
@@ -173,9 +185,36 @@ export const toItem = (row: ItemRow, owner?: { id: string; name: string }): Vaul
   // Whether there's a note to reveal, not the note itself.
   hasNotes: !!readSecret(row).notes,
   shared: row.shared,
+  sharedWith: owner || row.shared ? [] : row.sharedWith,
+  grants,
   ...(owner && { owner }),
   updatedAt: row.updatedAt.toISOString(),
 });
+
+/** The bots this person lets use these logins without asking, per item. */
+async function grantsOf(userId: string, itemIds: string[]) {
+  const byItem = new Map<string, VaultItem["grants"]>();
+  if (!itemIds.length) return byItem;
+  const rows = await db
+    .select({ itemId: vaultGrant.vaultItemId, agentId: agent.id, agentName: agent.name })
+    .from(vaultGrant)
+    .innerJoin(agent, eq(agent.id, vaultGrant.agentId))
+    .where(and(eq(vaultGrant.userId, userId), inArray(vaultGrant.vaultItemId, itemIds)))
+    .orderBy(asc(agent.name));
+  for (const r of rows) byItem.set(r.itemId, [...(byItem.get(r.itemId) ?? []), { agentId: r.agentId, agentName: r.agentName }]);
+  return byItem;
+}
+
+/** The colleagues an item can be shared with: existing people other than its owner, each once. */
+async function colleagues(ownerId: string, ids: string[]) {
+  const wanted = [...new Set(ids)].filter((id) => id !== ownerId);
+  if (!wanted.length) return [];
+  const rows = await db.select({ id: user.id }).from(user).where(inArray(user.id, wanted));
+  return wanted.filter((id) => rows.some((r) => r.id === id));
+}
+
+/** An item shared with this person: with the whole organization, or with them by name. */
+const sharedTo = (userId: string) => or(eq(vaultItem.shared, true), sql`${vaultItem.sharedWith} @> ${JSON.stringify([userId])}::jsonb`);
 
 /* ---------- vaults ---------- */
 
@@ -236,19 +275,29 @@ export async function updateVault(viewer: Viewer, vaultId: string, input: z.infe
 export async function listItems(userId: string, vaultId: string) {
   await vaultOf(userId, vaultId);
   const rows = await db.select().from(vaultItem).where(eq(vaultItem.vaultId, vaultId)).orderBy(asc(vaultItem.title));
-  return rows.map((r) => toItem(r));
+  const grants = await grantsOf(userId, rows.map((r) => r.id));
+  return rows.map((r) => toItem(r, undefined, grants.get(r.id)));
 }
 
-/** Items colleagues shared with the organization: what they are, never their secrets. */
+/** Items colleagues shared with the organization or with this person: what they are, never their secrets. */
 export async function listSharedItems(userId: string) {
   const rows = await db
     .select({ item: vaultItem, ownerId: user.id, ownerName: user.name })
     .from(vaultItem)
     .innerJoin(vault, eq(vault.id, vaultItem.vaultId))
     .innerJoin(user, eq(user.id, vault.ownerId))
-    .where(and(eq(vaultItem.shared, true), ne(vault.ownerId, userId)))
+    .where(and(sharedTo(userId), ne(vault.ownerId, userId)))
     .orderBy(asc(vaultItem.title));
-  return rows.map((r) => toItem(r.item, { id: r.ownerId, name: r.ownerName }));
+  const grants = await grantsOf(userId, rows.map((r) => r.item.id));
+  return rows.map((r) => toItem(r.item, { id: r.ownerId, name: r.ownerName }, grants.get(r.item.id)));
+}
+
+/**
+ * Takes back a bot's standing permission on a login: the person's own (on their item, or on a
+ * colleague's shared with them). Its next use asks again.
+ */
+export async function revokeGrant(userId: string, itemId: string, agentId: string) {
+  await db.delete(vaultGrant).where(and(eq(vaultGrant.vaultItemId, itemId), eq(vaultGrant.agentId, agentId), eq(vaultGrant.userId, userId)));
 }
 
 async function itemOf(userId: string, vaultId: string, itemId: string) {
@@ -261,6 +310,7 @@ async function itemOf(userId: string, vaultId: string, itemId: string) {
 export async function createItem(userId: string, vaultId: string, input: ItemInput) {
   await vaultOf(userId, vaultId);
   const secrets = mergeSecret(input.kind, input.secret);
+  const sharedWith = input.shared ? [] : await colleagues(userId, input.sharedWith ?? []);
   const [row] = await db
     .insert(vaultItem)
     .values({
@@ -272,6 +322,7 @@ export async function createItem(userId: string, vaultId: string, input: ItemInp
       fields: publicFields(input.kind, input.fields, secrets.number),
       secret: seal(JSON.stringify(secrets)),
       shared: input.shared,
+      sharedWith,
       createdBy: userId,
     })
     .returning();
@@ -285,19 +336,23 @@ export async function updateItem(userId: string, vaultId: string, itemId: string
   const secrets = input.secret ? mergeSecret(row.kind, input.secret, previous) : previous;
   const numberChanged = secrets.number && secrets.number !== previous.number ? secrets.number : undefined;
   const fields = input.fields ? publicFields(row.kind, input.fields, numberChanged, row.fields) : numberChanged ? publicFields(row.kind, row.fields, numberChanged) : row.fields;
+  // Shared with the organization, or with chosen colleagues: one or the other.
+  const shared = input.shared ?? row.shared;
+  const sharedWith = shared ? [] : input.sharedWith !== undefined ? await colleagues(userId, input.sharedWith) : row.sharedWith;
   const [next] = await db
     .update(vaultItem)
     .set({
       ...(input.title !== undefined && { title: input.title }),
       ...(input.website !== undefined && { website: input.website }),
-      ...(input.shared !== undefined && { shared: input.shared }),
+      shared,
+      sharedWith,
       fields,
       secret: seal(JSON.stringify(secrets)),
       updatedAt: new Date(),
     })
     .where(eq(vaultItem.id, row.id))
     .returning();
-  return toItem(next!);
+  return toItem(next!, undefined, (await grantsOf(userId, [row.id])).get(row.id));
 }
 
 export async function deleteItem(userId: string, vaultId: string, itemId: string) {
@@ -325,7 +380,7 @@ type BotRow = { item: ItemRow; vaultName: string; ownerId: string | null; ownerN
 
 /**
  * Items the bot may read for this person: their own vault's, and those colleagues shared with the
- * organization (unless that colleague excluded this bot too). None when the person excluded the bot.
+ * organization or with them (unless that colleague excluded this bot too). None when the person excluded the bot.
  */
 async function botItems(turn: VaultTurn, where?: SQL) {
   const own = await readableVaults(turn.agentId, turn.requestedBy);
@@ -337,7 +392,7 @@ async function botItems(turn: VaultTurn, where?: SQL) {
     .leftJoin(user, eq(user.id, vault.ownerId))
     .where(
       and(
-        or(eq(vaultItem.vaultId, own[0]!.id), and(eq(vaultItem.shared, true), sql`not (${vault.excludedAgentIds} @> ${JSON.stringify([turn.agentId])}::jsonb)`)),
+        or(eq(vaultItem.vaultId, own[0]!.id), and(sharedTo(turn.requestedBy), sql`not (${vault.excludedAgentIds} @> ${JSON.stringify([turn.agentId])}::jsonb)`)),
         where,
       ),
     )
@@ -396,6 +451,34 @@ type Announce = (conversationId: string, event: ConversationEvent) => Promise<un
 const postEvent: Announce = async (conversationId, event) => (await import("./messages")).postEvent(conversationId, event);
 
 /**
+ * Requests made by a routine's run: no turn of the app runs then, but the plugin still waits for the
+ * card's answer (as long as REQUEST_TTL_MS), so its person can answer it if they're there.
+ */
+const routineRequests = new Set<string>();
+
+function awaitedByRoutine(turn: VaultTurn, requestId: string) {
+  if (!turn.routine) return;
+  routineRequests.add(requestId);
+  setTimeout(() => routineRequests.delete(requestId), REQUEST_TTL_MS).unref?.();
+}
+
+/** A routine's run still waits for this request's answer. */
+export const routineAwaits = (requestId: string) => routineRequests.has(requestId);
+
+/** This person lets this bot use this login without asking. */
+async function granted(itemId: string, agentId: string, userId: string) {
+  const [row] = await db
+    .select()
+    .from(vaultGrant)
+    .where(and(eq(vaultGrant.vaultItemId, itemId), eq(vaultGrant.agentId, agentId), eq(vaultGrant.userId, userId)));
+  return !!row;
+}
+
+async function grant(itemId: string, agentId: string, userId: string) {
+  await db.insert(vaultGrant).values({ vaultItemId: itemId, agentId, userId }).onConflictDoNothing();
+}
+
+/**
  * A bot asks to use a login: a request its person answers on the card posted in the conversation.
  * The same pending request is reused when the bot asks again.
  */
@@ -403,6 +486,25 @@ export async function requestLogin(turn: VaultTurn, itemId: string, reason: stri
   const { row } = await botItem(turn, itemId);
   if (row.kind !== "login") throw new VaultError(row.kind === "card" ? "A card's number and security code are never given to bots." : "Not a login: use vault_contact for contact details.", 400);
   await expireStale(eq(vaultRequest.vaultItemId, row.id));
+  const [bot] = await db.select({ name: agent.name }).from(agent).where(eq(agent.id, turn.agentId));
+  // Allowed once and for all: approved at once, and said in the conversation.
+  if (await granted(row.id, turn.agentId, turn.requestedBy)) {
+    const [approved] = await db
+      .insert(vaultRequest)
+      .values({
+        id: crypto.randomUUID(),
+        vaultItemId: row.id,
+        agentId: turn.agentId,
+        conversationId: turn.conversationId,
+        requestedBy: turn.requestedBy,
+        reason: reason.trim().slice(0, 500),
+        status: "approved",
+        decidedAt: new Date(),
+      })
+      .returning();
+    await announce(turn.conversationId, { type: "vault.used", bot: bot?.name ?? "bot", item: row.title });
+    return approved!;
+  }
   const [pending] = await db
     .select()
     .from(vaultRequest)
@@ -416,12 +518,15 @@ export async function requestLogin(turn: VaultTurn, itemId: string, reason: stri
         eq(vaultRequest.status, "pending"),
       ),
     );
-  if (pending) return pending;
+  if (pending) {
+    awaitedByRoutine(turn, pending.id);
+    return pending;
+  }
   const [created] = await db
     .insert(vaultRequest)
     .values({ id: crypto.randomUUID(), vaultItemId: row.id, agentId: turn.agentId, conversationId: turn.conversationId, requestedBy: turn.requestedBy, reason: reason.trim().slice(0, 500) })
     .returning();
-  const [bot] = await db.select({ name: agent.name }).from(agent).where(eq(agent.id, turn.agentId));
+  awaitedByRoutine(turn, created!.id);
   await announce(turn.conversationId, { type: "vault.request", bot: bot?.name ?? "bot", item: row.title, requestId: created!.id });
   return created!;
 }
@@ -459,11 +564,15 @@ export async function askLogin(turn: VaultTurn, site: string, reason: string, an
         eq(vaultRequest.status, "pending"),
       ),
     );
-  if (pending) return pending;
+  if (pending) {
+    awaitedByRoutine(turn, pending.id);
+    return pending;
+  }
   const [created] = await db
     .insert(vaultRequest)
     .values({ id: crypto.randomUUID(), kind: "ask", website: url, agentId: turn.agentId, conversationId: turn.conversationId, requestedBy: turn.requestedBy, reason: reason.trim().slice(0, 500) })
     .returning();
+  awaitedByRoutine(turn, created!.id);
   const [bot] = await db.select({ name: agent.name }).from(agent).where(eq(agent.id, turn.agentId));
   await announce(turn.conversationId, { type: "vault.request", bot: bot?.name ?? "bot", item: siteName(url), requestId: created!.id, ask: true });
   return created!;
@@ -535,9 +644,10 @@ export async function getVaultRequest(viewer: Viewer, id: string) {
 
 /**
  * The person who started the bot's turn agrees or refuses. `live`: whether that turn is still
- * running (bot-runner.ts): a bot that gave up no longer waits for the answer.
+ * running (bot-runner.ts): a bot that gave up no longer waits for the answer. `always`: the bot may
+ * use this login without asking again, for this person (in their conversations and routines).
  */
-export async function decideVaultRequest(viewer: Viewer, id: string, approve: boolean, live: (r: RequestRow) => boolean = () => true) {
+export async function decideVaultRequest(viewer: Viewer, id: string, approve: boolean, live: (r: RequestRow) => boolean = () => true, always = false) {
   const row = await loadRequest(id);
   if (row.requestedBy !== viewer.id) {
     if (viewer.role === "admin" || (await db.select().from(conversationMember).where(and(eq(conversationMember.conversationId, row.conversationId), eq(conversationMember.userId, viewer.id)))).length)
@@ -562,6 +672,8 @@ export async function decideVaultRequest(viewer: Viewer, id: string, approve: bo
     .where(and(eq(vaultRequest.id, id), eq(vaultRequest.status, "pending")))
     .returning();
   if (!next) throw new VaultError(tr(messages).alreadyHandled, 409);
+  // Granted even when the bot stopped waiting: what the person decided still holds for next time.
+  if (approve && always && next.vaultItemId && status !== "denied") await grant(next.vaultItemId, next.agentId, viewer.id);
   if (status === "expired") throw new VaultError(tr(messages).expired, 409);
   return requestDto(next);
 }
@@ -570,13 +682,15 @@ export const loginAnswer = z.object({
   vaultId: z.string().min(1).max(100),
   username: z.string().trim().min(1).max(500),
   password: z.string().min(1).max(500),
+  /** The bot may use it from now on without asking. */
+  always: z.boolean().default(false),
 });
 
 /**
  * Its person types the login a bot asked for: it is saved in the vault they chose (one the bot may read),
  * and the request, approved, points to it, so the bot collects it as any other.
  */
-export async function answerLoginRequest(viewer: Viewer, id: string, answer: z.infer<typeof loginAnswer>, live: (r: RequestRow) => boolean = () => true) {
+export async function answerLoginRequest(viewer: Viewer, id: string, answer: z.input<typeof loginAnswer>, live: (r: RequestRow) => boolean = () => true) {
   const row = await loadRequest(id);
   if (row.requestedBy !== viewer.id) {
     if (viewer.role === "admin" || (await db.select().from(conversationMember).where(and(eq(conversationMember.conversationId, row.conversationId), eq(conversationMember.userId, viewer.id)))).length)
@@ -596,7 +710,9 @@ export async function answerLoginRequest(viewer: Viewer, id: string, answer: z.i
     fields: { username: answer.username },
     secret: { password: answer.password },
     shared: false,
+    sharedWith: [],
   });
+  if (answer.always) await grant(item.id, row.agentId, viewer.id);
   const [next] = await db
     .update(vaultRequest)
     .set({ vaultItemId: item.id, status: waiting ? "approved" : "expired", decidedAt: new Date() })
@@ -623,4 +739,5 @@ export const VAULT_PROMPT = [
   "Le mot de passe d'un identifiant passe toujours par vault_use_login, avec la raison : la personne reçoit une carte dans la conversation et doit l'autoriser. L'outil attend sa réponse. Ne recopie jamais un mot de passe dans ta réponse, un fichier ou une mémoire : saisis-le là où il sert, puis oublie-le.",
   "Un site demande de se connecter et vault_search ne trouve aucun identifiant pour lui : appelle vault_ask_login avec l'adresse du site et la raison. La personne saisit son identifiant et son mot de passe sur une carte dans la conversation ; ils sont enregistrés dans son coffre-fort et l'outil te les rend. Ne lui demande jamais un mot de passe dans le fil de la conversation.",
   "Le numéro et le code de sécurité d'une carte de paiement ne te sont jamais donnés : pour un paiement, demande à la personne de le finaliser elle-même.",
+  "Sur la carte, la personne peut cocher « Ne plus demander » : tu utilises alors cet identifiant sans carte, y compris dans les routines créées depuis cette conversation. Une routine qui doit se connecter à un site ne tourne seule que si c'est coché : quand tu en crées une, fais-le-lui savoir.",
 ].join("\n");

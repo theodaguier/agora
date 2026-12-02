@@ -407,6 +407,13 @@
       "when": 1796235210296,
       "tag": "0057_agent_connector_value",
       "breakpoints": true
+    },
+    {
+      "idx": 58,
+      "version": "7",
+      "when": 1796237519318,
+      "tag": "0058_vault_share_grants_routines",
+      "breakpoints": true
     }
   ]
 }

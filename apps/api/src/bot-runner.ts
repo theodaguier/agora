@@ -31,7 +31,7 @@ import { BOT_CREATE_PROMPT, createBotRequest } from "./bot-requests";
 import { accessibleAgentIds } from "./conversations";
 import { applyDiscussionTitle, applyProjectContext, projectPrompt, titleFromFirstMessage } from "./projects";
 import { applyTasksBlock, TASKS_PROMPT, tasksContext } from "./tasks";
-import { listRoutines } from "./routines";
+import { jobIds, linkNewRoutines, listRoutines } from "./routines";
 import { applyPersonMessage, isRelayKey, PERSON_MESSAGE_PROMPT, onBehalfPrompt } from "./person-relay";
 import { CODE_DELEGATION_PROMPT, codeSessionsContext, wakePrompt } from "./code-sessions";
 import { webhookTurnPrompt } from "./webhook-prompt";
@@ -683,8 +683,8 @@ async function runTurn(turn: Turn) {
     const vault = engine.kind === "hermes" && (await hasReadableVault(agentId, turn.requestedBy).catch((err) => (console.error("bot-runner: vaults", err), false)));
     if (vault) system = [system, VAULT_PROMPT].join("\n\n");
   }
-  // Routines of this conversation before the turn: one it creates shows as a card under its reply.
-  const routinesBefore = group ? null : new Set((await listRoutines(bot.hermesProfile, conversationId).catch(() => [])).map((r) => r.id));
+  // The bot's jobs before the turn: one it creates is linked to this conversation and person, and shows as a card under its reply.
+  const routinesBefore = group ? null : await jobIds(bot.hermesProfile).catch(() => null);
   const events = openChat(
     bot,
     engine,
@@ -802,8 +802,13 @@ async function runTurn(turn: Turn) {
     : null;
   if (sending?.sent.size) parsed.text = withoutMediaTags(parsed.text, (p) => sending.sent.has(p));
   const sentFiles = sending?.saved ?? [];
+  // Another person's turn on the same profile meanwhile: a new job can't be told apart, so none is claimed.
+  const sharedProfile = [...turns.values()].some((t) => t !== turn && t.started && t.profile === bot.hermesProfile && t.requestedBy !== turn.requestedBy);
   const createdRoutines = routinesBefore
-    ? (await listRoutines(bot.hermesProfile, conversationId).catch(() => [])).filter((r) => !routinesBefore.has(r.id)).map((r) => r.id)
+    ? await linkNewRoutines(bot.hermesProfile, routinesBefore, { conversationId, agentId, userId: turn.requestedBy }, sharedProfile).catch((err) => {
+        console.error("bot-runner: routines", err);
+        return [];
+      })
     : [];
   const routineCards = [...new Set([...createdRoutines, ...(parsed.routineList ?? [])])];
   if (parsed.text || parsed.choices || parsed.questions || parsed.views || previews.length || sentFiles.length || request || skill || bots || turn.codeSessions.length || routineCards.length || parsed.taskList) {

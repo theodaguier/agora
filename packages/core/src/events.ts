@@ -85,6 +85,8 @@ export type ConversationEvent =
   | { type: "availability.absence"; actor: string; person: string; kind: "vacation" | "sick" | "other"; startOn: string; endOn: string; removed: boolean }
   /** A bot asks to use a login of the Coffre-fort: the app shows the request (`requestId`, GET /api/vaults/requests/:id) as a card. */
   | { type: "vault.request"; bot: string; item: string; requestId: string; ask?: boolean }
+  /** A bot used a login it may use without asking (a standing permission): said where it happened. */
+  | { type: "vault.used"; bot: string; item: string }
   /** A bot asks to merge a GitHub pull request: the app shows the request (`requestId`, GET /api/github/merge-requests/:id) as a card. */
   | { type: "github.merge"; bot: string; repo: string; number: number; title: string; requestId: string };
 
@@ -227,6 +229,8 @@ export function renderEvent(e: ConversationEvent, locale: EventLocale): string {
     case "vault.request":
       if (e.ask) return fr ? `${e.bot} demande un identifiant pour ${e.item}` : `${e.bot} asks for a login to ${e.item}`;
       return fr ? `${e.bot} demande à utiliser l'identifiant ${e.item}` : `${e.bot} asks to use the login ${e.item}`;
+    case "vault.used":
+      return fr ? `${e.bot} a utilisé l'identifiant ${e.item}, autorisé sans redemander` : `${e.bot} used the login ${e.item}, allowed without asking`;
     case "github.merge":
       return fr ? `${e.bot} demande à merger la PR #${e.number}` : `${e.bot} asks to merge PR #${e.number}`;
     case "availability.absence": {

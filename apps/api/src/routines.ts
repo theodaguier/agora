@@ -1,14 +1,17 @@
 /**
  * Routines: the Hermes cron jobs a bot created from a conversation.
  *
- * Hermes keeps them in the profile's cron/jobs.json; each job remembers the
- * session it was created from (`origin.chat_id`, `agora-<conversation>…`).
- * A bot is shared by several employees, so only the conversation's own jobs
- * are shown: another employee's routine (and its prompt) stays theirs.
+ * Hermes keeps them in the profile's cron/jobs.json. Older Hermes versions recorded the session a job
+ * was created from (`origin.chat_id`, `agora-<conversation>…`); current ones leave it out for the API,
+ * so the app links each job created during a turn to that turn's conversation and person itself
+ * (`routine_link`, linkNewRoutines). A bot is shared by several employees, so only the conversation's
+ * own jobs are shown: another employee's routine (and its prompt) stays theirs.
  * Changes go through the `hermes cron` CLI, which owns the file.
  */
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { and, eq } from "drizzle-orm";
+import { db, schema } from "./db";
 import { profileHome } from "./hermes";
 import { HermesError, hermesCli } from "./hermes-admin";
 import { defineMessages, tr } from "./i18n";
@@ -66,16 +69,72 @@ const toRoutine = (j: HermesJob): Routine => ({
   enabled: j.enabled !== false && j.state !== "paused",
 });
 
+const { routineLink } = schema;
+
+/** The conversation a job was created from: the app's link, else the origin Hermes recorded. */
+async function jobConversations(profile: string) {
+  const links = await db.select({ jobId: routineLink.jobId, conversationId: routineLink.conversationId }).from(routineLink).where(eq(routineLink.profile, profile));
+  const linked = new Map(links.map((l) => [l.jobId, l.conversationId]));
+  return (j: HermesJob) => (j.id && linked.get(String(j.id))) ?? j.origin?.chat_id?.match(/^agora-([0-9a-f-]{36})/)?.[1] ?? null;
+}
+
 export async function listRoutines(profile: string, conversationId: string): Promise<Routine[]> {
-  const session = `agora-${conversationId}`;
-  return (await readJobs(profile)).filter((j) => j.id && j.origin?.chat_id?.startsWith(session)).map(toRoutine);
+  const [jobs, conversationOf] = await Promise.all([readJobs(profile), jobConversations(profile)]);
+  return jobs.filter((j) => j.id && conversationOf(j) === conversationId).map(toRoutine);
 }
 
 /** All of a bot's routines, with the conversation each was created from (null: not from the app). */
 export async function listAgentRoutines(profile: string): Promise<(Routine & { conversationId: string | null })[]> {
-  return (await readJobs(profile))
-    .filter((j) => j.id)
-    .map((j) => ({ ...toRoutine(j), conversationId: j.origin?.chat_id?.match(/^agora-([0-9a-f-]{36})/)?.[1] ?? null }));
+  const [jobs, conversationOf] = await Promise.all([readJobs(profile), jobConversations(profile)]);
+  return jobs.filter((j) => j.id).map((j) => ({ ...toRoutine(j), conversationId: conversationOf(j) }));
+}
+
+/** Every job of the profile, to tell afterwards which ones a turn created. */
+export async function jobIds(profile: string) {
+  return new Set((await readJobs(profile)).flatMap((j) => (j.id ? [String(j.id)] : [])));
+}
+
+/**
+ * Jobs that appeared in the profile during a turn: linked to that turn's conversation, bot and person.
+ * `ambiguous`: another person's turn ran on the same profile meanwhile, so nothing is claimed (a job
+ * left unlinked never runs on anyone's behalf). Returns the jobs linked to this conversation.
+ */
+export async function linkNewRoutines(
+  profile: string,
+  before: Set<string>,
+  turn: { conversationId: string; agentId: string; userId: string | null },
+  ambiguous: boolean,
+) {
+  const fresh = [...(await jobIds(profile))].filter((id) => !before.has(id));
+  if (!fresh.length || !turn.userId || ambiguous) return [];
+  const userId = turn.userId;
+  await db
+    .insert(routineLink)
+    .values(fresh.map((jobId) => ({ profile, jobId, conversationId: turn.conversationId, agentId: turn.agentId, userId })))
+    .onConflictDoNothing();
+  const rows = await db
+    .select({ jobId: routineLink.jobId })
+    .from(routineLink)
+    .where(and(eq(routineLink.profile, profile), eq(routineLink.conversationId, turn.conversationId)));
+  return fresh.filter((id) => rows.some((r) => r.jobId === id));
+}
+
+/** Hermes names a routine run's session `cron_<job>_<YYYYMMDD>_<HHMMSS>`. */
+const CRON_SESSION = /^cron_([A-Za-z0-9-]+)_\d{8}_\d{6}$/;
+
+/**
+ * The routine a Hermes session runs, from its id: the conversation, bot and person it was created for.
+ * Null when the session is not a routine's, or its job was never linked (or is linked twice).
+ */
+export async function routineOfSession(sessionId: string) {
+  const jobId = CRON_SESSION.exec(sessionId)?.[1];
+  if (!jobId) return null;
+  const rows = await db.select().from(routineLink).where(eq(routineLink.jobId, jobId));
+  if (rows.length !== 1) return null;
+  const { profile, conversationId, agentId, userId } = rows[0]!;
+  // Still a job of that profile: a removed routine's id never comes back to life.
+  if (!(await jobIds(profile)).has(jobId)) return null;
+  return { jobId, conversationId, agentId, userId };
 }
 
 export async function findRoutine(profile: string, conversationId: string, id: string) {

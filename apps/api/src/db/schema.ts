@@ -1028,7 +1028,8 @@ export const vault = pgTable(
 /**
  * A login, payment card or contact. `fields` holds what may be shown (a card's last 4 digits, never
  * its number); `secret` is the sealed JSON of the rest (sealed.ts): password, number, cvc, notes.
- * `shared`: the whole organization (people and their bots) may use it; only its owner sees its secrets.
+ * `shared`: the whole organization (people and their bots) may use it; `sharedWith`: only these
+ * colleagues (and their bots) may. Either way, only its owner sees its secrets.
  */
 export const vaultItem = pgTable(
   "vault_item",
@@ -1043,10 +1044,57 @@ export const vaultItem = pgTable(
     fields: jsonb("fields").$type<Record<string, string>>().notNull(),
     secret: text("secret").notNull(),
     shared: boolean("shared").default(false).notNull(),
+    sharedWith: jsonb("shared_with").$type<string[]>().default([]).notNull(),
     createdBy: text("created_by").references(() => user.id, { onDelete: "set null" }),
     ...timestamps,
   },
   (t) => [index("vault_item_vault_idx").on(t.vaultId)],
+);
+
+/**
+ * A person let a bot use a login without asking again (vaults.ts): the bot's later requests for it,
+ * in a conversation or a routine of that person, are approved at once (and said in the conversation).
+ * It only holds while the bot may still read the item for them.
+ */
+export const vaultGrant = pgTable(
+  "vault_grant",
+  {
+    vaultItemId: text("vault_item_id")
+      .notNull()
+      .references(() => vaultItem.id, { onDelete: "cascade" }),
+    agentId: text("agent_id")
+      .notNull()
+      .references(() => agent.id, { onDelete: "cascade" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.vaultItemId, t.agentId, t.userId] })],
+);
+
+/**
+ * A routine (Hermes cron job) a bot created during a person's turn (routines.ts): Hermes no longer
+ * records where an API session's job comes from, so the app keeps it. Its runs deliver to that
+ * conversation and use the vault for that person.
+ */
+export const routineLink = pgTable(
+  "routine_link",
+  {
+    profile: text("profile").notNull(),
+    jobId: text("job_id").notNull(),
+    conversationId: text("conversation_id")
+      .notNull()
+      .references(() => conversation.id, { onDelete: "cascade" }),
+    agentId: text("agent_id")
+      .notNull()
+      .references(() => agent.id, { onDelete: "cascade" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.profile, t.jobId] }), index("routine_link_job_idx").on(t.jobId)],
 );
 
 /**

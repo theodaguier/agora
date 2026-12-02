@@ -3,7 +3,7 @@ import { CardFields } from "@/components/admin/ui";
 import { common } from "@agora/core/i18n";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import * as Haptics from "expo-haptics";
-import { Button, Card, ListGroup, SkeletonGroup, Typography, useToast } from "heroui-native";
+import { Button, Card, ControlField, Label, ListGroup, SkeletonGroup, Typography, useToast } from "heroui-native";
 import { useState } from "react";
 import { View } from "react-native";
 import { BrandLogo } from "@/components/brand-logo";
@@ -50,6 +50,7 @@ const messages = defineMessages({
     sent: "Login saved in your vault and sent.",
     keptOnly: "Login saved in your vault. The bot had stopped waiting: ask it again.",
     savedIn: (vault: string) => `Saved in the vault ${vault}`,
+    always: (bot: string) => `Don't ask again for ${bot}`,
   },
   fr: {
     status: { pending: "En attente de réponse", approved: "Autorisé", denied: "Refusé", expired: "Expiré" },
@@ -74,6 +75,7 @@ const messages = defineMessages({
     sent: "Identifiant enregistré dans ton coffre et transmis.",
     keptOnly: "Identifiant enregistré dans ton coffre. Le bot n'attendait plus : relance-le.",
     savedIn: (vault: string) => `Enregistré dans le coffre ${vault}`,
+    always: (bot: string) => `Ne plus demander pour ${bot}`,
   },
 });
 
@@ -101,6 +103,21 @@ function LoginItem({ title, website, detail }: { title: string; website: string 
   );
 }
 
+/**
+ * « Don't ask again »: the bot may then use this login for this person without a card, in their
+ * conversations and routines (taken back from the item in the Coffre-fort, on the web).
+ */
+function AlwaysField({ bot, checked, onChange }: { bot: string; checked: boolean; onChange: (on: boolean) => void }) {
+  return (
+    <ControlField isSelected={checked} onSelectedChange={onChange} accessibilityRole="checkbox" accessibilityState={{ checked }}>
+      <View className="flex-1">
+        <Label>{messages.always(bot)}</Label>
+      </View>
+      <ControlField.Indicator />
+    </ControlField>
+  );
+}
+
 export function VaultRequestCard({ id }: { id: string }) {
   const qc = useQueryClient();
   const t = messages;
@@ -109,8 +126,10 @@ export function VaultRequestCard({ id }: { id: string }) {
   const { toast } = useToast();
   const { data: req, error } = useQuery(vaultRequestQuery(id));
   const { data: people } = useQuery(usersQuery);
+  const [always, setAlways] = useState(false);
   const decide = useMutation({
-    mutationFn: (approve: boolean) => api<VaultRequestDto>(`/vaults/requests/${encodeURIComponent(id)}/${approve ? "approve" : "deny"}`, { method: "POST" }),
+    mutationFn: (approve: boolean) =>
+      api<VaultRequestDto>(`/vaults/requests/${encodeURIComponent(id)}/${approve ? "approve" : "deny"}`, { method: "POST", ...(approve && { body: JSON.stringify({ always }) }) }),
     onSuccess: (next) => {
       qc.setQueryData(vaultRequestQuery(id).queryKey, next);
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
@@ -156,6 +175,7 @@ export function VaultRequestCard({ id }: { id: string }) {
             {t.waiting(person)}
           </Typography>
         )}
+        {pending && mine && <AlwaysField bot={req.agentName} checked={always} onChange={setAlways} />}
         {!!decide.error && pending && (
           <Typography type="body-sm" className="text-danger">
             {decide.error.message}
@@ -190,12 +210,13 @@ function AskLoginCard({ req, mine, person }: { req: VaultRequestDto; mine: boole
   const [vaultId, setVaultId] = useState(vaults[0]?.id ?? "");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [always, setAlways] = useState(false);
   const pending = req.status === "pending";
   const done = (next: VaultRequestDto) => qc.setQueryData(vaultRequestQuery(req.id).queryKey, next);
   const refresh = () => qc.invalidateQueries({ queryKey: vaultRequestQuery(req.id).queryKey });
   const answer = useMutation({
     mutationFn: () =>
-      api<VaultRequestDto>(`/vaults/requests/${encodeURIComponent(req.id)}/answer`, { method: "POST", body: JSON.stringify({ vaultId, username: username.trim(), password }) }),
+      api<VaultRequestDto>(`/vaults/requests/${encodeURIComponent(req.id)}/answer`, { method: "POST", body: JSON.stringify({ vaultId, username: username.trim(), password, always }) }),
     onSuccess: (next) => {
       setPassword("");
       done(next);
@@ -275,6 +296,7 @@ function AskLoginCard({ req, mine, person }: { req: VaultRequestDto; mine: boole
                 </TapMenu>
               </View>
             )}
+            <AlwaysField bot={req.agentName} checked={always} onChange={setAlways} />
           </View>
         )}
         {!!error && pending && (
