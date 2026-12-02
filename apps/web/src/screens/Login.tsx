@@ -1,12 +1,10 @@
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
-import { OrgLogo } from "@/components/OrgLogo";
+import { AuthActions, AuthHeader, AuthLinks, AuthScreen } from "@/components/auth/AuthScreen";
+import { SettingsCard, SettingsField, SettingsItem } from "@/components/settings/parts";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Checkbox } from "@/components/ui/checkbox";
-import { FormLabel } from "@/components/FormLabel";
-import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
-import { Input } from "@/components/ui/input";
+import { FieldError } from "@/components/ui/field";
+import { Switch } from "@/components/ui/switch";
 import { TotpInput } from "@/components/TotpInput";
 import { useT } from "@/i18n";
 import { auth, common } from "@agora/core/i18n";
@@ -41,15 +39,10 @@ export function Login() {
   if (twoFactor) return <TwoFactorStep onBack={() => setTwoFactor(false)} onDone={done} />;
 
   return (
-    <div className="flex min-h-svh w-full items-start justify-center p-6 md:p-10 md:pt-28">
-      <Card className="w-full max-w-sm">
-        <CardHeader>
-          <OrgLogo className="size-9" />
-          <CardTitle>{t.title(orgName)}</CardTitle>
-          <CardDescription>{t.hint}</CardDescription>
-        </CardHeader>
-        <CardContent>
+    <AuthScreen>
+      <AuthHeader title={t.title(orgName)} text={t.hint} />
       <form
+        className="flex flex-col gap-7"
         onSubmit={async (e) => {
           e.preventDefault();
           const form = new FormData(e.currentTarget);
@@ -67,30 +60,25 @@ export function Login() {
           else done();
         }}
       >
-        <FieldGroup>
-          <LoginField label={t.email} name="email" type="email" autoComplete="email" placeholder={t.emailPlaceholder} invalid={!!error} />
-          <LoginField
-            label={t.password}
-            name="password"
-            type="password"
-            autoComplete="current-password"
-            placeholder="••••••••"
-            invalid={!!error}
-          />
-          {error && <FieldError>{error === "unknown" ? c.unknownError : t[error]}</FieldError>}
-          <Field>
-            <Button type="submit" disabled={pending} className="w-full">
-              {pending ? t.signingIn : t.signIn}
-            </Button>
-            <Button variant="link" nativeButton={false} render={<Link to="/forgot-password" />}>
+        <div className="flex flex-col gap-2.5">
+          <SettingsCard>
+            <SettingsField label={t.email} id="login-email" name="email" type="email" autoComplete="email" required autoFocus placeholder={t.emailPlaceholder} aria-invalid={!!error || undefined} />
+            <SettingsField label={t.password} id="login-password" name="password" type="password" autoComplete="current-password" required placeholder="••••••••" aria-invalid={!!error || undefined} />
+          </SettingsCard>
+          {error && <FieldError className="px-1">{error === "unknown" ? c.unknownError : t[error]}</FieldError>}
+        </div>
+        <AuthActions>
+          <Button type="submit" disabled={pending} className="w-full">
+            {pending ? t.signingIn : t.signIn}
+          </Button>
+          <AuthLinks>
+            <Button variant="link" className="text-muted-foreground" nativeButton={false} render={<Link to="/forgot-password" />}>
               {t.forgot}
             </Button>
-          </Field>
-        </FieldGroup>
+          </AuthLinks>
+        </AuthActions>
       </form>
-        </CardContent>
-      </Card>
-    </div>
+    </AuthScreen>
   );
 }
 
@@ -114,15 +102,10 @@ function TwoFactorStep({ onBack, onDone }: { onBack: () => void; onDone: () => v
   const [pending, setPending] = useState(false);
 
   return (
-    <div className="flex min-h-svh w-full items-start justify-center p-6 md:p-10 md:pt-28">
-      <Card className="w-full max-w-sm">
-        <CardHeader>
-          <OrgLogo className="size-9" />
-          <CardTitle>{t.twoFactorTitle}</CardTitle>
-          <CardDescription>{backup ? t.backupHint : t.twoFactorHint}</CardDescription>
-        </CardHeader>
-        <CardContent>
+    <AuthScreen>
+      <AuthHeader title={t.twoFactorTitle} text={backup ? t.backupHint : t.twoFactorHint} />
       <form
+        className="flex flex-col gap-7"
         onSubmit={async (e) => {
           e.preventDefault();
           const code = String(new FormData(e.currentTarget).get("code")).replace(/\s/g, "");
@@ -136,31 +119,30 @@ function TwoFactorStep({ onBack, onDone }: { onBack: () => void; onDone: () => v
           else onDone();
         }}
       >
-        <FieldGroup>
+        <div className="flex flex-col gap-2.5">
           {backup ? (
-            <LoginField key="backup" label={t.backupCode} name="code" autoFocus autoComplete="one-time-code" maxLength={32} placeholder="xxxxx-xxxxx" invalid={!!error} />
+            <SettingsCard>
+              <SettingsField key="backup" label={t.backupCode} id="login-backup" name="code" autoFocus autoComplete="one-time-code" maxLength={32} required placeholder="xxxxx-xxxxx" aria-invalid={!!error || undefined} />
+            </SettingsCard>
           ) : (
-            <Field>
-              <FormLabel htmlFor="login-code" required>
-                {t.code}
-              </FormLabel>
-              <TotpInput key="totp" id="login-code" invalid={!!error} />
-            </Field>
+            <TotpInput key="totp" id="login-code" invalid={!!error} label={t.code} />
           )}
-          <Field orientation="horizontal">
-            <Checkbox id="trust-device" checked={trust} onCheckedChange={(v) => setTrust(v === true)} />
-            <FieldLabel htmlFor="trust-device">
-              {t.trustDevice}
-            </FieldLabel>
-          </Field>
-          {error && <FieldError>{error === "unknown" ? c.unknownError : t[error]}</FieldError>}
-          <Field>
-            <Button type="submit" disabled={pending} className="w-full">
-              {pending ? t.verifying : t.verify}
-            </Button>
+          {error && <FieldError className="px-1">{error === "unknown" ? c.unknownError : t[error]}</FieldError>}
+        </div>
+        <SettingsCard>
+          <SettingsItem label={<label htmlFor="trust-device">{t.trustDevice}</label>}>
+            <Switch id="trust-device" checked={trust} onCheckedChange={setTrust} />
+          </SettingsItem>
+        </SettingsCard>
+        <AuthActions>
+          <Button type="submit" disabled={pending} className="w-full">
+            {pending ? t.verifying : t.verify}
+          </Button>
+          <AuthLinks split>
             <Button
               type="button"
               variant="link"
+              className="text-muted-foreground"
               onClick={() => {
                 setBackup(!backup);
                 setError(null);
@@ -168,26 +150,12 @@ function TwoFactorStep({ onBack, onDone }: { onBack: () => void; onDone: () => v
             >
               {backup ? t.useApp : t.useBackup}
             </Button>
-            <Button type="button" variant="link" onClick={onBack}>
+            <Button type="button" variant="link" className="text-muted-foreground" onClick={onBack}>
               {t.back}
             </Button>
-          </Field>
-        </FieldGroup>
+          </AuthLinks>
+        </AuthActions>
       </form>
-        </CardContent>
-      </Card>
-    </div>
-  );
-}
-
-function LoginField({ label, invalid, ...input }: { label: string; invalid: boolean } & React.ComponentProps<"input">) {
-  const id = `login-${input.name}`;
-  return (
-    <Field>
-      <FormLabel htmlFor={id} required>
-        {label}
-      </FormLabel>
-      <Input id={id} required aria-invalid={invalid || undefined} {...input} />
-    </Field>
+    </AuthScreen>
   );
 }

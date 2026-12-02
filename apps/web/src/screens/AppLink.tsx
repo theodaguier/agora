@@ -1,11 +1,9 @@
 import { Link, useParams } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
-import { AgentAvatar } from "@/components/AgentAvatar";
+import { AuthActions, AuthHeader, AuthScreen } from "@/components/auth/AuthScreen";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { defineMessages, useT } from "@/i18n";
 import { authClient } from "@/lib/auth";
-import { AuthPage } from "./ForgotPassword";
 
 const messages = defineMessages({
   en: {
@@ -68,21 +66,15 @@ export function AppLink() {
     })();
   }, [token]);
 
-  if (!invalid) return <AuthPage>{null}</AuthPage>;
+  if (!invalid) return <AuthScreen>{null}</AuthScreen>;
   return (
-    <AuthPage>
-      <Card className="w-full max-w-sm">
-        <CardHeader>
-          <AgentAvatar agent={{ avatar: { shape: "bean", color: "#9a6a4b" } }} className="size-9" />
-          <CardTitle>{t.invalidTitle}</CardTitle>
-          <CardDescription>{t.invalid}</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <Button nativeButton={false} render={<Link to="/login" />} className="w-full">
-            {t.signIn}
-          </Button>
-        </CardContent>
-      </Card>
-    </AuthPage>
+    <AuthScreen>
+      <AuthHeader title={t.invalidTitle} text={t.invalid} />
+      <AuthActions>
+        <Button nativeButton={false} variant="secondary" render={<Link to="/login" />} className="w-full">
+          {t.signIn}
+        </Button>
+      </AuthActions>
+    </AuthScreen>
   );
 }

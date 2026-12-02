@@ -1,19 +1,16 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { BotIcon, CloseIcon, PlusIcon } from "@/components/icons";
+import { BotIcon, PlusIcon } from "@/components/icons";
 import { useState } from "react";
 import { AgentAvatar } from "@/components/AgentAvatar";
 import { type AvatarShape } from "@/lib/agent-avatar";
 import { Button } from "@/components/ui/button";
 import { PaneBody, PaneHeader, paneRow, RowText, TwoPane } from "@/components/TwoPane";
-import { SettingsPage, useSettingsSelection } from "@/components/settings/parts";
-import { Card, CardAction, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { SettingsCard, SettingsField, SettingsPage, SettingsSection, useSettingsSelection } from "@/components/settings/parts";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
-import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
-import { Input } from "@/components/ui/input";
 import { api, type AdminAgent } from "@/lib/api";
 import { adminAgentsQuery, agentsQuery } from "@/lib/queries";
 import { AgentDetail } from "./AgentDetail";
-import { AvatarPicker } from "./AvatarPicker";
+import { ColorRow, ShapeRow } from "./AvatarPicker";
 import { leastUsedAgentColor } from "@agora/core";
 import { common } from "@agora/core/i18n";
 import { defineMessages, useT } from "@/i18n";
@@ -25,11 +22,14 @@ const messages = defineMessages({
     text: "Each agent is a Hermes profile with its own model, tools and skills.",
     newAgent: "New agent",
     agentName: "Agent name",
-    profile: "Hermes profile",
+    profile: "Profile id",
     profilePattern: "lowercase letters, digits and hyphens",
-    profilePlaceholder: "hermes-profile",
-    profileHelp: "The Hermes profile is created from the default profile (model, tools, skills), then editable here.",
-    creating: "Creating the Hermes profile…",
+    profilePlaceholder: "new-agent",
+    profileHelp: "Created from the default profile (model, tools, skills), editable afterwards.",
+    profileNote: "Lowercase letters, digits and hyphens. Fixed when the agent is created.",
+    identity: "Identity",
+    profileSection: "Profile",
+    creating: "Creating the agent…",
     created: (name: string) => `${name} created.`,
     create: "Create agent",
     emptyTitle: "No agents yet",
@@ -40,11 +40,14 @@ const messages = defineMessages({
     text: "Chaque agent est un profil Hermes : son modèle, ses outils et ses skills lui sont propres.",
     newAgent: "Nouvel agent",
     agentName: "Nom de l'agent",
-    profile: "Profil Hermes",
+    profile: "Identifiant du profil",
     profilePattern: "minuscules, chiffres et tirets",
-    profilePlaceholder: "profil-hermes",
-    profileHelp: "Le profil Hermes est créé à partir du profil par défaut (modèle, outils, skills), puis modifiable ici.",
-    creating: "Création du profil Hermes…",
+    profilePlaceholder: "nouvel-agent",
+    profileHelp: "Créé à partir du profil par défaut (modèle, outils, skills), modifiable ensuite.",
+    profileNote: "Lettres minuscules, chiffres et tirets. Fixé à la création de l'agent.",
+    identity: "Identité",
+    profileSection: "Profil",
+    creating: "Création de l'agent…",
     created: (name: string) => `${name} créé.`,
     create: "Créer l'agent",
     emptyTitle: "Aucun agent pour l'instant",
@@ -134,6 +137,10 @@ export function Agents() {
   );
 }
 
+/**
+ * Figma « Réglages · Agents · Nouvel agent »: an empty agent page, its name typed in the head, shape and
+ * colour as menus (the least used colour first), the profile id fixed at creation.
+ */
 function CreateAgent({ onClose, onCreated }: { onClose: () => void; onCreated: (id: string) => void }) {
   const t = useT(messages);
   const c = useT(common);
@@ -154,57 +161,65 @@ function CreateAgent({ onClose, onCreated }: { onClose: () => void; onCreated: (
 
   return (
     <form
+      className="flex flex-col gap-8"
       onSubmit={(e) => {
         e.preventDefault();
         const f = new FormData(e.currentTarget);
         create.mutate({
-          name: String(f.get("name")),
+          name: String(f.get("name")).trim(),
           hermesProfile: String(f.get("profile")),
           avatarShape: shape,
           avatarColor: color,
         });
       }}
     >
-      <Card>
-        <CardHeader>
-          <CardTitle>{t.newAgent}</CardTitle>
-          <CardDescription>{t.profileHelp}</CardDescription>
-          <CardAction>
-            <Button type="button" variant="ghost" size="icon-sm" aria-label={c.close} onClick={onClose}>
-              <CloseIcon />
-            </Button>
-          </CardAction>
-        </CardHeader>
-        <CardContent>
-          <FieldGroup>
-            <div className="flex items-center gap-3">
-              <AgentAvatar agent={{ avatar: { shape, color } }} className="size-12" />
-              <Field>
-                <FieldLabel htmlFor="new-agent-name" className="sr-only">{t.agentName}</FieldLabel>
-                <Input id="new-agent-name" name="name" required placeholder={t.agentName} />
-              </Field>
-              <Field>
-                <FieldLabel htmlFor="new-agent-profile" className="sr-only">{t.profile}</FieldLabel>
-                <Input
-                  id="new-agent-profile"
-                  name="profile"
-                  required
-                  pattern="[a-z0-9][a-z0-9\-]{0,39}"
-                  title={t.profilePattern}
-                  placeholder={t.profilePlaceholder}
-                />
-              </Field>
-            </div>
-            <AvatarPicker shape={shape} color={color} onShapeChange={setShape} onColorChange={setColor} />
-            <ErrorText error={create.error} />
-          </FieldGroup>
-        </CardContent>
-        <CardFooter className="justify-end">
-          <Button type="submit" disabled={create.isPending}>
-            {create.isPending ? t.creating : t.create}
-          </Button>
-        </CardFooter>
-      </Card>
+      <header className="flex items-center gap-4">
+        <AgentAvatar agent={{ avatar: { shape, color } }} className="size-14" lively />
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <input
+            name="name"
+            required
+            maxLength={60}
+            autoFocus
+            aria-label={t.agentName}
+            placeholder={t.agentName}
+            className="min-w-0 bg-transparent text-title font-semibold outline-none placeholder:text-muted-foreground"
+          />
+          <p className="text-ui text-muted-foreground">{t.profileHelp}</p>
+        </div>
+      </header>
+      <SettingsSection title={t.identity}>
+        <SettingsCard>
+          <ShapeRow shape={shape} color={color} onChange={setShape} />
+          <ColorRow shape={shape} color={color} onChange={setColor} />
+        </SettingsCard>
+      </SettingsSection>
+      <SettingsSection title={t.profileSection}>
+        <SettingsCard>
+          <SettingsField
+            label={t.profile}
+            id="new-agent-profile"
+            name="profile"
+            align="end"
+            required
+            autoCapitalize="none"
+            spellCheck={false}
+            pattern="[a-z0-9][a-z0-9\-]{0,39}"
+            title={t.profilePattern}
+            placeholder={t.profilePlaceholder}
+          />
+        </SettingsCard>
+        <p className="px-1 text-xs text-muted-foreground">{t.profileNote}</p>
+      </SettingsSection>
+      <ErrorText error={create.error} />
+      <div className="flex justify-end gap-2">
+        <Button type="button" variant="secondary" onClick={onClose}>
+          {c.cancel}
+        </Button>
+        <Button type="submit" disabled={create.isPending}>
+          {create.isPending ? t.creating : t.create}
+        </Button>
+      </div>
     </form>
   );
 }
