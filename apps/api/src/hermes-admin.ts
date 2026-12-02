@@ -12,6 +12,8 @@ import { restartGatewayProcess } from "./hermes-process";
 import { errors } from "./errors.messages";
 import { defineMessages, tr } from "./i18n";
 import { hermesEnv } from "./harden";
+import { ownValuesOfProfile, ownValuesOfServer } from "./connector-values";
+import { quote } from "./vault";
 
 const messages = defineMessages({
   en: {
@@ -320,6 +322,40 @@ export async function configuredMcpEnvNames(server: string) {
   return Object.entries((cfg?.env ?? {}) as Record<string, unknown>).filter(([, value]) => typeof value === "string" && value.length > 0).map(([name]) => name);
 }
 
+/*
+ * A bot's own values for a local connector (connector-values.ts), as Hermes runs them. Hermes only
+ * reads its profile's files: the values are copied into the profile's .env under names of their
+ * own, AGORA_OWN_<SERVER>__<VARIABLE>, and the profile's copy of the declaration points at them, so
+ * nothing done to the instance's variables (reconfiguring, the vault) reaches them.
+ */
+export const OWN_ENV_PREFIX = "AGORA_OWN_";
+const envSlug = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+const ownEnvVar = (server: string, variable: string) => `${OWN_ENV_PREFIX}${envSlug(server)}__${envSlug(variable)}`;
+
+/** The variables of a local server's declaration: what a bot can have values of its own for. */
+export const mcpEnvVariables = (cfg: McpConfig | undefined) => (typeof cfg?.command === "string" ? Object.keys((cfg.env ?? {}) as Record<string, unknown>) : []);
+
+/** The instance's declaration as the bot runs it: its own variables point at its own values. */
+function withOwnEnv(server: string, cfg: McpConfig, own: Record<string, string>): McpConfig {
+  const vars = mcpEnvVariables(cfg).filter((v) => v in own);
+  if (!vars.length) return cfg;
+  return { ...cfg, env: { ...(cfg.env as Record<string, unknown>), ...Object.fromEntries(vars.map((v) => [v, `\${${ownEnvVar(server, v)}}`])) } };
+}
+
+const envKey = (line: string) => /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=/.exec(line)?.[1];
+
+/** The profile's .env holds exactly the bot's own values for `server` (none when it's off for the bot). */
+async function writeOwnEnv(profile: string, server: string, cfg: McpConfig, own: Record<string, string>) {
+  const path = join(profileHome(profile), ".env");
+  const text = await readFile(path, "utf8").catch(() => "");
+  const prefix = ownEnvVar(server, "");
+  const kept = text.split("\n").filter((l) => l.trim() && !envKey(l)?.startsWith(prefix));
+  const set = mcpEnvVariables(cfg).flatMap((v) => (v in own ? [`${ownEnvVar(server, v)}=${quote(own[v]!)}`] : []));
+  const next = [...kept, ...set];
+  if (next.join("\n") === text.split("\n").filter((l) => l.trim()).join("\n")) return;
+  await writeFile(path, next.length ? `${next.join("\n")}\n` : "", { mode: 0o600 });
+}
+
 export async function agentMcpServers(profile: string) {
   const instance = await instanceMcpServers();
   const own = isDefaultProfile(profile)
@@ -331,6 +367,7 @@ export async function agentMcpServers(profile: string) {
     command: typeof cfg.command === "string" ? cfg.command : undefined,
     instanceEnabled: cfg.enabled !== false,
     enabled: !!own[name] && own[name]!.enabled !== false && cfg.enabled !== false,
+    variables: mcpEnvVariables(cfg),
   }));
 }
 
@@ -349,7 +386,8 @@ export async function enabledMcpConfigs(profile: string): Promise<{ servers: [st
   return { servers, envFiles };
 }
 
-export async function setAgentMcp(profile: string, server: string, enabled: boolean) {
+/** `own`: the bot's own values for `server` (connector-values.ts), read from Agora when not given. */
+export async function setAgentMcp(profile: string, server: string, enabled: boolean, own?: Record<string, string>) {
   if (isDefaultProfile(profile)) {
     throw new HermesError(tr(messages).defaultProfileMcp, 400);
   }
@@ -357,14 +395,18 @@ export async function setAgentMcp(profile: string, server: string, enabled: bool
   const cfg = instance[server];
   if (!cfg) throw new HermesError(tr(errors).unknownMcpServer, 404);
 
+  const values = enabled ? (own ?? (await ownValuesOfProfile(profile)).get(server) ?? {}) : {};
+  const declaration = withOwnEnv(server, cfg, values);
   const path = join(profileHome(profile), "config.yaml");
   const doc = await loadYaml(path);
-  if (enabled) doc.setIn(["mcp_servers", server], doc.createNode({ ...cfg, enabled: true }));
+  if (enabled) doc.setIn(["mcp_servers", server], doc.createNode({ ...declaration, enabled: true }));
   else doc.deleteIn(["mcp_servers", server]);
   await writeFile(path, doc.toString());
+  await writeOwnEnv(profile, server, cfg, values);
 
   if (enabled) {
-    await copyReferencedEnv(JSON.stringify(cfg), profile);
+    // The instance's values the agent doesn't replace: its own aren't in the instance's .env.
+    await copyReferencedEnv(JSON.stringify(declaration), profile);
     await shareMcpTokens(profile);
   }
 }
@@ -493,22 +535,26 @@ async function copyReferencedEnv(serialized: string, profile: string, { overwrit
 
 /**
  * A reconfigured server: every agent that had it gets the new declaration and
- * its new secrets, keeping its own on/off. Without this an agent keeps the
- * copy made when it was enabled, old key included.
+ * its new secrets, keeping its own on/off and its own values. Without this an
+ * agent keeps the copy made when it was enabled, old key included.
  */
-export async function refreshAgentMcp(server: string) {
+/** `own`: every bot's own values for `server`, by profile (connector-values.ts), read from Agora when not given. */
+export async function refreshAgentMcp(server: string, own?: Map<string, Record<string, string>>) {
   const cfg = (await instanceMcpServers())[server];
   if (!cfg) return;
   const profiles = await readdir(join(env.HERMES_HOME, "profiles")).catch(() => [] as string[]);
+  const values = own ?? (await ownValuesOfServer(server));
   for (const profile of profiles) {
     const path = join(profileHome(profile), "config.yaml");
     if (!existsSync(path)) continue;
     const doc = await loadYaml(path);
-    const own = doc.getIn(["mcp_servers", server, "enabled"]);
+    const onOff = doc.getIn(["mcp_servers", server, "enabled"]);
     if (!doc.hasIn(["mcp_servers", server])) continue;
-    doc.setIn(["mcp_servers", server], doc.createNode({ ...cfg, enabled: own !== false }));
+    const declaration = withOwnEnv(server, cfg, values.get(profile) ?? {});
+    doc.setIn(["mcp_servers", server], doc.createNode({ ...declaration, enabled: onOff !== false }));
     await writeFile(path, doc.toString());
-    await copyReferencedEnv(JSON.stringify(cfg), profile, { overwrite: true });
+    await writeOwnEnv(profile, server, cfg, values.get(profile) ?? {});
+    await copyReferencedEnv(JSON.stringify(declaration), profile, { overwrite: true });
   }
 }
 

@@ -99,7 +99,7 @@ describe("engineMcp", () => {
     );
     writeFileSync(join(dir, ".env"), 'MCP_LINEAR_API_KEY="profile"\n');
 
-    const mcp = await engineMcp("dev-builder");
+    const mcp = await engineMcp("dev-builder", new Map());
     expect(mcp.profile).toBe("dev-builder");
     expect(mcp.servers.map((s) => s.name)).toEqual(["linear", "notion"]);
     expect(mcp.servers[0]!.headers).toEqual({ Authorization: "Bearer profile" });
@@ -107,7 +107,7 @@ describe("engineMcp", () => {
   });
 
   test("teamMcp merges several bots' servers by name, the first bot's winning", async () => {
-    const team = await teamMcp(["dev-builder", "default"]);
+    const team = await teamMcp(["dev-builder", "default"], () => new Map());
     expect(team.profile).toBe("dev-builder");
     expect(team.servers.map((s) => [s.name, s.profile])).toEqual([
       ["linear", "dev-builder"],

@@ -1,14 +1,16 @@
-import { eq } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import { Hono, type Context } from "hono";
 import { z } from "zod";
 import { db, schema } from "../db";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { modelOptions, profileHome, toolsets } from "../hermes";
-import { envValues, guessIntegrationType, INTEGRATION_TYPES, withHttps } from "@agora/core";
+import { envValues, guessIntegrationType, INTEGRATION_TYPES, MCP_ENV_VALUE_MAX, withHttps, type McpEnvField } from "@agora/core";
 import { clearType, getTypes, setType } from "../integrations";
 import { agentMcpServers, dashboard, enableMcpForAllAgents, hermesCli, hermesCliJson, HermesError, reloadPluginsIfMissing, restartGateway, scheduleGatewayRestart, setAgentMcp, snapshotMcpServer } from "../hermes-admin";
 import { probeConfiguredStdio } from "../mcp-probe";
+import { clearAgentConnectorValues, saveAgentConnectorValues } from "../agent-mcp-env";
+import { forgetServerValues, ownVariables } from "../connector-values";
 import { env } from "../env";
 import { bumpAgentRevision } from "../company";
 import { isRisky, setRiskyToolset } from "../sandbox";
@@ -48,6 +50,27 @@ async function profileOf(agentId: string) {
   const [row] = await db.select({ profile: agent.hermesProfile }).from(agent).where(eq(agent.id, agentId));
   if (!row) throw new HermesError(tr(messages).unknownAgent, 404);
   return row.profile;
+}
+
+/**
+ * Each local server's variables as form fields: described as its request declared them, or bare
+ * (a connector installed from a catalog or the registry has no request, the form infers from the name).
+ */
+async function withEnvFields<T extends { name: string; variables: string[] }>(servers: T[]) {
+  const named = servers.filter((s) => s.variables.length).map((s) => s.name);
+  const rows = named.length
+    ? await db
+        .select({ name: schema.mcpServer.name, env: schema.mcpServer.env })
+        .from(schema.mcpServer)
+        .where(inArray(schema.mcpServer.name, named))
+        .orderBy(schema.mcpServer.createdAt)
+    : [];
+  // The latest request of a name describes its current declaration.
+  const declared = new Map(rows.map((r) => [r.name, r.env]));
+  return servers.map(({ variables, ...s }) => ({
+    ...s,
+    fields: variables.map((v): McpEnvField => ({ ...(declared.get(s.name)?.find((f) => f.name === v) ?? { name: v, secret: false }), required: false })),
+  }));
 }
 
 async function json<T extends z.ZodTypeAny>(c: Context, schema: T): Promise<z.infer<T>> {
@@ -126,7 +149,32 @@ export const hermesAdmin = new Hono<AppEnv>()
   })
 
   /** The instance's MCP servers, and the ones this agent can use. */
-  .get("/agents/:id/mcp", async (c) => c.json(await agentMcpServers(await profileOf(c.req.param("id")))))
+  .get("/agents/:id/mcp", async (c) => {
+    const agentId = c.req.param("id");
+    const [servers, own] = await Promise.all([profileOf(agentId).then(agentMcpServers), ownVariables(agentId)]);
+    return c.json(await withEnvFields(servers.map((s) => ({ ...s, ownVariables: (own.get(s.name) ?? []).filter((v) => s.variables.includes(v)) }))));
+  })
+
+  /** Values of the agent's own for a local connector (its mailbox, its account): tested, then the server is on for it. */
+  .put("/agents/:id/mcp/:server/env", async (c) => {
+    const { env: values } = await json(
+      c,
+      z.object({
+        // One line each: Hermes reads its .env line by line.
+        env: z.record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/), z.string().max(MCP_ENV_VALUE_MAX).refine((v) => !/[\r\n]/.test(v))).transform(envValues),
+      }),
+    );
+    await saveAgentConnectorValues(c.req.param("id"), name.parse(c.req.param("server")), values);
+    scheduleGatewayRestart();
+    return c.body(null, 204);
+  })
+
+  /** Back to the instance's values. */
+  .delete("/agents/:id/mcp/:server/env", async (c) => {
+    await clearAgentConnectorValues(c.req.param("id"), name.parse(c.req.param("server")));
+    scheduleGatewayRestart();
+    return c.body(null, 204);
+  })
 
   .put("/agents/:id/mcp/:server", async (c) => {
     const profile = await profileOf(c.req.param("id"));
@@ -291,6 +339,7 @@ export const hermesAdmin = new Hono<AppEnv>()
     const server = name.parse(c.req.param("server"));
     await dashboard(`/api/mcp/servers/${server}`, { method: "DELETE" });
     await clearType(server);
+    await forgetServerValues(server);
     return c.body(null, 204);
   })
 

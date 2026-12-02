@@ -661,6 +661,26 @@ export const mcpServer = pgTable(
 );
 
 /**
+ * A bot's own value for one variable of a local connector the instance shares (its own account),
+ * in place of the instance's: kept here whatever the engine, sealed (sealed.ts), and handed to
+ * each engine as it runs the connector (connector-values.ts).
+ */
+export const agentConnectorValue = pgTable(
+  "agent_connector_value",
+  {
+    agentId: text("agent_id")
+      .notNull()
+      .references(() => agent.id, { onDelete: "cascade" }),
+    /** The connector's name on the instance. */
+    server: text("server").notNull(),
+    variable: text("variable").notNull(),
+    secret: text("secret").notNull(),
+    ...timestamps,
+  },
+  (t) => [primaryKey({ columns: [t.agentId, t.server, t.variable] })],
+);
+
+/**
  * Integration type of an MCP server (mail, calendar…), whatever its source:
  * catalog, registry, custom or requested by a bot. Keyed by the Hermes server
  * name, since catalog and registry servers have no `mcp_server` row.

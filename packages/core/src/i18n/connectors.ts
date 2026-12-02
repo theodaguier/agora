@@ -1,6 +1,6 @@
 import { defineMessages } from "./define";
 
-/** Reconfiguring an installed MCP connector (Marketplace › Installed): web and mobile. */
+/** Reconfiguring an installed MCP connector (Marketplace › Installed), and a bot's own credentials for one: web and mobile. */
 export const connectors = defineMessages({
   en: {
     reconfigure: "Reconfigure",
@@ -15,6 +15,17 @@ export const connectors = defineMessages({
     secretsNote: "Sent straight to Hermes: the app's database never keeps them.",
     authorize: "Authorize",
     reconfigured: (name: string) => `“${name}” reconfigured.`,
+    credentials: "Credentials",
+    credentialsName: (name: string, bot: string) => `${name} credentials for ${bot}`,
+    credentialsIntro: "Values of this bot's own, in place of the instance's. The connector is tested with them, then turned on for this bot.",
+    credentialsNote: "Encrypted in the app's database, and given to the bot's engine when it uses the connector.",
+    credentialsKeep: "A field left empty keeps this bot's value, or the instance's if it has none.",
+    ownValue: "This bot's value",
+    instanceValue: "The instance's value",
+    ownCredentials: "Credentials of its own",
+    useInstance: "Use the instance's",
+    useInstanceTitle: (name: string) => `Go back to the instance's credentials for ${name}?`,
+    useInstanceBody: "This bot's own values are deleted. It uses the instance's from the next message.",
   },
   fr: {
     reconfigure: "Reconfigurer",
@@ -29,5 +40,16 @@ export const connectors = defineMessages({
     secretsNote: "Transmis directement à Hermes : la base de l'app ne les conserve jamais.",
     authorize: "Autoriser",
     reconfigured: (name: string) => `« ${name} » reconfiguré.`,
+    credentials: "Identifiants",
+    credentialsName: (name: string, bot: string) => `Identifiants ${name} de ${bot}`,
+    credentialsIntro: "Valeurs propres à ce bot, à la place de celles de l'instance. Le connecteur est testé avec elles, puis activé pour ce bot.",
+    credentialsNote: "Chiffrées dans la base de l'app, et transmises au moteur du bot quand il utilise le connecteur.",
+    credentialsKeep: "Un champ laissé vide garde la valeur de ce bot, ou celle de l'instance s'il n'en a pas.",
+    ownValue: "Valeur de ce bot",
+    instanceValue: "Valeur de l'instance",
+    ownCredentials: "Identifiants propres",
+    useInstance: "Reprendre ceux de l'instance",
+    useInstanceTitle: (name: string) => `Reprendre les identifiants de l'instance pour ${name} ?`,
+    useInstanceBody: "Les valeurs propres à ce bot sont supprimées. Il utilise celles de l'instance dès le message suivant.",
   },
 });

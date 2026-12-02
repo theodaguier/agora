@@ -19,7 +19,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { db, schema } from "./db";
 import { env } from "./env";
-import { dashboard, HermesError } from "./hermes-admin";
+import { dashboard, HermesError, OWN_ENV_PREFIX } from "./hermes-admin";
 import { isDefaultProfile } from "./hermes";
 import { defineMessages, tr } from "./i18n";
 
@@ -50,8 +50,11 @@ const messages = defineMessages({
 
 export const KEY = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
 
-/** Per-profile API server settings, written by the app when it creates a profile. */
-export const isManaged = (key: string) => /^API_SERVER_/.test(key);
+/**
+ * Written by the app: a profile's API server settings, and an agent's own connector values (set on
+ * the agent's page, hermes-admin.ts ownEnvVar).
+ */
+export const isManaged = (key: string) => /^API_SERVER_/.test(key) || key.startsWith(OWN_ENV_PREFIX);
 
 type EnvRow = {
   is_set: boolean;
@@ -281,7 +284,7 @@ export function parseEnv(text: string) {
 }
 
 /** Quotes a value only when a .env reader would otherwise misread it. */
-const quote = (v: string) => (/^[^\s"'#\\]*$/.test(v) ? v : `"${v.replace(/(["\\])/g, "\\$1")}"`);
+export const quote = (v: string) => (/^[^\s"'#\\]*$/.test(v) ? v : `"${v.replace(/(["\\])/g, "\\$1")}"`);
 
 /** The first of `keys` set in the instance .env, in clear, for the API's own use (never sent to a client). */
 export async function instanceSecret(...keys: string[]) {

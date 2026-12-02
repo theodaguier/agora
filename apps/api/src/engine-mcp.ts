@@ -5,6 +5,7 @@ import { env } from "./env";
 import { enabledMcpConfigs, type McpConfig } from "./hermes-admin";
 import { gatewayUrl, grantMcp } from "./mcp-gateway";
 import { parseEnv } from "./vault";
+import { ownValuesOfProfile, type OwnValues } from "./connector-values";
 
 /**
  * A bot's MCP connectors on the engines that aren't Hermes (Claude Code, Codex, Cursor).
@@ -49,8 +50,11 @@ const strings = (value: unknown) =>
     ? Object.fromEntries(Object.entries(value).filter((e): e is [string, string] => typeof e[1] === "string" || typeof e[1] === "number").map(([k, v]) => [k, String(v)]))
     : {};
 
-/** One Hermes declaration, its `${VAR}` resolved; null when it declares no server or a variable is missing. */
-export function toEngineServer(name: string, cfg: McpConfig, vars: Map<string, string>): EngineMcpServer | null {
+/**
+ * One Hermes declaration, its `${VAR}` resolved; null when it declares no server or a variable is missing.
+ * `own`: the bot's own values for a local server's variables (connector-values.ts), in place of the instance's.
+ */
+export function toEngineServer(name: string, cfg: McpConfig, vars: Map<string, string>, own: Record<string, string> = {}): EngineMcpServer | null {
   const missing = new Set<string>();
   const resolve = (s: string) =>
     s.replace(VAR, (_, key: string) => {
@@ -72,7 +76,10 @@ export function toEngineServer(name: string, cfg: McpConfig, vars: Map<string, s
       ...filter,
     };
   } else if (typeof cfg.command === "string") {
-    server = { name, command: resolve(cfg.command), args: (names(cfg.args) ?? []).map(resolve), env: resolveAll(strings(cfg.env)), ...filter };
+    const declared = strings(cfg.env);
+    const mine = Object.fromEntries(Object.entries(own).filter(([v]) => v in declared));
+    const shared = Object.fromEntries(Object.entries(declared).filter(([v]) => !(v in mine)));
+    server = { name, command: resolve(cfg.command), args: (names(cfg.args) ?? []).map(resolve), env: { ...resolveAll(shared), ...mine }, ...filter };
   } else {
     return null;
   }
@@ -83,19 +90,19 @@ export function toEngineServer(name: string, cfg: McpConfig, vars: Map<string, s
   return server;
 }
 
-/** The servers enabled for the agent, as its gateway runs them. */
-export async function engineMcp(profile: string): Promise<EngineMcp> {
-  const { servers, envFiles } = await enabledMcpConfigs(profile);
+/** The servers enabled for the agent, as its gateway runs them, with the bot's own values (read from Agora when not given). */
+export async function engineMcp(profile: string, own?: OwnValues): Promise<EngineMcp> {
+  const [{ servers, envFiles }, values] = await Promise.all([enabledMcpConfigs(profile), own ?? ownValuesOfProfile(profile)]);
   const vars = new Map<string, string>();
   for (const file of envFiles) {
     for (const e of parseEnv(await readFile(file, "utf8").catch(() => "")).entries) vars.set(e.key, e.value);
   }
-  return { profile, servers: servers.map(([name, cfg]) => toEngineServer(name, cfg, vars)).filter((s): s is EngineMcpServer => !!s) };
+  return { profile, servers: servers.map(([name, cfg]) => toEngineServer(name, cfg, vars, values.get(name))).filter((s): s is EngineMcpServer => !!s) };
 }
 
 /** Same as engineMcp, but a broken Hermes config only costs the connectors, never the turn. */
-export const engineMcpOrNone = (profile: string) =>
-  engineMcp(profile).catch((err) => {
+export const engineMcpOrNone = (profile: string, own?: OwnValues) =>
+  engineMcp(profile, own).catch((err) => {
     console.error(`engine mcp: ${profile}`, err);
     return noMcp(profile);
   });
@@ -104,8 +111,8 @@ export const engineMcpOrNone = (profile: string) =>
  * The connectors of several bots at once (a code session inherits its team's): each profile's enabled
  * servers, merged by name, the first profile's declaration winning. Each keeps the profile it comes from.
  */
-export async function teamMcp(profiles: string[]): Promise<EngineMcp> {
-  const all = await Promise.all(profiles.map((p) => engineMcpOrNone(p)));
+export async function teamMcp(profiles: string[], own?: (profile: string) => OwnValues): Promise<EngineMcp> {
+  const all = await Promise.all(profiles.map((p) => engineMcpOrNone(p, own?.(p))));
   const servers = new Map<string, EngineMcpServer>();
   for (const mcp of all) for (const s of mcp.servers) if (!servers.has(s.name)) servers.set(s.name, { ...s, profile: mcp.profile });
   return { profile: profiles[0] ?? "default", servers: [...servers.values()] };
