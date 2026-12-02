@@ -5,6 +5,7 @@ import { SSH_NAME, type SshHostDto, type SshLogEntry, type SshProbe, type SshTes
 import { and, desc, eq, inArray, isNotNull } from "drizzle-orm";
 import { z } from "zod";
 import { db, schema } from "./db";
+import { browserExitHostId } from "./browser-settings";
 import { childEnv } from "./harden";
 import { seal, unseal } from "./sealed";
 
@@ -237,11 +238,50 @@ export async function sweepSshLeftovers() {
 
 const ensureNewline = (s: string) => (s.endsWith("\n") ? s : `${s}\n`);
 
+/* ---------- a tunnel through a machine ---------- */
+
+export type SshTunnel = { exited: Promise<number>; close: () => Promise<void> };
+
+/**
+ * A SOCKS proxy on 127.0.0.1:`port` whose connections leave from the machine (`ssh -N -D`), with its
+ * pinned host key; resolves once the port listens, throws when ssh gave up first. Logged in ssh_log.
+ */
+export async function openTunnel(h: HostRow, port: number, purpose: string): Promise<SshTunnel> {
+  if (!h.hostKeys) throw new SshError(`${h.name} was never tested: its host key isn't pinned.`, 409);
+  const access = await openSsh([h]);
+  const proc = Bun.spawn(
+    [bin("ssh"), "-F", access.config, "-N", "-D", `127.0.0.1:${port}`, "-o", "BatchMode=yes", "-o", "ExitOnForwardFailure=yes", "-o", "ConnectTimeout=15", "-o", "ServerAliveCountMax=3", "--", h.name],
+    { env: access.env(childEnv()), stdin: "ignore", stdout: "ignore", stderr: "pipe" },
+  );
+  const exited = proc.exited.finally(() => access.dispose());
+  const close = async () => {
+    proc.kill();
+    await exited.catch(() => {});
+  };
+  const until = Date.now() + 20_000;
+  while (Date.now() < until) {
+    if (proc.exitCode !== null) {
+      const stderr = await new Response(proc.stderr).text().catch(() => "");
+      await exited.catch(() => {});
+      throw new SshError(explain({ code: proc.exitCode, stdout: "", stderr, timedOut: false }));
+    }
+    const open = await Bun.connect({ hostname: "127.0.0.1", port, socket: { data() {}, open(s) { s.end(); } } }).then(() => true, () => false);
+    if (open) {
+      await log([h], { agentId: null, userId: null, conversationId: null }, purpose, null).catch((err) => console.error("ssh: log", err));
+      return { exited, close };
+    }
+    await Bun.sleep(200);
+  }
+  await close();
+  throw new SshError("The tunnel did not open in time.");
+}
+
 /* ---------- who may use what ---------- */
 
-/** The machines a bot may reach (tested ones only: their host key is pinned). */
+/** The machines a bot may reach (tested ones only: their host key is pinned; not the browsers' exit, whose key may open a tunnel only). */
 export async function hostsFor(agentId: string | null): Promise<HostRow[]> {
-  const rows = await db.select().from(sshHost).where(isNotNull(sshHost.hostKeys)).orderBy(sshHost.name);
+  const exit = await browserExitHostId().catch(() => null);
+  const rows = (await db.select().from(sshHost).where(isNotNull(sshHost.hostKeys)).orderBy(sshHost.name)).filter((h) => h.id !== exit);
   return agentId ? rows.filter((h) => !h.excludedAgentIds.includes(agentId)) : rows;
 }
 
@@ -341,7 +381,7 @@ export async function addHostForAgent(actor: Actor, input: { name?: unknown; hos
 /** An agent tests a machine it may use, tested or not; a first success pins its host key. */
 export async function testHostForAgent(actor: Actor, name: string): Promise<{ result: SshTestResult; host: HostRow | null }> {
   const [h] = await db.select().from(sshHost).where(eq(sshHost.name, name));
-  if (!h || (actor.agentId && h.excludedAgentIds.includes(actor.agentId))) throw new SshError(`No machine named "${name}" for this bot.`, 404);
+  if (!h || h.id === (await browserExitHostId().catch(() => null)) || (actor.agentId && h.excludedAgentIds.includes(actor.agentId))) throw new SshError(`No machine named "${name}" for this bot.`, 404);
   const result = await testHost(h.id);
   const [fresh] = result.ok ? await db.select().from(sshHost).where(eq(sshHost.id, h.id)) : [];
   return { result, host: fresh ?? null };

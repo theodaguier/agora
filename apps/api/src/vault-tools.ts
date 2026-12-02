@@ -46,7 +46,7 @@ export const VAULT_TOOLS = [
   {
     name: VAULT_ASK,
     description:
-      "Un site demande de se connecter et vault_search ne trouve aucun identifiant pour lui : la personne reçoit une carte dans la conversation avec ta raison, y saisit son identifiant et son mot de passe, qui sont enregistrés dans son coffre-fort. L'outil attend sa réponse (5 minutes au plus) et les rend.",
+      "Tu dois te connecter à un site et vault_search ne trouve aucun identifiant pour lui (inutile d'attendre sa page de connexion) : la personne reçoit une carte dans la conversation avec ta raison, y saisit son identifiant et son mot de passe, qui sont enregistrés dans son coffre-fort. L'outil attend sa réponse (5 minutes au plus) et les rend.",
     inputSchema: {
       type: "object",
       properties: {
@@ -64,7 +64,8 @@ export const vaultNote = (tool: (name: string) => string, onBehalf?: string) =>
   [
     `Tu peux lire le coffre-fort de la personne qui ${onBehalf ? `t'a confié cette session, pour le compte de ${onBehalf}` : "te parle"} : cherche un identifiant ou des coordonnées avec ${tool(VAULT_SEARCH)}.`,
     `Le mot de passe d'un identifiant passe toujours par ${tool(VAULT_LOGIN)}, avec la raison : la personne reçoit une carte dans la conversation et doit l'autoriser, l'outil attend sa réponse.`,
-    `Un site demande de se connecter et aucun identifiant n'existe pour lui : ${tool(VAULT_ASK)}, avec l'adresse du site et la raison. La personne le saisit sur une carte dans la conversation, il est enregistré dans son coffre-fort et l'outil te le rend. Ne lui demande jamais un mot de passe dans la conversation.`,
+    `On te demande de te connecter à un site, ou un site le demande, et aucun identifiant n'existe pour lui : ${tool(VAULT_ASK)} tout de suite, avec l'adresse du site et la raison, sans attendre que sa page de connexion s'affiche ni conclure que tu ne peux pas.`,
+    `La personne le saisit sur une carte dans la conversation, il est enregistré dans son coffre-fort et l'outil te le rend. Ne lui demande jamais un mot de passe dans la conversation.`,
     "Ne recopie jamais un mot de passe dans un fichier, un commit, un log ou ta réponse : saisis-le là où il sert, puis oublie-le. Le numéro et le code d'une carte de paiement ne te sont jamais donnés.",
   ].join(" ");
 
@@ -114,12 +115,12 @@ export async function vaultToolCall(
         }
         if (answer.status === "denied")
           return name === VAULT_ASK
-            ? "La personne n'a pas donné d'identifiant pour ce site. Continue sans, ou demande-lui comment faire."
-            : "La personne a refusé l'accès à cet identifiant. Continue sans, ou demande-lui comment faire.";
+            ? "La personne a refusé la carte (bouton Refuser) : elle ne veut pas donner d'identifiant pour ce site. Ne le redemande pas, ne lui propose pas de le saisir et ne liste pas d'autres pistes : dis-lui en une phrase que tu ne te connectes pas sans, puis arrête-toi."
+            : "La personne a refusé l'accès à cet identifiant (bouton Refuser). Ne le redemande pas et ne liste pas d'autres pistes : dis-lui en une phrase que tu ne te connectes pas sans, puis arrête-toi.";
         if (answer.status !== "pending") break;
         await Bun.sleep(POLL_MS);
       }
-      return "La demande a expiré sans réponse. Continue sans cet identifiant, ou redemande-le si c'est indispensable.";
+      return "La carte a expiré sans réponse (5 minutes). Dis-le en une phrase : la personne peut te le redemander quand elle est là.";
     } finally {
       opts.waiting?.(request.id, false);
     }

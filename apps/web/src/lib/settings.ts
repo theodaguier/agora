@@ -2,7 +2,7 @@ import { useEffect, useSyncExternalStore } from "react";
 import { toast } from "sonner";
 import { defineMessages, useT } from "@/i18n";
 
-export type SettingsTab = "general" | "security" | "availability" | "safe" | "appearance" | "mobile" | "organization" | "users" | "agents" | "access" | "vault" | "integrations" | "models" | "memory" | "machines" | "digest" | "usage" | "status" | "server" | "updates";
+export type SettingsTab = "general" | "security" | "availability" | "safe" | "appearance" | "mobile" | "organization" | "users" | "agents" | "access" | "vault" | "integrations" | "models" | "memory" | "machines" | "browser" | "digest" | "usage" | "status" | "server" | "updates";
 
 /** Open tab of the Paramètres dialog, or null when closed. Shared between the user menu and the composer. */
 let current: SettingsTab | null = null;

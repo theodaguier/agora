@@ -1,6 +1,7 @@
 import { mkdir, readdir, readFile, stat, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { SCREEN_DEVICES, type ScreenViewport } from "@agora/core";
+import { browserProxy } from "./browser-exit";
 import { env } from "./env";
 import { installHermesPlugin, restartGateway } from "./hermes-admin";
 
@@ -453,8 +454,10 @@ export async function conversationBrowser(conversationId: string): Promise<strin
       const bin = await launcher();
       const screen = await screenEnv(conversationId, "screen");
       if (!bin || !screen.AGORA_SCREEN) return null;
+      // Its way out (Settings › Browser): straight, or the tunnel through the chosen machine.
+      const proxy = await browserProxy().catch((err) => (console.error("screen: browser exit", err), null));
       const proc = Bun.spawn(["sh", bin], {
-        env: { ...process.env, ...screen, ...(env.CHROMIUM_PATH && { CHROMIUM_PATH: env.CHROMIUM_PATH }) },
+        env: { ...process.env, ...screen, AGORA_BROWSER_PROXY: proxy ?? "", ...(env.CHROMIUM_PATH && { CHROMIUM_PATH: env.CHROMIUM_PATH }) },
         stdout: "pipe",
         stderr: "ignore",
       });

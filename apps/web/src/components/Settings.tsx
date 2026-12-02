@@ -13,6 +13,7 @@ import {
   LayersIcon,
   LockIcon,
   MonitorIcon,
+  GlobeIcon,
   PaletteIcon,
   BrainIcon,
   PlugIcon,
@@ -41,6 +42,7 @@ import { Status } from "@/components/admin/Status";
 import { Updates } from "@/components/admin/Updates";
 import { Users } from "@/components/admin/Users";
 import { Machines } from "@/components/admin/Machines";
+import { BrowserSettings } from "@/components/admin/BrowserSettings";
 import { Safe } from "@/components/safe/Safe";
 import { Appearance } from "@/components/Appearance";
 import { MobileApp } from "@/components/MobileApp";
@@ -102,6 +104,7 @@ const tabs: { id: SettingsTab; icon: IconComponent; group: Group; admin?: true }
   { id: "status", icon: CheckCircleIcon, group: "instance", admin: true },
   { id: "server", icon: ServerIcon, group: "instance", admin: true },
   { id: "machines", icon: MonitorIcon, group: "instance", admin: true },
+  { id: "browser", icon: GlobeIcon, group: "instance", admin: true },
   { id: "updates", icon: RefreshIcon, group: "instance", admin: true },
 ];
 
@@ -130,6 +133,7 @@ const messages = defineMessages({
       status: "Status",
       server: "Server",
       machines: "SSH machines",
+      browser: "Browser",
       updates: "Updates",
     } as Record<SettingsTab, string>,
     profile: "Profile",
@@ -177,6 +181,7 @@ const messages = defineMessages({
       status: "Statut",
       server: "Serveur",
       machines: "Machines SSH",
+      browser: "Navigateur",
       updates: "Mises à jour",
     },
     profile: "Profil",
@@ -479,6 +484,9 @@ function SettingsContent({ tab }: { tab: SettingsTab }) {
       break;
     case "digest":
       page = <DigestSettings />;
+      break;
+    case "browser":
+      page = <BrowserSettings />;
       break;
   }
   return (
