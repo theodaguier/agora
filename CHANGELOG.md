@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.99.0 — 2026-12-02
+
+### Features
+- **agents**: master agent, shaped figures with faces and moods, v3 agent settings (#221)
+
 ## v0.98.0 — 2026-12-02
 
 ### Features
