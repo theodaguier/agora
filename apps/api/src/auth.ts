@@ -1,12 +1,36 @@
-import { betterAuth } from "better-auth";
+import { betterAuth, type BetterAuthPlugin } from "better-auth";
+import { APIError, createAuthEndpoint } from "better-auth/api";
+import { setSessionCookie } from "better-auth/cookies";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { admin } from "better-auth/plugins/admin";
 import { bearer } from "better-auth/plugins/bearer";
 import { twoFactor } from "better-auth/plugins/two-factor";
+import { z } from "zod";
+import { appLinkAllowed, readAppLinkToken } from "./app-links";
 import { db, schema } from "./db";
 import { env } from "./env";
 import { mailEnabled, passwordResetMail, sendMail } from "./mail";
 import { getOrg, userLocale } from "./org";
+
+/**
+ * A signed link to the app sent to someone's iMessage (app-links.ts): the page /o/<token> posts it here
+ * as it loads, which opens a session in that browser and says where to go.
+ */
+const appLinks = {
+  id: "app-link",
+  endpoints: {
+    openAppLink: createAuthEndpoint("/app-link", { method: "POST", body: z.object({ token: z.string().max(2000) }) }, async (ctx) => {
+      const link = readAppLinkToken(ctx.body.token);
+      if (!link || !(await appLinkAllowed(link))) throw new APIError("BAD_REQUEST", { message: "Invalid or expired link", code: "INVALID_TOKEN" });
+      const user = await ctx.context.internalAdapter.findUserById(link.userId);
+      if (!user || (user as { banned?: boolean | null }).banned) throw new APIError("FORBIDDEN", { message: "This account can't sign in", code: "FORBIDDEN" });
+      const session = await ctx.context.internalAdapter.createSession(user.id);
+      if (!session) throw new APIError("INTERNAL_SERVER_ERROR", { message: "No session", code: "NO_SESSION" });
+      await setSessionCookie(ctx, { session, user });
+      return ctx.json({ path: link.path });
+    }),
+  },
+} satisfies BetterAuthPlugin;
 
 export const auth = betterAuth({
   appName: "Agora",
@@ -51,7 +75,8 @@ export const auth = betterAuth({
   // bearer: the mobile app sends its session token as `Authorization: Bearer …` (routes/mobile.ts).
   // twoFactor: TOTP (authenticator app) + backup codes, turned on by each person from their profile.
   // The issuer shown in the authenticator is sent by the web app (organization name); "Agora" otherwise.
-  plugins: [admin({ defaultRole: "user", adminRoles: ["admin"] }), bearer(), twoFactor({ issuer: "Agora" })],
+  // appLinks: the signed links of iMessage replies open a session (app-links.ts).
+  plugins: [admin({ defaultRole: "user", adminRoles: ["admin"] }), bearer(), twoFactor({ issuer: "Agora" }), appLinks],
 });
 
 export type SessionUser = typeof auth.$Infer.Session.user;

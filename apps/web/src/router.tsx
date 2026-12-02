@@ -12,6 +12,7 @@ const ForgotPassword = lazyRouteComponent(() => import("./screens/ForgotPassword
 const Invite = lazyRouteComponent(() => import("./screens/Invite"), "Invite");
 const ResetPassword = lazyRouteComponent(() => import("./screens/ResetPassword"), "ResetPassword");
 const IMessageInvite = lazyRouteComponent(() => import("./screens/IMessageInvite"), "IMessageInvite");
+const AppLink = lazyRouteComponent(() => import("./screens/AppLink"), "AppLink");
 const NewChat = lazyRouteComponent(() => import("./screens/NewChat"), "NewChat");
 const Conversation = lazyRouteComponent(() => import("./screens/Conversation"), "Conversation");
 const CodeSessionRoute = lazyRouteComponent(() => import("./screens/ConversationTabs"), "CodeSessionRoute");
@@ -85,6 +86,8 @@ const forgotPasswordRoute = createRoute({ getParentRoute: () => rootRoute, path:
 const resetPasswordRoute = createRoute({ getParentRoute: () => rootRoute, path: "/reset-password/$token", component: ResetPassword });
 /** iMessage link sent by an admin: public, the address and code ride in the fragment (API imessageShareLink). */
 const imessageInviteRoute = createRoute({ getParentRoute: () => rootRoute, path: "/imessage", component: IMessageInvite });
+/** A link to the app in an iMessage reply: public, the signed token opens a session as it loads (API app-links.ts). */
+const appLinkRoute = createRoute({ getParentRoute: () => rootRoute, path: "/o/$token", component: AppLink });
 
 /** Two-step verification required by the organization and not yet on for this account. */
 const twoFactorRoute = createRoute({
@@ -164,7 +167,7 @@ const memoryRoute = createRoute({
   },
   component: MemoryWindow,
 });
-const routeTree = rootRoute.addChildren([loginRoute, setupRoute, twoFactorRoute, inviteRoute, forgotPasswordRoute, resetPasswordRoute, imessageInviteRoute, memoryRoute, appRoute.addChildren([homeRoute, newChatRoute, tasksRoute, sessionsRoute, artifactsRoute, artifactRoute, inboxRoute, discussionsRoute, agentsRoute, projectRoute, conversationRoute, screenRoute, codeSessionRoute, previewRoute, agentRoute])]);
+const routeTree = rootRoute.addChildren([loginRoute, setupRoute, twoFactorRoute, inviteRoute, forgotPasswordRoute, resetPasswordRoute, imessageInviteRoute, appLinkRoute, memoryRoute, appRoute.addChildren([homeRoute, newChatRoute, tasksRoute, sessionsRoute, artifactsRoute, artifactRoute, inboxRoute, discussionsRoute, agentsRoute, projectRoute, conversationRoute, screenRoute, codeSessionRoute, previewRoute, agentRoute])]);
 
 export const router = createRouter({ routeTree, defaultPendingComponent: RoutePending, defaultErrorComponent: RouteError, defaultNotFoundComponent: RouteNotFound });
 
