@@ -6,13 +6,17 @@ import { FormLabel } from "@/components/FormLabel";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardFooter } from "@/components/ui/card";
 import { IdentityHeader, SettingsPage } from "@/components/settings/parts";
-import { Field, FieldContent, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { Field, FieldDescription, FieldGroup } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { Switch } from "@/components/ui/switch";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { BuildingIcon, LockIcon, UsersIcon } from "@/components/icons";
+import { PersonAvatar } from "@/components/ConversationAvatar";
+import { PeoplePicker } from "@/components/NewProjectDialog";
+import { useRouteContext } from "@tanstack/react-router";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
 import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/lib/api";
-import { vaultSecretQuery } from "@/lib/queries";
+import { usersQuery, vaultSecretQuery } from "@/lib/queries";
 import { defineMessages, useT } from "@/i18n";
 import { common } from "@agora/core/i18n";
 import { generatePassword, ItemLogo, safeMessages } from "./shared";
@@ -30,8 +34,13 @@ const messages = defineMessages({
     numberInvalid: "Between 12 and 19 digits.",
     cvcInvalid: "3 or 4 digits.",
     added: "Added to the vault.",
-    share: "Share with the organization",
-    shareHint: "Your colleagues and their bots can use it, never seeing its secrets.",
+    share: "Sharing",
+    shareModes: { private: "Only me", people: "Some colleagues", org: "The whole organization" } as Record<ShareMode, string>,
+    shareHint: "They and their bots can use it, never seeing its secrets.",
+    privateHint: "Only you and your bots.",
+    colleagues: "Colleagues",
+    colleaguesPlaceholder: "Add colleagues",
+    nobody: "Nobody else to add.",
   },
   fr: {
     show: "Afficher",
@@ -45,12 +54,21 @@ const messages = defineMessages({
     numberInvalid: "Entre 12 et 19 chiffres.",
     cvcInvalid: "3 ou 4 chiffres.",
     added: "Ajouté au coffre.",
-    share: "Partager avec l'organisation",
-    shareHint: "Tes collègues et leurs bots peuvent s'en servir, sans jamais voir ses secrets.",
+    share: "Partage",
+    shareModes: { private: "Moi seulement", people: "Des collègues", org: "Toute l'organisation" },
+    shareHint: "Eux et leurs bots peuvent s'en servir, sans jamais voir ses secrets.",
+    privateHint: "Toi et tes bots seulement.",
+    colleagues: "Collègues",
+    colleaguesPlaceholder: "Ajouter des collègues",
+    nobody: "Personne d'autre à ajouter.",
   },
 });
 
 type Values = Record<string, string>;
+
+/** Who an item is shared with: nobody, chosen colleagues, or the whole organization. */
+type ShareMode = "private" | "people" | "org";
+const SHARE_ICONS: Record<ShareMode, typeof LockIcon> = { private: LockIcon, people: UsersIcon, org: BuildingIcon };
 
 const EXPIRY = /^(0[1-9]|1[0-2])\/\d{2}$/;
 
@@ -89,7 +107,11 @@ export function ItemForm({
   // null: the notes as stored, untouched.
   const [notes, setNotes] = useState<string | null>(item ? null : "");
   const [shown, setShown] = useState(false);
-  const [shared, setShared] = useState(item?.shared ?? false);
+  const [mode, setMode] = useState<ShareMode>(item?.shared ? "org" : item?.sharedWith.length ? "people" : "private");
+  const [sharedWith, setSharedWith] = useState<string[]>(item?.sharedWith ?? []);
+  const { user } = useRouteContext({ from: "/app" });
+  const { data: people = [] } = useQuery(usersQuery);
+  const colleagues = people.filter((p) => p.id !== user.id);
   const [tried, setTried] = useState(false);
   const stored = useQuery({ ...vaultSecretQuery(vaultId, item?.id ?? ""), enabled: !!item });
   const set = (key: string) => (e: { target: { value: string } }) => setValues((v) => ({ ...v, [key]: e.target.value }));
@@ -100,7 +122,8 @@ export function ItemForm({
   const numberError = kind === "card" && v("number").trim() && (digits.length < 12 || digits.length > 19) ? t.numberInvalid : null;
   const cvcError = kind === "card" && v("cvc").trim() && !/^\d{3,4}$/.test(v("cvc").trim()) ? t.cvcInvalid : null;
   const titleMissing = !v("title").trim();
-  const valid = !titleMissing && !expiryError && !numberError && !cvcError;
+  const nobodyPicked = mode === "people" && !sharedWith.length;
+  const valid = !titleMissing && !expiryError && !numberError && !cvcError && !nobodyPicked;
 
   const save = useMutation({
     mutationFn: () => {
@@ -125,7 +148,8 @@ export function ItemForm({
         ...(kind === "login" && { website: v("website").trim() || null }),
         fields,
         secret: secret as VaultItemSecret,
-        shared,
+        shared: mode === "org",
+        sharedWith: mode === "people" ? sharedWith : [],
       };
       const base = `/vaults/${encodeURIComponent(vaultId)}/items`;
       return item
@@ -254,13 +278,51 @@ export function ItemForm({
                   onChange={(e) => setNotes(e.target.value)}
                 />
               </Field>
-              <Field orientation="horizontal">
-                <FieldContent>
-                  <FieldLabel htmlFor={id("shared")}>{t.share}</FieldLabel>
-                  <FieldDescription>{t.shareHint}</FieldDescription>
-                </FieldContent>
-                <Switch id={id("shared")} checked={shared} onCheckedChange={setShared} />
+              <Field>
+                <FormLabel htmlFor={id("shared")}>{t.share}</FormLabel>
+                <Select
+                  items={(Object.keys(SHARE_ICONS) as ShareMode[]).map((m) => ({ value: m, label: t.shareModes[m] }))}
+                  value={mode}
+                  onValueChange={(m) => m && setMode(m as ShareMode)}
+                >
+                  <SelectTrigger id={id("shared")} className="w-full">
+                    <SelectValue>
+                      {(m: ShareMode) => {
+                        const Icon = SHARE_ICONS[m];
+                        return (
+                          <>
+                            <Icon />
+                            {t.shareModes[m]}
+                          </>
+                        );
+                      }}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectContent alignItemWithTrigger={false} align="start">
+                    {(Object.keys(SHARE_ICONS) as ShareMode[]).map((m) => {
+                      const Icon = SHARE_ICONS[m];
+                      return (
+                        <SelectItem key={m} value={m}>
+                          <Icon />
+                          {t.shareModes[m]}
+                        </SelectItem>
+                      );
+                    })}
+                  </SelectContent>
+                </Select>
+                <FieldDescription>{mode === "private" ? t.privateHint : t.shareHint}</FieldDescription>
               </Field>
+              {mode === "people" && (
+                <PeoplePicker
+                  id={id("shared-with")}
+                  label={t.colleagues}
+                  placeholder={t.colleaguesPlaceholder}
+                  empty={t.nobody}
+                  items={colleagues.map((p) => ({ id: p.id, name: p.name, mark: <PersonAvatar person={p} className="size-4" /> }))}
+                  value={sharedWith}
+                  onChange={setSharedWith}
+                />
+              )}
               <ErrorText error={save.error} />
             </FieldGroup>
           </CardContent>

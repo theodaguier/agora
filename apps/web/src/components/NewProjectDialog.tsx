@@ -143,7 +143,7 @@ function NewProjectForm({ onDone }: { onDone: () => void }) {
 }
 
 /** Several bots or colleagues picked by name: shadcn's multiple combobox, each one a chip with its face. */
-function PeoplePicker({
+export function PeoplePicker({
   id,
   label,
   placeholder,

@@ -4,13 +4,13 @@ import type { VaultItem, VaultItemSecret } from "@agora/core";
 import { CopyIcon, ExternalLinkIcon } from "@/components/icons";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { IdentityHeader, SettingsCard, SettingsItem, SettingsPage } from "@/components/settings/parts";
+import { IdentityHeader, SettingsCard, SettingsItem, SettingsPage, SettingsSection } from "@/components/settings/parts";
 import { Item, ItemActions, ItemContent, ItemDescription, ItemTitle } from "@/components/ui/item";
 import { Skeleton } from "@/components/ui/skeleton";
 import { api } from "@/lib/api";
 import { confirmAction } from "@/lib/confirm";
 import { copyText, toastError } from "@/lib/feedback";
-import { vaultSecretQuery } from "@/lib/queries";
+import { usersQuery, vaultSecretQuery } from "@/lib/queries";
 import { defineMessages, useT } from "@/i18n";
 import { common } from "@agora/core/i18n";
 import { domainOf, hrefOf, ItemLogo, safeMessages } from "./shared";
@@ -31,6 +31,13 @@ const messages = defineMessages({
     shared: "Shared",
     sharedBy: (name: string) => `Shared by ${name}`,
     othersNote: (name: string) => `Your bots can use it for you. Only ${name} sees its secrets and can change it.`,
+    sharedWith: "Shared with",
+    organization: "The whole organization",
+    grants: "Used without asking",
+    grantsNote: "These bots use this login for you without a card, in your conversations and routines.",
+    revoke: "Take back",
+    revokeTitle: (bot: string) => `Take back ${bot}'s permission?`,
+    revokeText: "It will ask you again on a card before using this login. A routine that needs it stops running on its own.",
   },
   fr: {
     show: "Afficher",
@@ -47,6 +54,13 @@ const messages = defineMessages({
     shared: "Partagé",
     sharedBy: (name: string) => `Partagé par ${name}`,
     othersNote: (name: string) => `Tes bots peuvent s'en servir pour toi. Seul·e ${name} voit ses secrets et peut le modifier.`,
+    sharedWith: "Partagé avec",
+    organization: "Toute l'organisation",
+    grants: "Utilisé sans demander",
+    grantsNote: "Ces bots se servent de cet identifiant pour toi sans carte, dans tes conversations et tes routines.",
+    revoke: "Retirer",
+    revokeTitle: (bot: string) => `Retirer l'autorisation de ${bot} ?`,
+    revokeText: "Il te redemandera sur une carte avant d'utiliser cet identifiant. Une routine qui en a besoin ne tournera plus seule.",
   },
 });
 
@@ -73,6 +87,11 @@ export function ItemView({ vaultId, item, onEdit, onRemoved }: { vaultId: string
       onRemoved();
     },
   });
+  const revoke = useMutation({
+    mutationFn: (agentId: string) => api(`/vaults/items/${encodeURIComponent(item.id)}/grants/${encodeURIComponent(agentId)}`, { method: "DELETE" }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["vaults"] }),
+  });
+  const { data: people = [] } = useQuery({ ...usersQuery, enabled: item.sharedWith.length > 0 });
 
   const theirs = item.owner;
   const toggle = (key: SecretKey) =>
@@ -170,6 +189,9 @@ export function ItemView({ vaultId, item, onEdit, onRemoved }: { vaultId: string
     plainRow(s.field.company, f.company);
   }
   if (item.hasNotes) secretRow("notes", s.field.notes);
+  // Its owner sees with whom it is shared.
+  if (!theirs && (item.shared || item.sharedWith.length))
+    rows.push({ label: t.sharedWith, value: item.shared ? t.organization : item.sharedWith.map((id) => people.find((p) => p.id === id)?.name ?? "…").join(", ") });
 
   return (
     <SettingsPage>
@@ -177,7 +199,7 @@ export function ItemView({ vaultId, item, onEdit, onRemoved }: { vaultId: string
         media={<ItemLogo item={item} className="size-14 rounded-xl" />}
         name={item.title}
         line={theirs ? t.sharedBy(theirs.name) : s.kinds[item.kind]}
-        action={!theirs && item.shared ? <Badge variant="secondary">{t.shared}</Badge> : undefined}
+        action={!theirs && (item.shared || item.sharedWith.length > 0) ? <Badge variant="secondary">{t.shared}</Badge> : undefined}
       />
       {rows.length > 0 && (
         <SettingsCard>
@@ -192,6 +214,25 @@ export function ItemView({ vaultId, item, onEdit, onRemoved }: { vaultId: string
           ))}
         </SettingsCard>
       )}
+      {item.grants.length > 0 && (
+        <SettingsSection title={t.grants}>
+          <SettingsCard>
+            {item.grants.map((g) => (
+              <SettingsItem key={g.agentId} label={g.agentName}>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={revoke.isPending}
+                  onClick={async () => (await confirmAction({ title: t.revokeTitle(g.agentName), description: t.revokeText, action: t.revoke })) && revoke.mutate(g.agentId)}
+                >
+                  {t.revoke}
+                </Button>
+              </SettingsItem>
+            ))}
+          </SettingsCard>
+          <p className="px-1 text-xs text-muted-foreground">{t.grantsNote}</p>
+        </SettingsSection>
+      )}
       {theirs ? (
         <p className="px-1 text-xs text-muted-foreground">{t.othersNote(theirs.name)}</p>
       ) : (
@@ -203,7 +244,7 @@ export function ItemView({ vaultId, item, onEdit, onRemoved }: { vaultId: string
               tone="destructive"
               disabled={remove.isPending}
               onClick={async () =>
-                (await confirmAction({ title: t.removeTitle(item.title), description: item.shared ? t.removeSharedText : t.removeText, action: c.remove })) && remove.mutate()
+                (await confirmAction({ title: t.removeTitle(item.title), description: item.shared || item.sharedWith.length ? t.removeSharedText : t.removeText, action: c.remove })) && remove.mutate()
               }
             />
           </SettingsCard>

@@ -1,8 +1,9 @@
 /**
  * Coffre-fort: logins, payment cards and contact details kept for people and their bots.
- * Each person has one vault, read by all their bots but those they exclude. An item marked `shared`
- * is usable by the whole organization (people and bots), its secrets staying visible to its owner only.
- * Bots never see a card's number or security code, and use a login's password only once the person agrees.
+ * Each person has one vault, read by all their bots but those they exclude. An item is shared with the
+ * whole organization (`shared`) or with chosen colleagues (`sharedWith`), people and their bots, its
+ * secrets staying visible to its owner only. Bots never see a card's number or security code, and use a
+ * login's password only once the person agrees (each time, or once and for all for that bot).
  */
 export type VaultKind = "personal";
 export type VaultItemKind = "login" | "card" | "contact";
@@ -29,6 +30,10 @@ export type VaultItem = {
   hasNotes: boolean;
   /** Usable by the whole organization; its secrets stay its owner's. */
   shared: boolean;
+  /** Usable by these colleagues only (ids; empty when `shared` or private). Only its owner sees it. */
+  sharedWith: string[];
+  /** Bots the viewer lets use this login without asking (their own standing permissions). */
+  grants: { agentId: string; agentName: string }[];
   /** Someone else's shared item: who owns it (absent for the viewer's own items). */
   owner?: { id: string; name: string };
   updatedAt: string;
@@ -43,6 +48,7 @@ export type VaultItemInput = {
   fields: Record<string, string>;
   secret: VaultItemSecret;
   shared?: boolean;
+  sharedWith?: string[];
 };
 
 export type VaultRequestStatus = "pending" | "approved" | "denied" | "expired";
