@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.100.0 — 2026-12-02
+
+### Features
+- **brand**: new app icon, a monochrome glass orb with two eyes (#222)
+
 ## v0.99.0 — 2026-12-02
 
 ### Features
