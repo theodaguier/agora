@@ -18,9 +18,24 @@ export function BlockCard({ className, ...props }: ComponentProps<typeof Card>) 
  * A block's header on one line, as Linear's: what it is (its icon, its title), where it comes from in
  * grey beside it, its state or its count on the right; a hairline under it.
  */
-export function BlockHeader({ icon, title, description, action, titleClassName }: { icon?: ReactNode; title: ReactNode; description?: ReactNode; action?: ReactNode; titleClassName?: string }) {
+export function BlockHeader({
+  icon,
+  title,
+  description,
+  action,
+  titleClassName,
+  divider = true,
+}: {
+  icon?: ReactNode;
+  title: ReactNode;
+  description?: ReactNode;
+  action?: ReactNode;
+  titleClassName?: string;
+  /** False when the header is the whole card: no hairline over an empty space. */
+  divider?: boolean;
+}) {
   return (
-    <CardHeader className="border-b">
+    <CardHeader className={cn(divider && "border-b")}>
       <div className="flex min-w-0 items-center gap-2 text-ui">
         {icon && <span className="flex shrink-0 text-muted-foreground [&_svg]:size-4">{icon}</span>}
         <CardTitle className={cn("min-w-0 text-ui font-medium", titleClassName)}>{title}</CardTitle>

@@ -37,6 +37,7 @@ const messages = defineMessages({
     paused: "Paused",
     failed: "Action failed.",
     on: (host: string) => `On ${host}`,
+    onBlank: "On a blank page",
     show: "Show",
     takeControl: "Take control",
     connectors: "Connectors",
@@ -54,6 +55,7 @@ const messages = defineMessages({
     paused: "En pause",
     failed: "Action impossible.",
     on: (host: string) => `Sur ${host}`,
+    onBlank: "Sur une page vide",
     show: "Afficher",
     takeControl: "Prendre la main",
     connectors: "Connecteurs",
@@ -176,7 +178,7 @@ function AgentComputer({ conversationId, agent, waking }: { conversationId: stri
           {frame?.url && (
             <p className="flex min-w-0 items-center gap-1.5 text-sm text-muted-foreground">
               <SiteIcon url={frame.url} />
-              <span className="truncate">{t.on(hostOf(frame.url))}</span>
+              <span className="truncate">{hostOf(frame.url) ? t.on(hostOf(frame.url)) : t.onBlank}</span>
             </p>
           )}
         </div>

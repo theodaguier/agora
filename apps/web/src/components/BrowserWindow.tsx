@@ -14,18 +14,22 @@ const messages = defineMessages({
     takeControl: "Take control",
     done: "Done",
     finished: "Finished",
+    closed: "Window closed",
+    blank: "Blank page",
     live: "Live",
     handsOver: (bot: string) => `${bot} hands it over to you.`,
-    windowOf: (bot: string, host: string) => `${bot}'s window on ${host}`,
+    windowOf: (bot: string, host: string) => (host ? `${bot}'s window on ${host}` : `${bot}'s window`),
   },
   fr: {
     show: "Afficher",
     takeControl: "Prendre la main",
     done: "C'est fait",
     finished: "Terminé",
+    closed: "Fenêtre fermée",
+    blank: "Page vide",
     live: "En direct",
     handsOver: (bot: string) => `${bot} te laisse la main.`,
-    windowOf: (bot: string, host: string) => `Fenêtre de ${bot} sur ${host}`,
+    windowOf: (bot: string, host: string) => (host ? `Fenêtre de ${bot} sur ${host}` : `Fenêtre de ${bot}`),
   },
 });
 
@@ -75,7 +79,8 @@ export function BrowserWindow({
   const { frame } = useAgentScreen(conversationId, live);
   const [open, setOpen] = useState<null | "show" | "control">(null);
   const url = frame?.url || page?.url || "";
-  const host = hostOf(url);
+  // about:blank and the like have no site: say what the window shows rather than nothing.
+  const host = hostOf(url) || t.blank;
   const handoff = pending ? page?.handoff : undefined;
   const done = () => {
     setOpen(null);
@@ -83,11 +88,17 @@ export function BrowserWindow({
   };
 
   if (!live || !frame) {
-    // Not the current window any more (or not streaming yet): its site, and that it is over.
+    // Its header alone, without a hairline over nothing: over (another window took over), or the
+    // current window whose screen stopped (the browser closed).
     if (!url) return null;
     return (
       <BlockCard>
-        <BlockHeader icon={<SiteIcon url={url} />} title={host} action={!live && <StatusLine tone="success">{t.finished}</StatusLine>} />
+        <BlockHeader
+          divider={false}
+          icon={<SiteIcon url={url} />}
+          title={host}
+          action={live ? <StatusLine tone="neutral">{t.closed}</StatusLine> : <StatusLine tone="success">{t.finished}</StatusLine>}
+        />
       </BlockCard>
     );
   }
@@ -98,7 +109,12 @@ export function BrowserWindow({
         <BlockHeader
           icon={<SiteIcon url={url} />}
           title={host}
-          description={<span aria-label={t.live} className="inline-block size-1.5 rounded-full bg-destructive" />}
+          description={
+            <span className="inline-flex items-center gap-1.5">
+              <span aria-hidden className="size-1.5 rounded-full bg-destructive" />
+              {t.live}
+            </span>
+          }
           action={
             <div className="flex items-center gap-2">
               <Button variant="secondary" size="sm" onClick={() => setOpen("show")}>
@@ -130,7 +146,7 @@ export function BrowserWindow({
         open={open !== null}
         onOpenChange={(o) => !o && setOpen(null)}
         control={open === "control"}
-        title={t.windowOf(bot.name, host)}
+        title={t.windowOf(bot.name, hostOf(url))}
         banner={
           handoff && (
             <div className="flex items-center gap-2.5 border-b bg-card px-4 py-2.5">
