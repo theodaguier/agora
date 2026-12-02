@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.86.0 — 2026-12-02
+
+### Features
+- Agora v3 redesign
+
 ## v0.85.1 — 2026-12-01
 
 ### Fixes
