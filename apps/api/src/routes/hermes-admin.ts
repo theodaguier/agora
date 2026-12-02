@@ -14,7 +14,7 @@ import { forgetServerValues, ownVariables } from "../connector-values";
 import { env } from "../env";
 import { bumpAgentRevision } from "../company";
 import { isRisky, setRiskyToolset } from "../sandbox";
-import { registryInstallBody, searchRegistry } from "../mcp-registry";
+import { registryInstallBody, registryNeedsOAuth, searchRegistry } from "../mcp-registry";
 import { skillsSh } from "../skills-sh";
 import { installSkillsSh, isSkillsSh } from "../skills-sh-install";
 import { deleteSecret, KEY, listVault, rawVault, saveRaw, saveSecret } from "../vault";
@@ -278,6 +278,17 @@ export const hermesAdmin = new Hono<AppEnv>()
     }
   })
 
+  /** Whether a remote registry server signs in through OAuth: the add sheet then runs the sign-in. */
+  .get("/mcp/registry/oauth", async (c) => {
+    const id = ident.parse(c.req.query("id"));
+    try {
+      return c.json({ oauth: await registryNeedsOAuth(id) });
+    } catch (err) {
+      console.error("MCP registry", err);
+      throw new HermesError(tr(messages).registryUnreachable, 502);
+    }
+  })
+
   /** Installs a server from the registry: its configuration is recomputed here from the registry. */
   .post("/mcp/registry/install", async (c) => {
     const body = await json(
@@ -296,10 +307,11 @@ export const hermesAdmin = new Hono<AppEnv>()
     } catch (err) {
       throw new HermesError(err instanceof Error ? err.message : tr(messages).registryUnreachable, 400);
     }
-    const res = await dashboard("/api/mcp/servers", { method: "POST", body: JSON.stringify(server) });
+    const res = await dashboard<object>("/api/mcp/servers", { method: "POST", body: JSON.stringify(server) });
     if (body.type) await setType(server.name, body.type);
     await enableMcpForAllAgents(server.name);
-    return c.json(res, 201);
+    // OAuth: the sheet still has to run the sign-in (POST /mcp-requests/reconfigure/:name, then its OAuth).
+    return c.json({ ...res, name: server.name, oauth: "auth" in server && server.auth === "oauth" }, 201);
   })
 
   /** Custom MCP server: URL (http) or command (stdio). */

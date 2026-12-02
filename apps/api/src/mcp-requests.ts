@@ -34,6 +34,7 @@ import { forgetOAuthToken } from "./mcp-oauth-token";
 import { createOAuthStatus, withOAuthLock, type OAuthFlow } from "./mcp-oauth-flows";
 import { previousMcpSecrets } from "./mcp-secrets";
 import { probeStdio } from "./mcp-probe";
+import { builtinOAuthClient, RELAY_CALLBACK, viaRelay } from "./oauth-relay";
 import { defineMessages, tr } from "./i18n";
 
 const messages = defineMessages({
@@ -524,7 +525,11 @@ async function installLocked(id: string, secrets: InstallSecrets) {
   }
 
   if (row.auth === "oauth") {
-    const client = secrets.oauth_client ? { ...kept.client, ...secrets.oauth_client, client_secret: secrets.oauth_client.client_secret || kept.client?.client_secret } : kept.client;
+    // The admin's own client first; otherwise Agora's, for a provider that won't register us (oauth-relay.ts).
+    const builtin = builtinOAuthClient(row.url);
+    const ownKept = kept.client?.client_id === builtin?.client_id ? undefined : kept.client;
+    const own = secrets.oauth_client ? { ...ownKept, ...secrets.oauth_client, client_secret: secrets.oauth_client.client_secret || ownKept?.client_secret } : ownKept;
+    const client = own ?? builtin;
     if (client?.client_secret) {
       await dashboard("/api/env", { method: "PUT", body: JSON.stringify({ key: clientSecretVar(row.name), value: client.client_secret }) });
     } else {
@@ -532,7 +537,7 @@ async function installLocked(id: string, secrets: InstallSecrets) {
       await dashboard("/api/env", { method: "DELETE", body: JSON.stringify({ key: clientSecretVar(row.name) }) }).catch(() => {});
     }
     await setMcpOAuth(row.name, {
-      redirect_uri: oauthRedirectUri(row.name),
+      redirect_uri: own || !builtin ? oauthRedirectUri(row.name) : RELAY_CALLBACK,
       client_id: client?.client_id,
       client_secret: client?.client_secret ? `\${${clientSecretVar(row.name)}}` : undefined,
       scope: client?.scope,
@@ -588,6 +593,11 @@ async function startOAuthFlow(id: string) {
   const row = await load(id);
   if (row.status !== "authorizing") throw new HermesError(tr(messages).nothingToAuthorize, 409);
   await cancelOAuthFlow(row.name);
+  // Declared before Agora had its own client for this provider (or by hand): given it now, or it can't register.
+  const builtin = builtinOAuthClient(row.url);
+  if (builtin && !previousMcpSecrets(await snapshotMcpServer(row.name)).client) {
+    await setMcpOAuth(row.name, { redirect_uri: RELAY_CALLBACK, client_id: builtin.client_id, scope: builtin.scope });
+  }
   // A cancelled flow frees its slot once Hermes's worker thread has exited: retry for a few seconds.
   for (let attempt = 0; ; attempt++) {
     try {
@@ -596,7 +606,7 @@ async function startOAuthFlow(id: string) {
         { method: "POST" },
       );
       flows.set(row.name, flow.flow_id);
-      return flow;
+      return { ...flow, authorization_url: flow.authorization_url && viaRelay(flow.authorization_url, row.name) };
     } catch (err) {
       if (!(err instanceof HermesError && err.status === 409) || attempt >= 25) throw err;
       await Bun.sleep(800);

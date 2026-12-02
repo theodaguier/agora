@@ -14,7 +14,7 @@ import { withTap } from "@/lib/haptics";
 import { defineMessages, tr } from "@/lib/i18n";
 import { useMcpOAuth } from "@/lib/marketplace";
 import type { McpRequest } from "@/lib/types";
-import type { StatusTone } from "@agora/core";
+import { needsOwnOAuthClient, type StatusTone } from "@agora/core";
 import { BlockGroup, BlockHeader, blockCard, MetaRow, StatusLine } from "@/components/views/block";
 import { mcpRequestQuery } from "@/lib/requests";
 
@@ -265,7 +265,7 @@ export function McpRequestCard({ id }: { id: string }) {
                   redirectUri={req.redirectUri}
                   value={client}
                   onChange={setClient}
-                  required={needsOwnClient(authorize.error) || /manually-registered|registration/i.test(req.error ?? "")}
+                  required={needsOwnClient(authorize.error) || needsOwnOAuthClient(req.error)}
                   disabled={busy}
                 />
               )}

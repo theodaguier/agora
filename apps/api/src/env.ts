@@ -7,6 +7,8 @@ export const env = z
     BETTER_AUTH_SECRET: z.string().min(32),
     BETTER_AUTH_URL: z.string().url(),
     WEB_ORIGIN: z.string().url(),
+    /** Relay for Agora's built-in OAuth clients (oauth-relay.ts); empty = e-do's. */
+    OAUTH_RELAY_URL: z.string().url().or(z.literal("")).default(""),
     HERMES_API_URL: z.string().url().or(z.literal("")).default(""),
     HERMES_API_KEY: z.string().default(""),
     /** Root of the Hermes instance: profiles, attachments, gateway pid. */

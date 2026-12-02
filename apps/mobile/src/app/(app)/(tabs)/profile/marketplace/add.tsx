@@ -10,15 +10,18 @@ import { View } from "react-native";
 import { AdminGate, ErrorAlert, FormField, FormInput, SettingsScroll, Section, SwitchRow } from "@/components/admin/ui";
 import { confirmAction } from "@/components/confirm-action";
 import { AgentTargets } from "@/components/marketplace/agent-targets";
+import { OAuthClientFields } from "@/components/marketplace/oauth-client-fields";
+import { EMPTY_OAUTH_CLIENT, needsOwnClient, oauthClientOf } from "@/components/marketplace/oauth-client";
 import { IntegrationTypeSection } from "@/components/marketplace/integration-type";
 import { ItemTile } from "@/components/marketplace/item-row";
 import { RestartBanner } from "@/components/marketplace/restart-banner";
 import { useSkillOwners } from "@/components/marketplace/use-market";
 import { adminAgentsQuery } from "@/lib/agents-admin";
-import { api, ApiError } from "@/lib/api";
+import { api, ApiError, apiUrl } from "@/lib/api";
 import { withTap } from "@/lib/haptics";
 import { defineMessages, tr } from "@/lib/i18n";
-import { flagRestart, marketplaceHref, openedItem, waitAction, type Item } from "@/lib/marketplace";
+import { flagRestart, marketplaceHref, openedItem, useMcpOAuth, waitAction, type Item } from "@/lib/marketplace";
+import type { McpRequest } from "@/lib/types";
 
 /* apps/web/src/components/marketplace/AddSheet.tsx, as a form sheet. */
 
@@ -42,8 +45,6 @@ const t = defineMessages({
     forceAction: "Install anyway",
     forcedVerdict: (verdict: string) =>
       `Installed despite Hermes's security check (“${verdict}”). Review it before leaving it active.`,
-    authorizeBefore: "Then authorize it with",
-    authorizeAfter: "on the Hermes server.",
     done: "Done",
     configuration: "Configuration",
     stdioBefore: "This server runs third-party code on the Hermes machine:",
@@ -51,8 +52,12 @@ const t = defineMessages({
     token: "Access token",
     tokenHelp: "Sent as an Authorization: Bearer header, stored in Hermes's .env.",
     oauth: "This server requires an OAuth sign-in",
-    oauthBefore: "This connector is authorized through OAuth: after installing, run",
-    oauthAfter: "on the Hermes server.",
+    oauthDetected: "Detected: the server asks for a sign-in.",
+    signInNext: "Adding it opens the browser to sign in to the service and allow access.",
+    authorizing: "Waiting for your sign-in…",
+    authorizeAgain: "Sign in",
+    signedIn: "Connected. Restart Hermes (banner above) so agents load it.",
+    authorizeLater: "This server asks for a sign-in: authorize it from Installed › Reconfigure.",
     enableForAgents: "Enable for agents",
     installForAgents: "Install for agents",
     defaultProfile: "The default profile (Server admin) has access automatically.",
@@ -77,8 +82,6 @@ const t = defineMessages({
     forceAction: "Installer quand même",
     forcedVerdict: (verdict: string) =>
       `Installé malgré le contrôle de sécurité de Hermes (« ${verdict} »). Vérifie-le avant de le laisser actif.`,
-    authorizeBefore: "Autorise-le ensuite avec",
-    authorizeAfter: "sur le serveur Hermes.",
     done: "Terminé",
     configuration: "Configuration",
     stdioBefore: "Ce serveur exécute du code tiers sur la machine Hermes :",
@@ -86,8 +89,12 @@ const t = defineMessages({
     token: "Jeton d'accès",
     tokenHelp: "Envoyé en en-tête Authorization: Bearer, stocké dans le .env de Hermes.",
     oauth: "Ce serveur demande une connexion OAuth",
-    oauthBefore: "Ce connecteur s'autorise par OAuth : après l'installation, lance",
-    oauthAfter: "sur le serveur Hermes.",
+    oauthDetected: "Détecté : le serveur demande une connexion.",
+    signInNext: "L'ajout ouvre le navigateur pour te connecter au service et autoriser l'accès.",
+    authorizing: "En attente de ta connexion…",
+    authorizeAgain: "Se connecter",
+    signedIn: "Connecté. Redémarre Hermes (bandeau ci-dessus) pour que les agents le chargent.",
+    authorizeLater: "Ce serveur demande une connexion : autorise-le depuis Installés › Reconfigurer.",
     enableForAgents: "Activer pour les agents",
     installForAgents: "Installer pour les agents",
     defaultProfile: "Le profil par défaut (Admin Serveur) y a accès automatiquement.",
@@ -125,9 +132,24 @@ function AddItem({ item }: { item: Item }) {
   const env = item.kind === "mcp" ? item.entry.required_env.map(envName) : [];
   const reg = item.kind === "registry" ? item.server : null;
   const [values, setValues] = useState<Record<string, string>>({});
-  const [oauth, setOauth] = useState(false);
   const isMcp = item.kind === "mcp" || item.kind === "registry";
   const serverName = reg ? reg.hermesName : item.name;
+  // A remote server from the registry doesn't say it signs in through OAuth: asked to the server itself.
+  const probe = reg?.transport === "remote" && !reg.bearer;
+  const detected = useQuery({
+    queryKey: ["mcp-registry", "oauth", reg?.id],
+    queryFn: () => api<{ oauth: boolean }>(`/admin/hermes/mcp/registry/oauth?id=${encodeURIComponent(reg!.id)}`),
+    enabled: probe,
+    staleTime: 10 * 60_000,
+  });
+  const [oauthChoice, setOauth] = useState<boolean | null>(null);
+  const oauth = probe && (oauthChoice ?? detected.data?.oauth ?? false);
+  const signIn = oauth || (item.kind === "mcp" && item.entry.auth_type === "oauth");
+  const authorize = useMcpOAuth();
+  const [client, setClient] = useState(EMPTY_OAUTH_CLIENT);
+  // Installed in Hermes, sign-in still to do: a new attempt (own OAuth client) only authorizes.
+  const [declared, setDeclared] = useState<McpRequest | null>(null);
+  const [authorizeLater, setAuthorizeLater] = useState(false);
   const perAgent = item.kind !== "plugin";
   const installedOn = item.kind === "skill" ? (owners.get(item.name) ?? []) : [];
   const choosable = agents.filter((a) => !(isMcp && a.hermesProfile === "default") && !installedOn.includes(a.id));
@@ -147,9 +169,41 @@ function AddItem({ item }: { item: Item }) {
     flagRestart();
   };
 
+  /**
+   * OAuth sign-in in the app, as for a connector a bot asks for: the server installed by
+   * Hermes is reopened as a request, declared again with our callback, then authorized.
+   */
+  const installAndSignIn = async (installInHermes: () => Promise<unknown>) => {
+    let req = declared;
+    if (!req) {
+      await installInHermes();
+      req = await api<McpRequest>(`/mcp-requests/reconfigure/${encodeURIComponent(serverName)}`, { method: "POST" });
+      setDeclared(req);
+    }
+    const oauth_client = oauthClientOf(client);
+    const id = req.id;
+    setProgress(t.authorizing);
+    await authorize.authorize(id, () =>
+      api(`/mcp-requests/${id}/install`, { method: "POST", body: JSON.stringify({ auth: "oauth", ...(oauth_client && { oauth_client }) }) }),
+    );
+  };
+
   const add = useMutation({
     mutationFn: async () => {
-      if (item.kind === "mcp") {
+      if (isMcp && signIn) {
+        await installAndSignIn(async () => {
+          if (item.kind === "mcp") {
+            setProgress(t.installingConnector);
+            const envValues = Object.fromEntries(env.map((k) => [k, values[k] ?? ""]));
+            await api("/admin/hermes/mcp/catalog/install", { method: "POST", body: JSON.stringify({ name: item.name, env: envValues, type }) });
+          } else {
+            setProgress(t.installingServer);
+            const envValues = Object.fromEntries(reg!.env.map((e) => [e.name, values[e.name] ?? ""]).filter(([, v]) => v));
+            await api("/admin/hermes/mcp/registry/install", { method: "POST", body: JSON.stringify({ id: reg!.id, env: envValues, oauth: true, type }) });
+          }
+          await enableFor(serverName);
+        });
+      } else if (item.kind === "mcp") {
         setProgress(t.installingConnector);
         const envValues = Object.fromEntries(env.map((k) => [k, values[k] ?? ""]));
         await api("/admin/hermes/mcp/catalog/install", { method: "POST", body: JSON.stringify({ name: item.name, env: envValues, type }) });
@@ -158,11 +212,13 @@ function AddItem({ item }: { item: Item }) {
         setProgress(t.installingServer);
         const bearer_token = values.bearer_token;
         const envValues = Object.fromEntries(item.server.env.map((e) => [e.name, values[e.name] ?? ""]).filter(([, v]) => v));
-        await api("/admin/hermes/mcp/registry/install", {
+        const res = await api<{ oauth?: boolean }>("/admin/hermes/mcp/registry/install", {
           method: "POST",
-          body: JSON.stringify({ id: item.server.id, env: envValues, oauth, type, ...(bearer_token ? { bearer_token } : {}) }),
+          body: JSON.stringify({ id: item.server.id, env: envValues, type, ...(bearer_token ? { bearer_token } : {}) }),
         });
         await enableFor(item.server.hermesName);
+        // The server asked for a sign-in after all (unseen when the screen opened): authorized from Installed.
+        if (res.oauth) setAuthorizeLater(true);
       } else if (item.kind === "skill") {
         let force = false;
         for (const id of targets) {
@@ -240,7 +296,12 @@ function AddItem({ item }: { item: Item }) {
           <RestartBanner />
           <Card>
             <Card.Body className="gap-2">
-              <Typography.Paragraph>{item.kind === "skill" ? t.skillInstalled : t.added}</Typography.Paragraph>
+              <Typography.Paragraph>{item.kind === "skill" ? t.skillInstalled : signIn ? t.signedIn : t.added}</Typography.Paragraph>
+              {authorizeLater && (
+                <Typography.Paragraph type="body-sm" color="muted">
+                  {t.authorizeLater}
+                </Typography.Paragraph>
+              )}
               {verdict && (
                 <Alert status="warning">
                   <Alert.Indicator />
@@ -249,12 +310,8 @@ function AddItem({ item }: { item: Item }) {
                   </Alert.Content>
                 </Alert>
               )}
-              {(oauth || (item.kind === "mcp" && item.entry.auth_type === "oauth")) && (
-                <Typography.Paragraph type="body-sm" color="muted">
-                  {t.authorizeBefore} {code(`hermes mcp login ${serverName}`)} {t.authorizeAfter}
-                </Typography.Paragraph>
-              )}
-              {item.kind === "mcp" && !!item.entry.post_install && (
+              {/* Hermes's catalog notes explain `hermes mcp login`: the sign-in is already done here. */}
+              {item.kind === "mcp" && !!item.entry.post_install && !signIn && (
                 <Typography.Paragraph type="body-sm" color="muted">
                   {item.entry.post_install}
                 </Typography.Paragraph>
@@ -328,20 +385,24 @@ function AddItem({ item }: { item: Item }) {
               />
             </FormField>
           )}
-          {reg?.transport === "remote" && !reg.bearer && (
-            <Section>
-              <SwitchRow title={t.oauth} value={oauth} onChange={setOauth} />
+          {probe && (
+            <Section footer={detected.data?.oauth ? t.oauthDetected : undefined}>
+              <SwitchRow title={t.oauth} value={oauth} onChange={setOauth} disabled={detected.isPending || !!declared} />
             </Section>
           )}
-          {item.kind === "mcp" && item.entry.auth_type === "oauth" && (
-            <Alert status="accent">
-              <Alert.Indicator />
-              <Alert.Content>
-                <Alert.Description>
-                  {t.oauthBefore} {code(`hermes mcp login ${item.name}`)} {t.oauthAfter}
-                </Alert.Description>
-              </Alert.Content>
-            </Alert>
+          {signIn && (
+            <View className="gap-3">
+              <Typography.Paragraph type="body-sm" color="muted" className="px-4">
+                {t.signInNext}
+              </Typography.Paragraph>
+              <OAuthClientFields
+                redirectUri={declared?.redirectUri ?? apiUrl(`/mcp-oauth/callback/${encodeURIComponent(serverName)}`)}
+                value={client}
+                onChange={setClient}
+                required={needsOwnClient(add.error)}
+                disabled={add.isPending}
+              />
+            </View>
           )}
 
           {isMcp && (
@@ -361,7 +422,7 @@ function AddItem({ item }: { item: Item }) {
 
           <ErrorAlert error={add.error} />
           <Button size="lg" isDisabled={add.isPending || missing} onPress={withTap(() => add.mutate())}>
-            {add.isPending ? (progress ?? "…") : c.add}
+            {add.isPending ? (authorize.status ?? progress ?? "…") : declared ? t.authorizeAgain : c.add}
           </Button>
         </>
       )}

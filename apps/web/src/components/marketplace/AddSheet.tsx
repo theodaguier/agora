@@ -7,11 +7,12 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardFooter } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Field, FieldDescription, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field";
+import { Field, FieldContent, FieldDescription, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Item as ItemRow, ItemContent, ItemDescription } from "@/components/ui/item";
-import { api, ApiError } from "@/lib/api";
+import { api, ApiError, type McpRequest } from "@/lib/api";
 import { confirmAction } from "@/lib/confirm";
+import { needsOwnClient, oauthClientOf } from "@/lib/oauth-client";
 import { adminAgentsQuery } from "@/lib/queries";
 import { useSkillOwners, type Item } from "./data";
 import { defineMessages, tr, useT } from "@/i18n";
@@ -20,6 +21,8 @@ import { envValue, envValues, guessIntegrationType, isUrlEnvName, type Integrati
 import { AgentTargets } from "./AgentTargets";
 import { InitialTile, IntegrationTile, IntegrationTypeSelect } from "./IntegrationType";
 import { SheetHeader } from "./layout";
+import { OAuthClientFields } from "./OAuthClientFields";
+import { useMcpOAuth } from "./use-mcp-oauth";
 
 const messages = defineMessages({
   en: {
@@ -44,8 +47,6 @@ const messages = defineMessages({
     forceAction: "Install anyway",
     forcedVerdict: (verdict: string) =>
       `Installed despite Hermes's security check (“${verdict}”). Review it before leaving it active.`,
-    authorizeBefore: "Then authorize it with",
-    authorizeAfter: "on the Hermes server.",
     done: "Done",
     configuration: "Configuration",
     stdioBefore: "This server runs third-party code on the Hermes machine:",
@@ -53,8 +54,12 @@ const messages = defineMessages({
     token: "Access token",
     tokenHelp: "Sent as an Authorization: Bearer header, stored in Hermes's .env.",
     oauth: "This server requires an OAuth sign-in",
-    oauthBefore: "This connector is authorized through OAuth: after installing, run",
-    oauthAfter: "on the Hermes server.",
+    oauthDetected: "Detected: the server asks for a sign-in.",
+    signInNext: "Adding it opens a tab to sign in to the service and allow access.",
+    authorizing: "Waiting for your sign-in…",
+    authorizeAgain: "Sign in",
+    signedIn: "Connected. Restart Hermes (banner above) so agents load it.",
+    authorizeLater: "This server asks for a sign-in: authorize it from Installed › Reconfigure.",
     enableForAgents: "Enable for agents",
     installForAgents: "Install for agents",
     defaultProfile: "The default profile (Server admin) has access automatically.",
@@ -81,8 +86,6 @@ const messages = defineMessages({
     forceAction: "Installer quand même",
     forcedVerdict: (verdict: string) =>
       `Installé malgré le contrôle de sécurité de Hermes (« ${verdict} »). Vérifie-le avant de le laisser actif.`,
-    authorizeBefore: "Autorise-le ensuite avec",
-    authorizeAfter: "sur le serveur Hermes.",
     done: "Terminé",
     configuration: "Configuration",
     stdioBefore: "Ce serveur exécute du code tiers sur la machine Hermes :",
@@ -90,8 +93,12 @@ const messages = defineMessages({
     token: "Jeton d'accès",
     tokenHelp: "Envoyé en en-tête Authorization: Bearer, stocké dans le .env de Hermes.",
     oauth: "Ce serveur demande une connexion OAuth",
-    oauthBefore: "Ce connecteur s'autorise par OAuth : après l'installation, lance",
-    oauthAfter: "sur le serveur Hermes.",
+    oauthDetected: "Détecté : le serveur demande une connexion.",
+    signInNext: "L'ajout ouvre un onglet pour te connecter au service et autoriser l'accès.",
+    authorizing: "En attente de ta connexion…",
+    authorizeAgain: "Se connecter",
+    signedIn: "Connecté. Redémarre Hermes (bandeau ci-dessus) pour que les agents le chargent.",
+    authorizeLater: "Ce serveur demande une connexion : autorise-le depuis Installés › Reconfigurer.",
     enableForAgents: "Activer pour les agents",
     installForAgents: "Installer pour les agents",
     defaultProfile: "Le profil par défaut (Admin Serveur) y a accès automatiquement.",
@@ -140,9 +147,24 @@ export function AddSheet({ item, onDone }: { item: Item; onDone: () => void }) {
   const [forced, setForced] = useState(false);
   const env = item.kind === "mcp" ? item.entry.required_env.map(envName) : [];
   const reg = item.kind === "registry" ? item.server : null;
-  const [oauth, setOauth] = useState(false);
   const isMcp = item.kind === "mcp" || item.kind === "registry";
   const serverName = reg ? reg.hermesName : item.name;
+  // A remote server from the registry doesn't say it signs in through OAuth: asked to the server itself.
+  const probe = reg?.transport === "remote" && !reg.bearer;
+  const detected = useQuery({
+    queryKey: ["mcp-registry", "oauth", reg?.id],
+    queryFn: () => api<{ oauth: boolean }>(`/admin/hermes/mcp/registry/oauth?id=${encodeURIComponent(reg!.id)}`),
+    enabled: probe,
+    staleTime: 10 * 60_000,
+  });
+  const [oauthChoice, setOauth] = useState<boolean | null>(null);
+  const oauth = probe && (oauthChoice ?? detected.data?.oauth ?? false);
+  const signIn = oauth || (item.kind === "mcp" && item.entry.auth_type === "oauth");
+  const authorize = useMcpOAuth();
+  const [client, setClient] = useState({ client_id: "", client_secret: "", scope: "" });
+  // Installed in Hermes, sign-in still to do: a new attempt (own OAuth client) only authorizes.
+  const [declared, setDeclared] = useState<McpRequest | null>(null);
+  const [authorizeLater, setAuthorizeLater] = useState(false);
   const perAgent = item.kind !== "plugin";
   const installedOn = item.kind === "skill" ? (owners.get(item.name) ?? []) : [];
   const choosable = agents.filter((a) => !(isMcp && a.hermesProfile === "default") && !installedOn.includes(a.id));
@@ -159,9 +181,40 @@ export function AddSheet({ item, onDone }: { item: Item; onDone: () => void }) {
     flagRestart();
   };
 
+  /**
+   * OAuth sign-in in the app, as for a connector a bot asks for: the server installed by
+   * Hermes is reopened as a request, declared again with our callback, then authorized.
+   */
+  const installAndSignIn = (installInHermes: () => Promise<unknown>) => {
+    const oauth_client = oauthClientOf(client);
+    return authorize.authorize(async () => {
+      let req = declared;
+      if (!req) {
+        await installInHermes();
+        req = await api<McpRequest>(`/mcp-requests/reconfigure/${encodeURIComponent(serverName)}`, { method: "POST" });
+        setDeclared(req);
+      }
+      setProgress(t.authorizing);
+      await api(`/mcp-requests/${req.id}/install`, { method: "POST", body: JSON.stringify({ auth: "oauth", ...(oauth_client && { oauth_client }) }) });
+      return req.id;
+    });
+  };
+
   const add = useMutation({
     mutationFn: async (values: Record<string, string>) => {
-      if (item.kind === "mcp") {
+      if (isMcp && signIn) {
+        await installAndSignIn(async () => {
+          if (item.kind === "mcp") {
+            setProgress(t.installingConnector);
+            await api("/admin/hermes/mcp/catalog/install", { method: "POST", body: JSON.stringify({ name: item.name, env: values, type }) });
+          } else {
+            setProgress(t.installingServer);
+            const env = Object.fromEntries(Object.entries(values).filter(([, v]) => v));
+            await api("/admin/hermes/mcp/registry/install", { method: "POST", body: JSON.stringify({ id: reg!.id, env, oauth: true, type }) });
+          }
+          await enableFor(serverName);
+        });
+      } else if (item.kind === "mcp") {
         setProgress(t.installingConnector);
         await api("/admin/hermes/mcp/catalog/install", { method: "POST", body: JSON.stringify({ name: item.name, env: values, type }) });
         await enableFor(item.name);
@@ -169,11 +222,13 @@ export function AddSheet({ item, onDone }: { item: Item; onDone: () => void }) {
         setProgress(t.installingServer);
         const { bearer_token, ...rest } = values;
         const env = Object.fromEntries(Object.entries(rest).filter(([, v]) => v));
-        await api("/admin/hermes/mcp/registry/install", {
+        const res = await api<{ oauth?: boolean }>("/admin/hermes/mcp/registry/install", {
           method: "POST",
-          body: JSON.stringify({ id: item.server.id, env, oauth, type, ...(bearer_token ? { bearer_token } : {}) }),
+          body: JSON.stringify({ id: item.server.id, env, type, ...(bearer_token ? { bearer_token } : {}) }),
         });
         await enableFor(item.server.hermesName);
+        // The server asked for a sign-in after all (unseen when the sheet opened): too late to open a tab here.
+        if (res.oauth) setAuthorizeLater(true);
       } else if (item.kind === "skill") {
         let force = false;
         for (const id of targets) {
@@ -237,18 +292,15 @@ export function AddSheet({ item, onDone }: { item: Item; onDone: () => void }) {
       {done ? (
         <Card>
           <CardContent className="flex flex-col gap-2">
-            <p>{item.kind === "skill" ? t.skillInstalled : t.added}</p>
+            <p>{item.kind === "skill" ? t.skillInstalled : signIn ? t.signedIn : t.added}</p>
+            {authorizeLater && <p className="text-sm text-muted-foreground">{t.authorizeLater}</p>}
             {verdict && (
               <p className="text-sm text-warning">
                 {forced ? t.forcedVerdict(verdict) : t.verdict(verdict)}
               </p>
             )}
-            {(oauth || (item.kind === "mcp" && item.entry.auth_type === "oauth")) && (
-              <p className="text-sm text-muted-foreground">
-                {t.authorizeBefore} <code>hermes mcp login {serverName}</code> {t.authorizeAfter}
-              </p>
-            )}
-            {item.kind === "mcp" && item.entry.post_install && (
+            {/* Hermes's catalog notes explain `hermes mcp login`: the sign-in is already done here. */}
+            {item.kind === "mcp" && item.entry.post_install && !signIn && (
               <p className="whitespace-pre-line text-sm text-muted-foreground">{item.entry.post_install}</p>
             )}
           </CardContent>
@@ -323,20 +375,28 @@ export function AddSheet({ item, onDone }: { item: Item; onDone: () => void }) {
                 <FieldDescription>{t.tokenHelp}</FieldDescription>
               </Field>
             )}
-            {reg?.transport === "remote" && !reg.bearer && (
+            {probe && (
               <Field orientation="horizontal">
-                <Checkbox id="oauth" checked={oauth} onCheckedChange={(v) => setOauth(v === true)} />
-                <FieldLabel htmlFor="oauth" className="font-normal">
-                  {t.oauth}
-                </FieldLabel>
+                <Checkbox id="oauth" checked={oauth} disabled={detected.isPending || !!declared} onCheckedChange={(v) => setOauth(v === true)} />
+                <FieldContent>
+                  <FieldLabel htmlFor="oauth" className="font-normal">
+                    {t.oauth}
+                  </FieldLabel>
+                  {detected.data?.oauth && <FieldDescription>{t.oauthDetected}</FieldDescription>}
+                </FieldContent>
               </Field>
             )}
-            {item.kind === "mcp" && item.entry.auth_type === "oauth" && (
-              <Alert>
-                <AlertDescription>
-                  {t.oauthBefore} <code>hermes mcp login {item.name}</code> {t.oauthAfter}
-                </AlertDescription>
-              </Alert>
+            {signIn && (
+              <>
+                <p className="text-sm text-muted-foreground">{t.signInNext}</p>
+                <OAuthClientFields
+                  redirectUri={declared?.redirectUri ?? `${window.location.origin}/api/mcp-oauth/callback/${encodeURIComponent(serverName)}`}
+                  value={client}
+                  onChange={setClient}
+                  required={needsOwnClient(add.error)}
+                  disabled={add.isPending}
+                />
+              </>
             )}
 
             {isMcp && (
@@ -362,7 +422,7 @@ export function AddSheet({ item, onDone }: { item: Item; onDone: () => void }) {
 
             <Field orientation="horizontal">
               <Button type="submit" disabled={add.isPending || (item.kind === "skill" && targets.length === 0)}>
-                {add.isPending ? progress ?? "…" : c.add}
+                {add.isPending ? (authorize.status ?? progress ?? "…") : declared ? t.authorizeAgain : c.add}
               </Button>
               <ErrorText error={add.error} />
             </Field>
