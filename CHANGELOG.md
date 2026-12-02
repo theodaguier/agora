@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.88.1 — 2026-12-02
+
+### Fixes
+- **imessage**: also poll the bridge for new messages
+
 ## v0.88.0 — 2026-12-02
 
 ### Features
