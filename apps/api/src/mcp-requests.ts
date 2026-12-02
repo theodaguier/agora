@@ -606,7 +606,7 @@ async function startOAuthFlow(id: string) {
         { method: "POST" },
       );
       flows.set(row.name, flow.flow_id);
-      return { ...flow, authorization_url: flow.authorization_url && viaRelay(flow.authorization_url, row.name) };
+      return { ...flow, authorization_url: flow.authorization_url && viaRelay(flow.authorization_url, row.name, undefined, builtin) };
     } catch (err) {
       if (!(err instanceof HermesError && err.status === 409) || attempt >= 25) throw err;
       await Bun.sleep(800);
