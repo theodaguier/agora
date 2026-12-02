@@ -18,6 +18,7 @@ iPhone ──iMessage──▶ Mac (Messages + BlueBubbles Server)
 - **Linking a colleague.** An admin opens Settings › Users › a member › iMessage › Share the link: a code valid 7 days, shown as a QR code to scan on the spot, a page to paste anywhere (`/imessage#to=…&code=…`, the address and code stay in the fragment and never reach a server), or an email to the member. A new code (theirs or an admin's) replaces the previous one.
 - **Conversation.** Each person's messages go to their own direct chat with their assistant (the first bot they can use, as in the simple interface). That chat is titled « iMessage » in the app. Every bot message posted there goes back to their phone, and the app's push notification is skipped for it.
 - **Replies are plain text.** Markdown is removed. When a reply also has things only the app can show (choices, files, code sessions, cards…), or is longer than 4000 characters, it ends with a link to the conversation.
+- **Typing and read receipts.** With the bridge's Private API on (optional, see below), the person's message shows « Read » as soon as Agora gets it, and « … » stays on their phone until the reply arrives or the bot stops working. Without it, replies arrive the same, with no « … ».
 - **Commands.** `/new` starts a fresh conversation.
 - **Inbound files.** Photos and files up to 50 MB become attachments of the message.
 - **Limits.** Only one-to-one chats are handled: group chats are ignored. Each person can start up to 30 turns per hour. An address that isn't linked can try 5 codes per hour, and gets told how to link at most once a day.
@@ -27,7 +28,8 @@ iPhone ──iMessage──▶ Mac (Messages + BlueBubbles Server)
 
 1. Sign in to Messages with the organization's Apple ID. Make sure **no other device** is signed in to that Apple ID's Messages: any such device would see every colleague's conversation with the bot.
 2. System Settings: log in automatically, never sleep (`sudo pmset -a sleep 0 disksleep 0`), restart after a power failure.
-3. Install BlueBubbles Server and give it Full Disk Access and Accessibility. Leave the Private API **off**: it needs SIP disabled, and Agora sends through AppleScript. Set a strong server password (`IMESSAGE_BRIDGE_PASSWORD`).
+3. Install BlueBubbles Server and give it Full Disk Access and Accessibility, and turn on **Start on login**. Set a strong server password (`IMESSAGE_BRIDGE_PASSWORD`). Replies are sent through AppleScript, which works without anything more.
+   - *Optional: « … » and read receipts.* They need BlueBubbles' Private API, which needs SIP disabled. Follow BlueBubbles' Private API guide (on macOS 11+: disable library validation, then `csrutil disable` from Recovery, which needs someone at the Mac), then turn the Private API on in BlueBubbles. Agora checks for it on its own and goes back to plain replies if the helper stops working (after a macOS update, say). With SIP off, keep the Mac for this alone: no browsing, no other apps, FileVault on, macOS updates by hand.
 4. Install Tailscale on the Mac and on the VPS. Take the Mac's Tailscale address and BlueBubbles' port: `IMESSAGE_BRIDGE_URL=http://100.x.y.z:1234`. Don't use BlueBubbles' own public proxies (ngrok, Cloudflare): the server shouldn't be reachable from the internet.
 5. In BlueBubbles › API & Webhooks, add a webhook for **New Messages** to `https://<domain>/api/imessage/<IMESSAGE_WEBHOOK_SECRET>`.
 
