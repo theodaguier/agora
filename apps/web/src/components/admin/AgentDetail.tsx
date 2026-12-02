@@ -1,33 +1,33 @@
 import { confirmAction } from "@/lib/confirm";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { IntegrationIcon, TrashIcon } from "@/components/icons";
-import { useState, type ReactNode } from "react";
+import { ArrowLeftIcon, IntegrationIcon, TrashIcon } from "@/components/icons";
+import { useEffect, useState, type ReactNode } from "react";
 import { AgentAvatar } from "@/components/AgentAvatar";
 import { IdentityHeader, SettingsCard, SettingsItem, SettingsPage, SettingsSection } from "@/components/settings/parts";
 import { Button } from "@/components/ui/button";
-import { ListCard, ListCardHeader, ListCardRows } from "@/components/list-card";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Field, FieldContent, FieldDescription, FieldLabel } from "@/components/ui/field";
+import { Field, FieldDescription } from "@/components/ui/field";
+import { Dialog, DialogClose, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { FormLabel } from "@/components/FormLabel";
 import { Input } from "@/components/ui/input";
 import { Item, ItemActions, ItemContent, ItemDescription, ItemMedia, ItemTitle } from "@/components/ui/item";
-import { guessIntegrationType, type IntegrationType } from "@agora/core";
-import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { AGENT_SHAPES, guessIntegrationType, shade, type IntegrationType } from "@agora/core";
+import { agentAccent, avatarColors, type AvatarShape } from "@/lib/agent-avatar";
 import { Switch } from "@/components/ui/switch";
 import { api, type AdminAgent, type BotWebhook, type ModelOptions, type Skill, type Toolset } from "@/lib/api";
 import { useAgentMark } from "@/lib/agent-marks";
 import { shapeMessages } from "./AvatarPicker";
-import { AgentProfile } from "./AgentProfile";
 import { AgentMemory, AgentSoul } from "./AgentSoul";
-import { AgentWebhooks } from "./AgentWebhooks";
+import { TriggerDialogs } from "./AgentWebhooks";
 import { AgentMcpCredentials, type AgentMcp } from "./AgentMcpCredentials";
 import { toast } from "sonner";
 import { common, connectors } from "@agora/core/i18n";
 import { defineMessages, useT } from "@/i18n";
-import { adminAgentsQuery, agentMarksQuery, agentsQuery, agentSkillsQuery } from "@/lib/queries";
+import { adminAgentsQuery, agentMarksQuery, agentsQuery, agentSkillsQuery, conversationsQuery } from "@/lib/queries";
 import { LoadError, Loading, useAction } from "./ui";
 
 const messages = defineMessages<{
-  tabs: Record<Tab, string>;
+  tabs: Record<"Profil" | "Personnalité" | "Modèle" | "Outils" | "Skills" | "Déclencheurs" | "Mémoire", string>;
   agents: string;
   modelIntro: string;
   modelList: string;
@@ -39,6 +39,9 @@ const messages = defineMessages<{
   riskyTitle: (tool: string) => string;
   riskyBody: string;
   riskyAction: string;
+  applied: string;
+  mcpDefaultShort: string;
+  skillsCount: (n: number) => string;
   mcpTitle: string;
   mcpDefault: string;
   mcpIntro: string;
@@ -74,6 +77,9 @@ const messages = defineMessages<{
     riskyBody:
       "This tool gives the agent, and anyone who writes to it, direct access to the server: commands, files, the other agents' keys. Text planted in a web page or an attached file is enough to hijack it. Only turn it on for an agent reserved for people you trust.",
     riskyAction: "Turn on anyway",
+    applied: "Applied from the next message",
+    mcpDefaultShort: "The default profile uses all the instance's servers",
+    skillsCount: (n: number) => `${n} installed, add more from the Marketplace`,
     mcpTitle: "MCP servers",
     mcpDefault: "The default profile uses all of the instance's active MCP servers (MCP tab).",
     mcpIntro: "The instance's MCP servers this agent can use. Applied from the next message.",
@@ -109,6 +115,9 @@ const messages = defineMessages<{
     riskyBody:
       "Cet outil donne à l'agent, et à toute personne qui lui écrit, un accès direct au serveur : commandes, fichiers, clés des autres agents. Un texte piégé dans une page web ou un fichier joint suffit à le détourner. À n'activer que pour un agent réservé à des personnes de confiance.",
     riskyAction: "Activer quand même",
+    applied: "Pris en compte dès le message suivant",
+    mcpDefaultShort: "Le profil par défaut utilise tous les serveurs de l'instance",
+    skillsCount: (n: number) => `${n} installées, ajoute-en depuis le Marketplace`,
     mcpTitle: "Serveurs MCP",
     mcpDefault: "Le profil par défaut utilise tous les serveurs MCP actifs de l'instance (onglet MCP).",
     mcpIntro: "Serveurs MCP de l'instance que cet agent peut utiliser. Pris en compte dès le message suivant.",
@@ -134,7 +143,11 @@ const messages = defineMessages<{
 
 const pageMessages = defineMessages({
   en: {
-    back: (name: string) => `Back to ${name}`,
+    back: (name: string) => name,
+    rename: (name: string) => `Rename ${name}`,
+    profile: (p: string) => `Hermes profile: ${p}. Set when the agent was created.`,
+    colors: ["Brown", "Green", "Orange", "Blue", "Teal", "Violet", "Grey", "Red"],
+    memoryPage: "Memory",
     identity: "Identity",
     name: "Name",
     shape: "Shape",
@@ -167,7 +180,11 @@ const pageMessages = defineMessages({
     proactiveLine: "Proactive: a trigger wakes it without anybody writing to it",
   },
   fr: {
-    back: (name: string) => `Retour à ${name}`,
+    back: (name: string) => name,
+    rename: (name: string) => `Renommer ${name}`,
+    profile: (p: string) => `Profil Hermes : ${p}. Fixé à la création de l'agent.`,
+    colors: ["Marron", "Vert", "Orange", "Bleu", "Turquoise", "Violet", "Gris", "Rouge"],
+    memoryPage: "Mémoire",
     identity: "Identité",
     name: "Nom",
     shape: "Forme",
@@ -201,12 +218,12 @@ const pageMessages = defineMessages({
   },
 });
 
-/** What used to be a tab: a row of the agent's page opens it, « Retour » comes back. */
-export type Tab = "Profil" | "Personnalité" | "Modèle" | "Outils" | "Skills" | "Déclencheurs" | "Mémoire";
+/** What needs room opens as a page of its own (Figma « réglages des agents · actions »). */
+export type Tab = "Personnalité" | "Outils" | "Skills" | "Mémoire";
 
 /**
  * Figma « Agora v3 · réglages des agents »: the agent selected in Paramètres › Agents, in the right
- * pane. Its head (figure, name, what it is), then cards of rows; each row opens what it sums up.
+ * pane. Its head (figure, name, what it is), then cards of rows.
  */
 export function AgentDetail({ agent }: { agent: AdminAgent }) {
   return (
@@ -216,45 +233,46 @@ export function AgentDetail({ agent }: { agent: AdminAgent }) {
   );
 }
 
-/** An agent's settings: in Paramètres › Agents and in the thread panel (`initialTab` opens one part). */
-export function AgentEditor({ agent, initialTab }: { agent: AdminAgent; initialTab?: Tab }) {
-  const [tab, setTab] = useState<Tab | null>(initialTab ?? null);
+/**
+ * An agent's settings, as the Users page: a short value is picked in place (a menu, a small dialog),
+ * what needs room (personality, tools, skills, memory) opens as a page with « ← name » on top.
+ * `embedded`: in the thread's sheet, whose own head already names the agent.
+ */
+export function AgentEditor({ agent, embedded }: { agent: AdminAgent; embedded?: boolean }) {
+  const [tab, setTab] = useState<Tab | null>(null);
   const t = useT(pageMessages);
   const mark = useAgentMark(agent.id);
-  const head = (
-    <IdentityHeader
-      media={<AgentAvatar agent={{ id: agent.id, avatar: { shape: agent.avatarShape, color: agent.avatarColor } }} className="size-14" lively />}
-      name={agent.name}
-      line={mark === "master" ? t.masterLine : mark === "proactive" ? t.proactiveLine : undefined}
-    />
-  );
-  if (!tab)
+  if (tab)
     return (
       <>
-        {head}
-        <AgentOverview agent={agent} open={setTab} />
+        <div className="-mb-4 flex flex-col items-start gap-3">
+          <Button variant="ghost" size="sm" className="-ml-2 gap-2 font-normal" onClick={() => setTab(null)}>
+            <ArrowLeftIcon />
+            {t.back(agent.name)}
+          </Button>
+          <h2 className="text-title font-semibold">{tab === "Mémoire" ? t.memoryPage : tab === "Outils" ? t.tools : tab === "Skills" ? t.skills : t.personality}</h2>
+        </div>
+        {tab === "Personnalité" && <AgentSoul agentId={agent.id} agentName={agent.name} />}
+        {tab === "Outils" && (
+          <>
+            <McpSection agentId={agent.id} botName={agent.name} isDefault={agent.hermesProfile === "default"} />
+            <ToolsSection agentId={agent.id} />
+          </>
+        )}
+        {tab === "Skills" && <SkillsSection agentId={agent.id} />}
+        {tab === "Mémoire" && <AgentMemory agentId={agent.id} />}
       </>
     );
   return (
     <>
-      <div>
-        <Button variant="ghost" size="sm" className="-ml-2" onClick={() => setTab(null)}>
-          {t.back(agent.name)}
-        </Button>
-      </div>
-      {head}
-      {tab === "Profil" && <AgentProfile key={agent.id} agent={agent} />}
-      {tab === "Personnalité" && <AgentSoul agentId={agent.id} agentName={agent.name} />}
-      {tab === "Modèle" && <ModelSection agentId={agent.id} />}
-      {tab === "Outils" && (
-        <div className="flex flex-col gap-4">
-          <McpSection agentId={agent.id} botName={agent.name} isDefault={agent.hermesProfile === "default"} />
-          <ToolsSection agentId={agent.id} />
-        </div>
+      {!embedded && (
+        <IdentityHeader
+          media={<AgentAvatar agent={{ id: agent.id, avatar: { shape: agent.avatarShape, color: agent.avatarColor } }} className="size-14" lively />}
+          name={agent.name}
+          line={mark === "master" ? t.masterLine : mark === "proactive" ? t.proactiveLine : undefined}
+        />
       )}
-      {tab === "Skills" && <SkillsSection agentId={agent.id} />}
-      {tab === "Déclencheurs" && <AgentWebhooks agentId={agent.id} />}
-      {tab === "Mémoire" && <AgentMemory agentId={agent.id} />}
+      <AgentOverview agent={agent} open={setTab} />
     </>
   );
 }
@@ -263,6 +281,7 @@ export function AgentEditor({ agent, initialTab }: { agent: AdminAgent; initialT
 function AgentOverview({ agent, open }: { agent: AdminAgent; open: (tab: Tab) => void }) {
   const t = useT(pageMessages);
   const shapes = useT(shapeMessages);
+  const c = useT(common);
   const qc = useQueryClient();
   const id = agent.id;
   const model = useQuery({ queryKey: ["hermes", "model", id], queryFn: () => api<ModelOptions>(`/admin/hermes/agents/${id}/model`) });
@@ -274,21 +293,57 @@ function AgentOverview({ agent, open }: { agent: AdminAgent; open: (tab: Tab) =>
   const agents = useQuery(adminAgentsQuery);
   const master = agents.data?.find((a) => a.master);
   const isMaster = master?.id === id;
-  const makeDefault = useMutation({
-    mutationFn: () => api(`/admin/agents/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify({ master: true }) }),
-    onSuccess: () => Promise.all([adminAgentsQuery.queryKey, agentsQuery.queryKey, agentMarksQuery.queryKey].map((queryKey) => qc.invalidateQueries({ queryKey }))),
+  const [renaming, setRenaming] = useState(false);
+  const [trigger, setTrigger] = useState<BotWebhook | true | null>(null);
+  // Name, shape and colour show everywhere: list, threads, headers.
+  const patch = useMutation({
+    mutationFn: (body: Partial<Pick<AdminAgent, "name" | "avatarShape" | "avatarColor">> | { master: true }) =>
+      api(`/admin/agents/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(body) }),
+    onSuccess: () =>
+      Promise.all(
+        [adminAgentsQuery.queryKey, agentsQuery.queryKey, agentMarksQuery.queryKey, conversationsQuery.queryKey, ["conversation"]].map((queryKey) =>
+          qc.invalidateQueries({ queryKey }),
+        ),
+      ),
+  });
+  const setModel = useMutation({
+    mutationFn: (value: string) => api(`/admin/hermes/agents/${id}/model`, { method: "PUT", body: JSON.stringify({ model: value }) }),
+    onSettled: () => Promise.all([qc.invalidateQueries({ queryKey: ["hermes", "model", id] }), qc.invalidateQueries({ queryKey: ["models"] })]),
   });
   const chars = (text: string | undefined) => (text === undefined ? undefined : text.trim() ? t.chars(text.trim().length) : t.empty);
+  const accent = agentAccent(agent.avatarColor);
   return (
     <>
       <SettingsSection title={t.identity}>
         <SettingsCard>
-          <SettingsItem label={t.name} value={agent.name} onClick={() => open("Profil")} />
-          <SettingsItem label={t.shape} value={shapes.shapes[agent.avatarShape]} onClick={() => open("Profil")} />
+          <SettingsItem label={t.name} value={agent.name} onClick={() => setRenaming(true)} />
+          <DropdownMenu>
+            <DropdownMenuTrigger render={<SettingsItem label={t.shape} value={shapes.shapes[agent.avatarShape]} interactive />} />
+            <DropdownMenuContent align="end" className="w-56">
+              <DropdownMenuRadioGroup value={agent.avatarShape} onValueChange={(v) => v !== agent.avatarShape && patch.mutate({ avatarShape: v as AvatarShape })}>
+                {(Object.keys(AGENT_SHAPES) as AvatarShape[]).map((s) => (
+                  <DropdownMenuRadioItem key={s} value={s}>
+                    <AgentAvatar agent={{ avatar: { color: agent.avatarColor, shape: s } }} className="size-4" />
+                    {shapes.shapes[s]}
+                  </DropdownMenuRadioItem>
+                ))}
+              </DropdownMenuRadioGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
           {!isMaster && (
-            <SettingsItem label={t.color} onClick={() => open("Profil")}>
-              <AgentAvatar agent={{ avatar: { color: agent.avatarColor, shape: "circle" } }} className="size-4" />
-            </SettingsItem>
+            <DropdownMenu>
+              <DropdownMenuTrigger render={<SettingsItem label={t.color} value={t.colors[avatarColors.indexOf(accent)]} interactive />} />
+              <DropdownMenuContent align="end" className="w-56">
+                <DropdownMenuRadioGroup value={accent} onValueChange={(v) => v !== accent && patch.mutate({ avatarColor: v as string })}>
+                  {avatarColors.map((col, i) => (
+                    <DropdownMenuRadioItem key={col} value={col}>
+                      <ColorDot color={col} />
+                      {t.colors[i]}
+                    </DropdownMenuRadioItem>
+                  ))}
+                </DropdownMenuRadioGroup>
+              </DropdownMenuContent>
+            </DropdownMenu>
           )}
           <SettingsItem label={t.personality} onClick={() => open("Personnalité")} />
         </SettingsCard>
@@ -299,20 +354,31 @@ function AgentOverview({ agent, open }: { agent: AdminAgent; open: (tab: Tab) =>
             label={t.isDefault}
             value={agents.data ? (isMaster ? t.yes : t.no) : undefined}
             chevron={!isMaster}
-            disabled={makeDefault.isPending}
+            disabled={patch.isPending}
             onClick={
               isMaster || !agents.data
                 ? undefined
                 : async () =>
                     (await confirmAction({ title: t.makeDefaultTitle(agent.name), description: t.makeDefaultBody(master?.name ?? null), action: t.makeDefault })) &&
-                    makeDefault.mutate()
+                    patch.mutate({ master: true })
             }
           />
         </SettingsCard>
       </SettingsSection>
       <SettingsSection title={t.running}>
         <SettingsCard>
-          <SettingsItem label={t.model} value={model.data?.defaultModel} onClick={() => open("Modèle")} />
+          <DropdownMenu>
+            <DropdownMenuTrigger render={<SettingsItem label={t.model} value={model.data?.defaultModel} interactive disabled={!model.data?.models.length} />} />
+            <DropdownMenuContent align="end" className="max-h-80 w-64">
+              <DropdownMenuRadioGroup value={model.data?.defaultModel} onValueChange={(v) => v !== model.data?.defaultModel && setModel.mutate(v as string)}>
+                {model.data?.models.map((m) => (
+                  <DropdownMenuRadioItem key={m.id} value={m.id}>
+                    {m.id}
+                  </DropdownMenuRadioItem>
+                ))}
+              </DropdownMenuRadioGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
           <SettingsItem
             label={t.tools}
             value={tools.data ? t.toolsCount(tools.data.filter((x) => x.enabled).length, tools.data.length) : undefined}
@@ -325,9 +391,9 @@ function AgentOverview({ agent, open }: { agent: AdminAgent; open: (tab: Tab) =>
       <SettingsSection title={t.triggers}>
         <SettingsCard>
           {hooks.data?.map((h) => (
-            <SettingsItem key={h.id} label={h.name} value={h.enabled ? t.on : t.off} valueTone={h.enabled ? "success" : undefined} onClick={() => open("Déclencheurs")} />
+            <SettingsItem key={h.id} label={h.name} value={h.enabled ? t.on : t.off} valueTone={h.enabled ? "success" : undefined} onClick={() => setTrigger(h)} />
           ))}
-          <SettingsItem label={<span className="text-muted-foreground">{t.newTrigger}</span>} onClick={() => open("Déclencheurs")} />
+          <SettingsItem label={<span className="text-muted-foreground">{t.newTrigger}</span>} onClick={() => setTrigger(true)} />
         </SettingsCard>
       </SettingsSection>
       <SettingsSection title={t.memory}>
@@ -336,55 +402,75 @@ function AgentOverview({ agent, open }: { agent: AdminAgent; open: (tab: Tab) =>
           <SettingsItem label={t.users} value={chars(memory.data?.users)} onClick={() => open("Mémoire")} />
         </SettingsCard>
       </SettingsSection>
+      <TriggerDialogs agentId={id} form={trigger} onForm={setTrigger} />
+      <RenameDialog
+        open={renaming}
+        name={agent.name}
+        title={t.rename(agent.name)}
+        hint={t.profile(agent.hermesProfile)}
+        label={t.name}
+        saving={patch.isPending}
+        saveLabel={patch.isPending ? c.saving : c.save}
+        cancelLabel={c.cancel}
+        onClose={() => setRenaming(false)}
+        onSave={(name) => patch.mutate({ name }, { onSuccess: () => setRenaming(false) })}
+      />
     </>
   );
 }
 
-function ModelSection({ agentId }: { agentId: string }) {
-  const t = useT(messages);
-  const c = useT(common);
-  const qc = useQueryClient();
-  const key = ["hermes", "model", agentId];
-  const { data, isPending, error } = useQuery({ queryKey: key, queryFn: () => api<ModelOptions>(`/admin/hermes/agents/${agentId}/model`) });
-  const save = useMutation({
-    mutationFn: (model: string) => api(`/admin/hermes/agents/${agentId}/model`, { method: "PUT", body: JSON.stringify({ model }) }),
-    onSettled: () => {
-      qc.invalidateQueries({ queryKey: key });
-      qc.invalidateQueries({ queryKey: ["models"] });
-    },
-    meta: { success: c.saved },
-  });
+/** A palette colour in a menu: its little sphere, lit like the figures. */
+function ColorDot({ color }: { color: string }) {
+  return <span aria-hidden className="size-4 shrink-0 rounded-full" style={{ background: `radial-gradient(66% 66% at 40% 38%, ${shade(color, 255, 0.22)}, ${color} 60%, ${shade(color, 0, 0.3)})` }} />;
+}
+
+/** Figma « Nom · dialogue »: the agent's name, its Hermes profile under it. */
+function RenameDialog(props: {
+  open: boolean;
+  name: string;
+  title: string;
+  label: string;
+  hint: string;
+  saving: boolean;
+  saveLabel: string;
+  cancelLabel: string;
+  onClose: () => void;
+  onSave: (name: string) => void;
+}) {
+  const [value, setValue] = useState(props.name);
+  useEffect(() => {
+    if (props.open) setValue(props.name);
+  }, [props.open, props.name]);
+  const valid = !!value.trim() && value.trim() !== props.name;
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>{t.defaultModel}</CardTitle>
-        <CardDescription>
-          {t.modelIntro}
-          {data && ` ${t.modelList} ${data.provider}.`}
-        </CardDescription>
-      </CardHeader>
-      <CardContent>
-        {isPending ? (
-          <Loading />
-        ) : !data ? (
-          <LoadError error={error} />
-        ) : data.models.length === 0 ? (
-          <p className="text-sm text-muted-foreground">{t.modelsEmpty}</p>
-        ) : (
-          <RadioGroup aria-label={t.defaultModel} value={data.defaultModel} onValueChange={(v) => save.mutate(v as string)} disabled={save.isPending}>
-            {data.models.map((m) => (
-              <Field key={m.id} orientation="horizontal">
-                <RadioGroupItem value={m.id} id={`model-${agentId}-${m.id}`} />
-                <FieldContent>
-                  <FieldLabel htmlFor={`model-${agentId}-${m.id}`}>{m.id}</FieldLabel>
-                  {m.reasoning && <FieldDescription>{t.reasoning}</FieldDescription>}
-                </FieldContent>
-              </Field>
-            ))}
-          </RadioGroup>
-        )}
-      </CardContent>
-    </Card>
+    <Dialog open={props.open} onOpenChange={(o) => !o && props.onClose()}>
+      <DialogContent className="sm:max-w-md">
+        <form
+          className="flex flex-col gap-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (valid) props.onSave(value.trim());
+          }}
+        >
+          <DialogHeader>
+            <DialogTitle>{props.title}</DialogTitle>
+          </DialogHeader>
+          <Field>
+            <FormLabel htmlFor="agent-rename" required>
+              {props.label}
+            </FormLabel>
+            <Input id="agent-rename" autoFocus required maxLength={60} value={value} onChange={(e) => setValue(e.target.value)} />
+            <FieldDescription>{props.hint}</FieldDescription>
+          </Field>
+          <DialogFooter>
+            <DialogClose render={<Button type="button" variant="outline" />}>{props.cancelLabel}</DialogClose>
+            <Button type="submit" disabled={!valid || props.saving}>
+              {props.saveLabel}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -400,22 +486,16 @@ function ToolsSection({ agentId }: { agentId: string }) {
     onSettled: () => qc.invalidateQueries({ queryKey: key }),
   });
   return (
-    <ListCard>
-      <ListCardHeader>
-        <CardTitle>{m.tabs.Outils}</CardTitle>
-        <CardDescription>{m.toolsIntro}</CardDescription>
-      </ListCardHeader>
+    <SettingsSection title={m.tabs.Outils} aside={m.applied}>
       {isPending || !data?.length ? (
-        <CardContent className="py-(--card-spacing)">
-          {isPending ? <Loading /> : !data ? <LoadError error={error} /> : <p className="text-sm text-muted-foreground">{m.toolsEmpty}</p>}
-        </CardContent>
+        isPending ? <Loading /> : !data ? <LoadError error={error} /> : <p className="px-1 text-ui text-muted-foreground">{m.toolsEmpty}</p>
       ) : (
-        <ListCardRows>
+        <SettingsCard>
           {data.map((t) => (
             <SettingRow
               key={t.name}
               title={withoutEmoji(t.label)}
-              description={[t.description, !t.configured && m.needsConfig, t.risky && m.riskyNote].filter(Boolean).join(" ")}
+              description={[t.description, !t.configured && m.needsConfig, t.risky && m.riskyNote].filter(Boolean).map((x) => String(x).replace(/\.?$/, ".")).join(" ")}
             >
               <Switch
                 aria-label={withoutEmoji(t.label)}
@@ -427,9 +507,9 @@ function ToolsSection({ agentId }: { agentId: string }) {
               />
             </SettingRow>
           ))}
-        </ListCardRows>
+        </SettingsCard>
       )}
-    </ListCard>
+    </SettingsSection>
   );
 }
 
@@ -448,17 +528,11 @@ function McpSection({ agentId, botName, isDefault }: { agentId: string; botName:
     onSettled: () => qc.invalidateQueries({ queryKey: key }),
   });
   return (
-    <ListCard>
-      <ListCardHeader>
-        <CardTitle>{t.mcpTitle}</CardTitle>
-        <CardDescription>{isDefault ? t.mcpDefault : t.mcpIntro}</CardDescription>
-      </ListCardHeader>
+    <SettingsSection title={t.mcpTitle} aside={isDefault ? t.mcpDefaultShort : t.applied}>
       {isPending || !data?.length ? (
-        <CardContent className="py-(--card-spacing)">
-          {isPending ? <Loading /> : !data ? <LoadError error={error} /> : <p className="text-sm text-muted-foreground">{t.mcpEmpty}</p>}
-        </CardContent>
+        isPending ? <Loading /> : !data ? <LoadError error={error} /> : <p className="px-1 text-ui text-muted-foreground">{t.mcpEmpty}</p>
       ) : (
-        <ListCardRows>
+        <SettingsCard>
           {data.map((m) => (
             // The server's address stays out of the text: it shows on hover.
             <SettingRow
@@ -482,10 +556,10 @@ function McpSection({ agentId, botName, isDefault }: { agentId: string; botName:
               />
             </SettingRow>
           ))}
-        </ListCardRows>
+        </SettingsCard>
       )}
       <AgentMcpCredentials agentId={agentId} botName={botName} server={credentials} onClose={() => setCredentials(null)} />
-    </ListCard>
+    </SettingsSection>
   );
 }
 
@@ -525,26 +599,17 @@ function SkillsSection({ agentId }: { agentId: string }) {
   const list = (skills ?? []).filter((s) => `${s.name} ${s.description} ${s.category ?? ""}`.toLowerCase().includes(filter.toLowerCase()));
 
   return (
-    <ListCard>
-      <ListCardHeader>
-        <CardTitle>
-          {t.skillsTitle}
-          {skills && ` (${skills.length})`}
-        </CardTitle>
-        <CardDescription>{t.skillsHint}</CardDescription>
-      </ListCardHeader>
-      <CardContent className="flex flex-col gap-3 py-(--card-spacing)">
-        <Input aria-label={t.filterSkills} value={filter} onChange={(e) => setFilter(e.target.value)} placeholder={t.filter} />
-        {isPending ? (
-          <Loading />
-        ) : !skills ? (
-          <LoadError error={error} />
-        ) : (
-          list.length === 0 && <p className="text-sm text-muted-foreground">{skills.length ? t.skillsNoMatch : t.skillsEmpty}</p>
-        )}
-      </CardContent>
+    <SettingsSection title={t.skillsTitle} aside={skills ? t.skillsCount(skills.length) : undefined}>
+      <Input aria-label={t.filterSkills} value={filter} onChange={(e) => setFilter(e.target.value)} placeholder={t.filter} />
+      {isPending ? (
+        <Loading />
+      ) : !skills ? (
+        <LoadError error={error} />
+      ) : (
+        list.length === 0 && <p className="px-1 text-ui text-muted-foreground">{skills.length ? t.skillsNoMatch : t.skillsEmpty}</p>
+      )}
       {list.length > 0 && (
-        <ListCardRows>
+        <SettingsCard>
           {list.map((s) => (
             <SettingRow
               key={s.name}
@@ -573,9 +638,9 @@ function SkillsSection({ agentId }: { agentId: string }) {
               <Switch aria-label={s.name} checked={s.enabled} onCheckedChange={(enabled) => toggle.mutate({ name: s.name, enabled })} />
             </SettingRow>
           ))}
-        </ListCardRows>
+        </SettingsCard>
       )}
-    </ListCard>
+    </SettingsSection>
   );
 }
 

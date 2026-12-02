@@ -36,9 +36,6 @@ export function AgentWebhooks({ agentId }: { agentId: string }) {
   const { data, isPending, error } = useQuery({ queryKey: key, queryFn: () => api<BotWebhook[]>(path) });
   /** The form: a trigger being edited, or true for a new one. */
   const [form, setForm] = useState<BotWebhook | true | null>(null);
-  /** Address of the trigger just created, shown this once. */
-  const [created, setCreated] = useState<string | null>(null);
-
   const toggle = useMutation({
     mutationFn: ({ id, enabled }: { id: string; enabled: boolean }) => api(`${path}/${id}`, { method: "PATCH", body: JSON.stringify({ enabled }) }),
     onSettled: refresh,
@@ -105,6 +102,25 @@ export function AgentWebhooks({ agentId }: { agentId: string }) {
           ))}
         </ListCardRows>
       )}
+      <TriggerDialogs agentId={agentId} form={form} onForm={setForm} />
+    </ListCard>
+  );
+}
+
+/**
+ * A trigger's form (edit, or new with `form === true`), then the address of a new one, shown once:
+ * opened from the triggers' list and from the rows of the agent's page.
+ */
+export function TriggerDialogs({ agentId, form, onForm }: { agentId: string; form: BotWebhook | true | null; onForm: (form: BotWebhook | true | null) => void }) {
+  const t = useT(messages);
+  const qc = useQueryClient();
+  const path = `/agents/${agentId}/webhooks`;
+  const refresh = () =>
+    Promise.all([qc.invalidateQueries({ queryKey: ["agents", agentId, "webhooks"] }), qc.invalidateQueries({ queryKey: agentMarksQuery.queryKey })]);
+  const [created, setCreated] = useState<string | null>(null);
+  const setForm = onForm;
+  return (
+    <>
       <Dialog open={!!form} onOpenChange={(open) => !open && setForm(null)}>
         <DialogContent className="sm:max-w-md">
           {form && (
@@ -136,7 +152,7 @@ export function AgentWebhooks({ agentId }: { agentId: string }) {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </ListCard>
+    </>
   );
 }
 
@@ -148,9 +164,11 @@ function WebhookForm({ path, hook, onDone }: { path: string; hook: BotWebhook | 
   const [instructions, setInstructions] = useState(hook?.instructions ?? "");
   const [dedupeField, setDedupeField] = useState(hook?.dedupeField ?? "");
   const [autoMerge, setAutoMerge] = useState(hook?.autoMerge ?? false);
+  const [enabled, setEnabled] = useState(hook?.enabled ?? true);
+  const remove = useMutation({ mutationFn: () => api(`${path}/${hook!.id}`, { method: "DELETE" }), onSuccess: () => onDone() });
   const save = useMutation({
     mutationFn: () => {
-      const body = JSON.stringify({ name, instructions, dedupeField, autoMerge });
+      const body = JSON.stringify({ name, instructions, dedupeField, autoMerge, ...(hook && { enabled }) });
       return hook ? api(`${path}/${hook.id}`, { method: "PATCH", body }).then(() => undefined) : api<{ url: string }>(path, { method: "POST", body }).then((r) => r.url);
     },
     onSuccess: onDone,
@@ -198,6 +216,15 @@ function WebhookForm({ path, hook, onDone }: { path: string; hook: BotWebhook | 
           </FieldContent>
           <Switch id={`${id}-merge`} checked={autoMerge} onCheckedChange={setAutoMerge} />
         </Field>
+        {hook && (
+          <Field orientation="horizontal">
+            <FieldContent>
+              <FieldLabel htmlFor={`${id}-enabled`}>{t.enabled}</FieldLabel>
+              <FieldDescription>{t.enabledHelp}</FieldDescription>
+            </FieldContent>
+            <Switch id={`${id}-enabled`} checked={enabled} onCheckedChange={setEnabled} />
+          </Field>
+        )}
       </FieldGroup>
       {save.error && (
         <p role="alert" className="text-sm text-destructive">
@@ -205,6 +232,17 @@ function WebhookForm({ path, hook, onDone }: { path: string; hook: BotWebhook | 
         </p>
       )}
       <DialogFooter>
+        {hook && (
+          <Button
+            type="button"
+            variant="ghost"
+            className="mr-auto text-destructive"
+            disabled={remove.isPending}
+            onClick={async () => (await confirmAction({ title: t.deleteTitle(hook.name), description: t.deleteBody, action: t.delete })) && remove.mutate()}
+          >
+            {t.delete}
+          </Button>
+        )}
         <DialogClose render={<Button type="button" variant="outline" />}>{c.cancel}</DialogClose>
         <Button type="submit" disabled={save.isPending}>
           {save.isPending ? c.saving : c.save}

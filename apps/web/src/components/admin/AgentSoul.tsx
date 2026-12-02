@@ -1,11 +1,11 @@
+import { SettingsSection } from "@/components/settings/parts";
 import { confirmAction } from "@/lib/confirm";
 import { soulTemplate } from "@agora/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useAutosave } from "@/lib/autosave";
 import { Button } from "@/components/ui/button";
-import { Card, CardAction, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
-import { Field, FieldContent, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/textarea";
 import { RichTextEditor } from "@/components/editor/RichTextEditor";
 import { api } from "@/lib/api";
@@ -90,11 +90,9 @@ export function AgentSoul({ agentId, agentName }: { agentId: string; agentName: 
   if (!data) return <CardShell title={t.soulTitle} intro={t.soulIntro}>{isPending ? <Loading /> : <LoadError error={error} />}</CardShell>;
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>{t.soulTitle}</CardTitle>
-        <CardDescription>{t.soulIntro}</CardDescription>
-        <CardAction>
+    <SettingsSection
+      title={t.soulTitle}
+      action={
           <Button
             variant="outline"
             size="sm"
@@ -102,9 +100,9 @@ export function AgentSoul({ agentId, agentName }: { agentId: string; agentName: 
           >
             {t.useTemplate}
           </Button>
-        </CardAction>
-      </CardHeader>
-      <CardContent>
+      }
+    >
+        <p className="-mt-1 px-1 text-ui text-muted-foreground">{t.soulIntro}</p>
         {/* SOUL.md is Markdown: edited formatted, written back as Markdown. */}
         <RichTextEditor
           key={version}
@@ -115,12 +113,11 @@ export function AgentSoul({ agentId, agentName }: { agentId: string; agentName: 
             setValue(latest.current);
             autosave.schedule();
           }}
-          className="h-96 overflow-hidden rounded-lg border"
+          className="h-112 overflow-hidden rounded-xl border bg-card"
           contentClassName="min-h-full px-4 py-3"
         />
-      </CardContent>
       {autosave.status !== "idle" && (
-        <CardFooter className="justify-end gap-2 text-xs text-muted-foreground" aria-live="polite">
+        <div className="flex justify-end gap-2 px-1 text-xs text-muted-foreground" aria-live="polite">
           {autosave.status === "error" ? (
             <>
               <span className="text-destructive">{t.notSaved}</span>
@@ -133,9 +130,9 @@ export function AgentSoul({ agentId, agentName }: { agentId: string; agentName: 
           ) : (
             c.saving
           )}
-        </CardFooter>
+        </div>
       )}
-    </Card>
+    </SettingsSection>
   );
 }
 
@@ -165,37 +162,27 @@ export function AgentMemory({ agentId }: { agentId: string }) {
   if (!data) return <CardShell title={t.memoryTitle} intro={t.memoryIntro}>{isPending ? <Loading /> : <LoadError error={error} />}</CardShell>;
   const dirty = notes !== data.notes || users !== data.users;
 
+  // Figma « Mémoire · page »: one section per file, its text, how long it is against the advice.
   const field = (id: string, file: string, label: string, hint: string, value: string, set: (v: string) => void, limit: number) => (
-    <Field>
-      <FieldContent>
-        <FieldLabel htmlFor={id}>{label}</FieldLabel>
-        <FieldDescription>{hint}</FieldDescription>
-      </FieldContent>
-      <Textarea id={id} title={file} value={value} onChange={(e) => set(e.target.value)} placeholder={t.empty} className="h-44 resize-y field-sizing-fixed" />
-      <FieldDescription className={cn(value.length > limit && "text-warning")}>{t.advised(value.length, limit)}</FieldDescription>
-    </Field>
+    <SettingsSection title={<label htmlFor={id}>{label}</label>} aside={hint}>
+      <Textarea id={id} title={file} value={value} onChange={(e) => set(e.target.value)} placeholder={t.empty} className="h-44 resize-y rounded-xl bg-card field-sizing-fixed" />
+      <p className={cn("px-1 text-xs text-muted-foreground", value.length > limit && "text-warning")}>{t.advised(value.length, limit)}</p>
+    </SettingsSection>
   );
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>{t.memoryTitle}</CardTitle>
-        <CardDescription>{t.memoryIntro}</CardDescription>
-      </CardHeader>
-      <CardContent>
-        <FieldGroup>
-          {field("agent-memory-notes", "MEMORY.md", t.notes, t.notesHint, notes, setNotes, 2200)}
-          {field("agent-memory-users", "USER.md", t.users, t.usersHint, users, setUsers, 1375)}
-        </FieldGroup>
-      </CardContent>
+    <>
+      <p className="-mt-4 px-1 text-ui text-muted-foreground">{t.memoryIntro}</p>
+      {field("agent-memory-notes", "MEMORY.md", t.notes, t.notesHint, notes, setNotes, 2200)}
+      {field("agent-memory-users", "USER.md", t.users, t.usersHint, users, setUsers, 1375)}
       {dirty && (
-        <CardFooter className="justify-end">
+        <div className="flex justify-end">
           <Button disabled={save.isPending} onClick={() => save.mutate()}>
             {save.isPending ? c.saving : c.save}
           </Button>
-        </CardFooter>
+        </div>
       )}
-    </Card>
+    </>
   );
 }
 

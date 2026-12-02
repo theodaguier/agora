@@ -45,7 +45,7 @@ export function AvatarPicker(props: {
               aria-label={c}
               className="size-10 min-w-10 rounded-full p-0 ring-offset-2 ring-offset-background aria-pressed:ring-2 aria-pressed:ring-foreground"
             >
-              <AgentAvatar agent={{ avatar: { color: c, shape: props.shape } }} className="size-10" />
+              <AgentAvatar agent={{ avatar: { color: c, shape: "circle" } }} className="size-10" />
             </ToggleGroupItem>
           ))}
         </ToggleGroup>

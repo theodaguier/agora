@@ -30,6 +30,8 @@ export const agentTriggers = defineMessages({
     field: "Event identifier",
     fieldPlaceholder: "issue.id",
     fieldHelp: "Field of the received JSON that names the event: calls with the same value count as one for 24 hours. Empty: identical calls only.",
+    enabled: "On",
+    enabledHelp: "Off: calls to its address are ignored.",
     autoMerge: "Merge on its own when safe",
     autoMergeHelp:
       "Pull requests of the code sessions it starts merge without asking when CI passes and they touch no migrations, secrets, CI, deployment or dependencies. Anything else waits for your approval, with the reason.",
@@ -66,6 +68,8 @@ export const agentTriggers = defineMessages({
     field: "Identifiant de l'événement",
     fieldPlaceholder: "issue.id",
     fieldHelp: "Champ du JSON reçu qui nomme l'événement : les appels de même valeur comptent pour un seul pendant 24 heures. Vide : seuls les appels identiques.",
+    enabled: "Actif",
+    enabledHelp: "Coupé : les appels à son adresse sont ignorés.",
     autoMerge: "Merger seul quand c'est sûr",
     autoMergeHelp:
       "Les PR des sessions de code qu'il lance sont mergées sans te demander si la CI passe et qu'elles ne touchent ni migrations, ni secrets, ni CI, ni déploiement, ni dépendances. Le reste attend ta validation, avec la raison.",
