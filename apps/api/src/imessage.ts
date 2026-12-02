@@ -13,6 +13,7 @@
  * their phone as plain text. One to one only: group chats on the bridge are ignored.
  */
 import { timingSafeEqual } from "node:crypto";
+import { renderEvent, type ConversationEvent } from "@agora/core";
 import { and, eq, gt, isNotNull, isNull, or } from "drizzle-orm";
 import { z } from "zod";
 import { MAX_FILE, storeAttachment } from "./attachments";
@@ -38,6 +39,7 @@ const messages = defineMessages({
     tooMany: "That's a lot of messages at once: wait a few minutes before the next one.",
     newChat: "New conversation: what can I do for you?",
     more: "More in the app:",
+    retry: "Try again in a few minutes.",
     chatTitle: "iMessage",
   },
   fr: {
@@ -48,6 +50,7 @@ const messages = defineMessages({
     tooMany: "Beaucoup de messages d'un coup : attends quelques minutes avant le suivant.",
     newChat: "Nouvelle conversation : qu'est-ce que je peux faire pour toi ?",
     more: "La suite dans l'app :",
+    retry: "Réessaie dans quelques minutes.",
     chatTitle: "iMessage",
   },
 });
@@ -377,12 +380,23 @@ async function chatOf(userId: string, previous: LinkRow | null, title: string) {
 
 type Posted = { id: string; conversationId: string; kind: string; text: string; authorAgentId?: string | null; data?: unknown };
 
+/** Events that end a turn without a reply: without them the phone would only get silence. */
+const TURN_FAILURES = new Set<ConversationEvent["type"]>(["bot.failed", "bot.interrupted", "bot.noAllowedModel"]);
+
+const turnFailure = (m: Posted) => {
+  if (m.kind !== "event") return null;
+  const event = (m.data as { event?: ConversationEvent } | null)?.event;
+  return event && TURN_FAILURES.has(event.type) ? event : null;
+};
+
 /**
  * A bot's message in a chat linked to iMessage goes to the phone too (messages.ts calls this for every
- * message posted). True when it was sent: the app's own notification is then left out.
+ * message posted), and so does a turn that failed. True when it was sent: the app's own notification is
+ * then left out.
  */
 export async function relayToImessage(m: Posted) {
-  if (m.kind !== "bot" || !m.authorAgentId || !imessageEnabled()) return false;
+  const failure = turnFailure(m);
+  if (!imessageEnabled() || !(failure || (m.kind === "bot" && m.authorAgentId))) return false;
   const [row] = await db
     .select({ chatGuid: imessageLink.chatGuid, locale: user.locale })
     .from(imessageLink)
@@ -391,7 +405,10 @@ export async function relayToImessage(m: Posted) {
   if (!row?.chatGuid) return false;
   const locale: Locale = await userLocale(row.locale);
   const link = `${env.WEB_ORIGIN.replace(/\/$/, "")}/c/${m.conversationId}`;
-  const text = imessageReply(m.text, m.data as Record<string, unknown> | null, link, tr(messages, locale).more);
+  const text = failure
+    ? // The other two already say what to do.
+      renderEvent(failure, locale) + (failure.type === "bot.failed" ? ` ${tr(messages, locale).retry}` : "")
+    : imessageReply(m.text, m.data as Record<string, unknown> | null, link, tr(messages, locale).more);
   if (!text) return false;
   await sendImessage(row.chatGuid, text);
   return true;
