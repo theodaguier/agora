@@ -1,56 +1,57 @@
 import { useQuery } from "@tanstack/react-query";
-import { BrainIcon, SearchIcon, CloseIcon, ExternalLinkIcon, MaximizeIcon, SlidersIcon } from "@/components/icons";
-import { useEffect, useMemo, useState } from "react";
+import { BrainIcon, ChevronDownIcon, CloseIcon, SearchIcon } from "@/components/icons";
+import { useEffect, useMemo, useState, type KeyboardEvent } from "react";
 import { Streamdown } from "streamdown";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
-import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/components/ui/item";
-import { Separator } from "@/components/ui/separator";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Spinner } from "@/components/ui/spinner";
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { PaneHeader } from "@/components/TwoPane";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { api } from "@/lib/api";
+import { dateFormat } from "@/lib/intl";
 import { adminAgentsQuery } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 import { MemoryGraph } from "./MemoryGraph";
 import { type WikiEdge, type WikiNode, type WikiNodeType } from "@/lib/wiki-graph";
-import { defineMessages, useT } from "@/i18n";
-import { LoadError, LoadFailed, Loading } from "./ui";
+import { defineMessages, intlLocale, useT } from "@/i18n";
+import { LoadError, LoadFailed } from "./ui";
 
 /** Only what the graph needs: it refreshes faster while the curator runs. */
 type CuratorStatus = { running: boolean };
 type Graph = { nodes: WikiNode[]; edges: WikiEdge[]; status: CuratorStatus };
 type Page = { id: string; meta: Record<string, string | string[]>; body: string };
+type Hit = { id: string; snippet: string };
 
 /** Legend order. */
 const LEGEND: WikiNodeType[] = ["agent", "entity", "concept", "comparison", "query", "session", "raw", "ghost"];
 
 const messages = defineMessages<{
   legend: Record<WikiNodeType, string>;
-  type: Record<WikiNodeType, string>;
   title: string;
-  intro: string;
   empty: string;
   emptyHint: string;
   searchLabel: string;
   searchPlaceholder: string;
-  noPage: string;
-  updated: (date: string) => string;
+  pages: string;
+  inText: string;
+  noResult: string;
+  meta: (date?: string, authors?: string) => string;
   closePage: string;
   ghost: string;
   agent: string;
-  linked: (n: number) => string;
-  openWindow: string;
   shown: string;
-  fullScreen: string;
-  exitFullScreen: string;
+  allPages: string;
+  someTypes: (n: number) => string;
+  loading: string;
 }>({
   en: {
     legend: {
@@ -59,36 +60,26 @@ const messages = defineMessages<{
       concept: "Concepts",
       comparison: "Comparisons",
       query: "Questions",
-      session: "Sessions",
+      session: "Daily logs",
       raw: "Raw sources",
       ghost: "Links without a page",
     },
-    type: {
-      agent: "Agent",
-      entity: "Entity",
-      concept: "Concept",
-      comparison: "Comparison",
-      query: "Question",
-      session: "Daily log",
-      raw: "Raw source",
-      ghost: "Page to create",
-    },
-    title: "Second brain",
-    intro: "The agents' shared wiki. Every conversation is added to it, then the curator compiles it into linked pages.",
+    title: "Memory",
     empty: "Memory is still empty.",
     emptyHint: "It fills up with every conversation with an agent. Pages will show up here after the first compilation.",
-    searchLabel: "Search memory",
-    searchPlaceholder: "Search for a page…",
-    noPage: "No pages.",
-    updated: (date) => `, updated ${date}`,
+    searchLabel: "Search pages and keywords",
+    searchPlaceholder: "Search a page",
+    pages: "Pages",
+    inText: "In the text",
+    noResult: "Nothing found.",
+    meta: (date, authors) => [date && `Updated ${date}`, authors && `${date ? "by" : "Written by"} ${authors}`].filter(Boolean).join(" "),
     closePage: "Close page",
     ghost: "This page is referenced but doesn't exist yet. The curator will create it when the topic comes up again.",
-    agent: "Pages and conversations linked to this agent.",
-    linked: (n) => (n === 1 ? "Linked to 1 page" : `Linked to ${n} pages`),
-    openWindow: "Open in a new tab",
+    agent: "The pages and conversations linked to this agent.",
     shown: "Pages shown",
-    fullScreen: "Full screen",
-    exitFullScreen: "Exit full screen",
+    allPages: "All pages",
+    someTypes: (n) => (n === 1 ? "1 kind" : `${n} kinds`),
+    loading: "Loading memory",
   },
   fr: {
     legend: {
@@ -97,67 +88,91 @@ const messages = defineMessages<{
       concept: "Concepts",
       comparison: "Comparaisons",
       query: "Questions",
-      session: "Sessions",
+      session: "Journaux du jour",
       raw: "Sources brutes",
       ghost: "Liens sans page",
     },
-    type: {
-      agent: "Agent",
-      entity: "Entité",
-      concept: "Concept",
-      comparison: "Comparaison",
-      query: "Question",
-      session: "Journal du jour",
-      raw: "Source brute",
-      ghost: "Page à créer",
-    },
-    title: "Second cerveau",
-    intro: "Le wiki commun des agents. Chaque conversation y est versée, puis le curateur la compile en pages reliées entre elles.",
+    title: "Mémoire",
     empty: "La mémoire est encore vide.",
     emptyHint: "Elle se remplit à chaque conversation avec un agent. Les pages apparaîtront ici après la première compilation.",
-    searchLabel: "Chercher dans la mémoire",
-    searchPlaceholder: "Chercher une page…",
-    noPage: "Aucune page.",
-    updated: (date) => `, mis à jour le ${date}`,
+    searchLabel: "Chercher une page ou un mot-clé",
+    searchPlaceholder: "Chercher une page",
+    pages: "Pages",
+    inText: "Dans le contenu",
+    noResult: "Aucun résultat.",
+    meta: (date, authors) => [date && `Mis à jour le ${date}`, authors && `${date ? "par" : "Écrit par"} ${authors}`].filter(Boolean).join(" "),
     closePage: "Fermer la page",
     ghost: "Cette page est citée mais n'existe pas encore. Le curateur la créera quand le sujet reviendra.",
     agent: "Les pages et conversations reliées à cet agent.",
-    linked: (n) => `Liée à ${n} page${n > 1 ? "s" : ""}`,
-    openWindow: "Ouvrir dans un nouvel onglet",
     shown: "Pages affichées",
-    fullScreen: "Plein écran",
-    exitFullScreen: "Quitter le plein écran",
+    allPages: "Toutes les pages",
+    someTypes: (n) => `${n} type${n > 1 ? "s" : ""}`,
+    loading: "Chargement de la mémoire",
   },
 });
 
 // Stable empties while the graph loads, so the memos below don't recompute every render.
 const noNodes: WikiNode[] = [];
 const noEdges: WikiEdge[] = [];
+const noHits: Hit[] = [];
 
-/** Opens the graph alone, the whole page for it, in a new browser tab. */
-function openBrainTab() {
-  window.open("/memory", "_blank", "noopener");
+/** A vault date (2026-09-22) as people say it: « 22 septembre », the year only when it isn't this one. */
+function dayOf(value: string) {
+  const date = new Date(`${value}T12:00:00`);
+  if (Number.isNaN(date.getTime())) return value;
+  const year = date.getFullYear() !== new Date().getFullYear();
+  return dateFormat({ day: "numeric", month: "long", ...(year && { year: "numeric" }) }).format(date);
 }
 
-/** Follows the browser's full screen mode, toggled from the standalone window. */
-function useFullScreen() {
-  const [on, setOn] = useState(() => !!document.fullscreenElement);
+/** Lower case without accents, one character for one (the API's `fold`): an index found in it points into the original. */
+const fold = (text: string) =>
+  [...text]
+    .map((c) => {
+      const plain = c.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+      return plain.length === c.length ? plain : c;
+    })
+    .join("");
+
+/** The searched words stand out in a title or a passage. */
+function Marked({ text, words }: { text: string; words: string[] }) {
+  const folded = fold(text);
+  const on = new Array<boolean>(text.length).fill(false);
+  for (const w of words) for (let i = folded.indexOf(w); i >= 0; i = folded.indexOf(w, i + 1)) on.fill(true, i, i + w.length);
+  const parts: { text: string; on: boolean }[] = [];
+  for (let i = 0; i < text.length; i++) {
+    const last = parts.at(-1);
+    if (last && last.on === on[i]) last.text += text[i];
+    else parts.push({ text: text[i]!, on: on[i]! });
+  }
+  return parts.map((p, i) =>
+    p.on ? (
+      <span key={i} className="font-medium text-foreground">
+        {p.text}
+      </span>
+    ) : (
+      p.text
+    ),
+  );
+}
+
+/** Waits for the typing to settle before searching the pages' text. */
+function useSettled(value: string, ms = 200) {
+  const [settled, setSettled] = useState(value);
   useEffect(() => {
-    const sync = () => setOn(!!document.fullscreenElement);
-    document.addEventListener("fullscreenchange", sync);
-    return () => document.removeEventListener("fullscreenchange", sync);
-  }, []);
-  const toggle = () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(() => {});
-  return [on, toggle] as const;
+    const id = setTimeout(() => setSettled(value), ms);
+    return () => clearTimeout(id);
+  }, [value, ms]);
+  return settled;
 }
 
 /**
- * Second brain: the agents' shared wiki, as an interactive graph. It fills its parent's height
- * (the settings pane, or the whole `/memory` window when `standalone`).
+ * Memory (the second brain): the agents' shared wiki as one graph filling the pane, under the list
+ * header every v3 page has. A page opens in a pane docked on the right; the search finds pages by
+ * their title or tags, and keywords in their text.
  */
-export function WikiMemory({ standalone = false, inTab = false }: { standalone?: boolean; inTab?: boolean }) {
+export function WikiMemory() {
   const t = useT(messages);
-  const [fullScreen, toggleFullScreen] = useFullScreen();
+  const mobile = useIsMobile();
   const graph = useQuery({
     queryKey: ["wiki", "graph"],
     queryFn: () => api<Graph>("/admin/wiki/graph"),
@@ -168,28 +183,59 @@ export function WikiMemory({ standalone = false, inTab = false }: { standalone?:
   const [hidden, setHidden] = useState<Set<WikiNodeType>>(() => new Set<WikiNodeType>(["raw"]));
   const [selected, setSelected] = useState<string | null>(null);
   const [query, setQuery] = useState("");
+  const [active, setActive] = useState(0);
 
-  // A profile's slug (bot-76a4ae2e) is shown as its bot's name.
+  // A profile's slug (bot-76a4ae2e) is shown as its bot's name, a daily log's date as a day.
   const { data: agents } = useQuery(adminAgentsQuery);
   const nodes = useMemo(() => {
     const raw = graph.data?.nodes ?? noNodes;
     const names = new Map((agents ?? []).map((a) => [a.hermesProfile, a.name]));
-    if (!names.size) return raw;
-    // A bot deleted since (its slug, no bot behind it) is no longer a page anyone can open.
-    return raw.filter((n) => !(n.type === "agent" && !names.has(n.label) && /^bot-[0-9a-f]+$/.test(n.label))).map((n) => (names.has(n.label) ? { ...n, label: names.get(n.label)! } : n));
+    return (
+      raw
+        // A bot deleted since (its slug, no bot behind it) is no longer a page anyone can open.
+        .filter((n) => !(names.size && n.type === "agent" && !names.has(n.label) && /^bot-[0-9a-f]+$/.test(n.label)))
+        .map((n) =>
+          names.has(n.label) ? { ...n, label: names.get(n.label)! } : n.type === "session" && /^\d{4}-\d{2}-\d{2}$/.test(n.label) ? { ...n, label: dayOf(n.label) } : n,
+        )
+    );
   }, [graph.data, agents]);
+  const byId = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes]);
   const edges = graph.data?.edges ?? noEdges;
   const counts = useMemo(() => {
     const c = {} as Record<WikiNodeType, number>;
     for (const n of nodes) c[n.type] = (c[n.type] ?? 0) + 1;
     return c;
   }, [nodes]);
-  const matches = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return null;
-    return nodes.filter((n) => n.label.toLowerCase().includes(q) || n.id.toLowerCase().includes(q) || n.tags?.some((t) => t.toLowerCase().includes(q)));
-  }, [nodes, query]);
-  const highlight = useMemo(() => (matches ? new Set(matches.map((n) => n.id)) : null), [matches]);
+  const present = LEGEND.filter((type) => counts[type]);
+  const shownTypes = present.filter((type) => !hidden.has(type));
+  const shownCount = nodes.filter((n) => !hidden.has(n.type)).length;
+
+  // Search: pages by their title or tags at once, keywords in their text once the typing settles.
+  const words = useMemo(() => fold(query).split(/\s+/).filter(Boolean), [query]);
+  const settled = useSettled(query.trim());
+  const text = useQuery({
+    queryKey: ["wiki", "search", settled],
+    queryFn: () => api<Hit[]>(`/admin/wiki/search?q=${encodeURIComponent(settled)}`),
+    enabled: settled.length >= 2,
+    placeholderData: (previous) => previous,
+  });
+  const pageHits = useMemo(() => {
+    if (!words.length) return noNodes;
+    return nodes
+      .filter((n) => {
+        const hay = fold([n.label, ...(n.tags ?? [])].join(" "));
+        return words.every((w) => hay.includes(w));
+      })
+      .slice(0, 8);
+  }, [nodes, words]);
+  const textHits = useMemo(() => {
+    if (!words.length || settled.length < 2) return noHits;
+    const shown = new Set(pageHits.map((n) => n.id));
+    return (text.data ?? noHits).filter((h) => byId.has(h.id) && !shown.has(h.id));
+  }, [text.data, pageHits, byId, words, settled]);
+  const results = useMemo(() => [...pageHits.map((n) => n.id), ...textHits.map((h) => h.id)], [pageHits, textHits]);
+  const highlight = useMemo(() => (words.length ? new Set(results) : null), [words, results]);
+  useEffect(() => setActive(0), [query]);
 
   const toggle = (type: WikiNodeType) =>
     setHidden((prev) => {
@@ -201,101 +247,176 @@ export function WikiMemory({ standalone = false, inTab = false }: { standalone?:
 
   const select = (id: string | null) => {
     if (id) {
-      const node = nodes.find((n) => n.id === id);
+      const node = byId.get(id);
       if (node && hidden.has(node.type)) toggle(node.type);
     }
     setSelected(id);
   };
 
+  const choose = (id: string) => {
+    select(id);
+    setQuery("");
+  };
+
+  const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      if (results.length) setActive((i) => (i + (e.key === "ArrowDown" ? 1 : results.length - 1)) % results.length);
+    } else if (e.key === "Enter" && results[active]) {
+      e.preventDefault();
+      choose(results[active]!);
+    } else if (e.key === "Escape") setQuery("");
+  };
+
+  const open = words.length > 0;
+  const searching = settled !== query.trim() || (settled.length >= 2 && text.isFetching);
+  const row = (id: string, i: number, snippet?: string) => {
+    const node = byId.get(id)!;
+    return (
+      <button
+        key={id}
+        type="button"
+        role="option"
+        aria-selected={i === active}
+        onMouseEnter={() => setActive(i)}
+        onClick={() => choose(id)}
+        className={cn("flex w-full min-w-0 flex-col gap-0.5 rounded-md px-2 py-1.5 text-left outline-none", i === active && "bg-accent")}
+      >
+        <span className="w-full min-w-0 truncate text-ui">
+          <Marked text={node.label} words={words} />
+        </span>
+        {snippet && (
+          <span className="line-clamp-2 text-xs text-muted-foreground">
+            <Marked text={snippet} words={words} />
+          </span>
+        )}
+      </button>
+    );
+  };
+
+  const search = (
+    <div className={cn("relative", mobile ? "w-40" : "w-60")}>
+      <InputGroup className="h-8 text-ui">
+        <InputGroupAddon>
+          <SearchIcon />
+        </InputGroupAddon>
+        <InputGroupInput
+          aria-label={t.searchLabel}
+          role="combobox"
+          aria-expanded={open}
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={onKey}
+          placeholder={t.searchPlaceholder}
+        />
+      </InputGroup>
+      <Popover open={open} onOpenChange={(next) => !next && setQuery("")}>
+        <PopoverTrigger nativeButton={false} tabIndex={-1} render={<div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0" />} />
+        <PopoverContent align="end" sideOffset={6} initialFocus={false} finalFocus={false} className="w-95 p-1">
+          <div role="listbox" aria-label={t.searchLabel} className="flex max-h-112 flex-col gap-px overflow-y-auto">
+            {pageHits.length > 0 && <p className="px-2 pt-1.5 pb-1 text-xs font-medium text-muted-foreground">{t.pages}</p>}
+            {pageHits.map((n, i) => row(n.id, i))}
+            {(textHits.length > 0 || searching) && (
+              <p className="flex items-center gap-2 px-2 pt-2 pb-1 text-xs font-medium text-muted-foreground">
+                {t.inText}
+                {searching && <Spinner className="size-3" />}
+              </p>
+            )}
+            {textHits.map((h, i) => row(h.id, pageHits.length + i, h.snippet))}
+            {!results.length && !searching && <p className="px-2 py-2 text-xs text-muted-foreground">{t.noResult}</p>}
+          </div>
+        </PopoverContent>
+      </Popover>
+    </div>
+  );
+
+  const types = (
+    <DropdownMenu>
+      <DropdownMenuTrigger render={<Button variant="outline" size="sm" aria-label={t.shown} />}>
+        {shownTypes.length === present.filter((type) => type !== "raw").length && !shownTypes.includes("raw")
+          ? t.allPages
+          : shownTypes.length === 1
+            ? t.legend[shownTypes[0]!]
+            : t.someTypes(shownTypes.length)}
+        <ChevronDownIcon data-icon="inline-end" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-56">
+        {present.map((type) => (
+          <DropdownMenuCheckboxItem key={type} checked={!hidden.has(type)} onCheckedChange={() => toggle(type)} closeOnClick={false}>
+            {t.legend[type]}
+          </DropdownMenuCheckboxItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+
   return (
     <section className="flex min-h-0 flex-1 flex-col">
-      {/* The title where every settings tab has it (in their column, the same top space); the graph then
-          takes the whole width and height left, out of the column. */}
-      <div className={cn("flex items-center gap-2", inTab ? "px-6 pt-5 pb-2" : "mx-auto w-full max-w-2xl px-4 pt-6 pb-2 sm:px-10 sm:pt-16")}>
-        <h2 className="text-title font-medium">{t.title}</h2>
-        <span className="flex-1" />
-        {graph.data && (
-          <>
-          <div className="relative w-56">
-            <InputGroup className="h-8 bg-transparent text-ui dark:bg-transparent">
-              <InputGroupAddon>
-                <SearchIcon />
-              </InputGroupAddon>
-              <InputGroupInput aria-label={t.searchLabel} value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t.searchPlaceholder} />
-            </InputGroup>
-            <Popover open={!!matches} onOpenChange={(open) => !open && setQuery("")}>
-              <PopoverTrigger nativeButton={false} tabIndex={-1} render={<div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0" />} />
-              <PopoverContent align="start" sideOffset={6} initialFocus={false} finalFocus={false} className="w-(--anchor-width) p-1">
-                <ItemGroup className="max-h-64 gap-0 overflow-y-auto has-data-[size=xs]:gap-0">
-                  {matches?.slice(0, 12).map((n) => (
-                    <Item key={n.id} size="xs" role="listitem" className="text-left hover:bg-muted" render={<button type="button" onClick={() => select(n.id)} />}>
-                      <ItemContent>
-                        <ItemTitle className="text-ui">{n.label}</ItemTitle>
-                      </ItemContent>
-                    </Item>
-                  ))}
-                  {matches && !matches.length && <p className="px-2.5 py-2 text-xs text-subtle-foreground">{t.noPage}</p>}
-                </ItemGroup>
-              </PopoverContent>
-            </Popover>
-          </div>
-          <DropdownMenu>
-            <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label={t.shown} className="text-muted-foreground" />}>
-              <SlidersIcon />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-56">
-              {LEGEND.filter((type) => counts[type]).map((type) => (
-                <DropdownMenuCheckboxItem key={type} checked={!hidden.has(type)} onCheckedChange={() => toggle(type)} closeOnClick={false}>
-                  {t.legend[type]}
-                </DropdownMenuCheckboxItem>
-              ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
-          </>
-        )}
-        {!inTab && (
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label={standalone ? (fullScreen ? t.exitFullScreen : t.fullScreen) : t.openWindow}
-            title={standalone ? (fullScreen ? t.exitFullScreen : t.fullScreen) : t.openWindow}
-            onClick={standalone ? toggleFullScreen : openBrainTab}
-            className="text-muted-foreground"
-          >
-            {standalone ? <MaximizeIcon /> : <ExternalLinkIcon />}
-          </Button>
-        )}
-      </div>
-
-      <div className="relative min-h-0 flex-1">
-        {graph.isPending && <Loading />}
-        {!graph.data && graph.isError && <LoadFailed error={graph.error} onRetry={() => void graph.refetch()} />}
-        {graph.data &&
-          (nodes.length ? (
-            <MemoryGraph nodes={nodes} edges={edges} hidden={hidden} selected={selected} highlight={highlight} onSelect={select} />
-          ) : (
-            <Empty className="h-full">
-              <EmptyHeader>
-                <EmptyMedia variant="icon">
-                  <BrainIcon />
-                </EmptyMedia>
-                <EmptyTitle>{t.empty}</EmptyTitle>
-                <EmptyDescription>{t.emptyHint}</EmptyDescription>
-              </EmptyHeader>
-            </Empty>
-          ))}
+      <PaneHeader
+        title={t.title}
+        count={graph.data && nodes.length ? shownCount : undefined}
+        action={
+          graph.data &&
+          nodes.length > 0 && (
+            <div className="flex items-center gap-2">
+              {search}
+              {!mobile && types}
+            </div>
+          )
+        }
+      />
+      <div className="relative flex min-h-0 flex-1">
+        <div className="relative min-w-0 flex-1">
+          {graph.isPending && <GraphLoading />}
+          {!graph.data && graph.isError && <LoadFailed error={graph.error} onRetry={() => void graph.refetch()} />}
+          {graph.data &&
+            (nodes.length ? (
+              <MemoryGraph nodes={nodes} edges={edges} hidden={hidden} selected={selected} highlight={highlight} onSelect={select} />
+            ) : (
+              <Empty className="h-full">
+                <EmptyHeader>
+                  <EmptyMedia variant="icon">
+                    <BrainIcon />
+                  </EmptyMedia>
+                  <EmptyTitle>{t.empty}</EmptyTitle>
+                  <EmptyDescription>{t.emptyHint}</EmptyDescription>
+                </EmptyHeader>
+              </Empty>
+            ))}
+        </div>
         {graph.data && selected && (
-          <PagePanel
+          <PagePane
+            key={selected}
             id={selected}
-            node={nodes.find((n) => n.id === selected)}
+            node={byId.get(selected)}
             nodes={nodes}
-            edges={edges}
+            overlay={mobile}
             onSelect={select}
             onClose={() => setSelected(null)}
           />
         )}
       </div>
     </section>
+  );
+}
+
+/** The graph on its way: nothing for a quick answer, then a spinner where the graph will be (not list rows). */
+function GraphLoading() {
+  const t = useT(messages);
+  const [late, setLate] = useState(false);
+  useEffect(() => {
+    const id = setTimeout(() => setLate(true), 300);
+    return () => clearTimeout(id);
+  }, []);
+  return (
+    <div role="status" aria-label={t.loading} className="flex h-full flex-col items-center justify-center gap-2.5 pb-10 text-ui text-muted-foreground">
+      {late && (
+        <>
+          <Spinner />
+          {t.loading}
+        </>
+      )}
+    </div>
   );
 }
 
@@ -312,11 +433,12 @@ function withLinks(body: string, nodes: WikiNode[]) {
   });
 }
 
-function PagePanel(props: {
+/** The page, docked right of the graph (over it on a phone): its title, when and by whom, its text. */
+function PagePane(props: {
   id: string;
   node?: WikiNode;
   nodes: WikiNode[];
-  edges: WikiEdge[];
+  overlay: boolean;
   onSelect: (id: string) => void;
   onClose: () => void;
 }) {
@@ -327,58 +449,52 @@ function PagePanel(props: {
     queryFn: () => api<Page>(`/admin/wiki/page?id=${encodeURIComponent(props.id)}`),
     enabled: readable,
   });
-  const linked = useMemo(() => {
-    const out = new Set<string>();
-    for (const e of props.edges) {
-      if (e.source === props.id) out.add(e.target);
-      if (e.target === props.id) out.add(e.source);
-    }
-    return props.nodes.filter((n) => out.has(n.id));
-  }, [props.id, props.edges, props.nodes]);
 
   const meta = page.data?.meta ?? {};
-  const title = (typeof meta.title === "string" && meta.title) || props.node?.label || props.id;
+  // The node's name is known before the page loads: the title shows at once, only the text waits.
+  const title = props.node?.label || (typeof meta.title === "string" && meta.title) || props.id;
   const type = props.node?.type ?? "concept";
+  const updated = typeof meta.updated === "string" ? dayOf(meta.updated) : undefined;
+  // The agents who wrote it, by their names (the vault knows them by their profile).
+  const authors = useMemo(() => {
+    const names = (Array.isArray(meta.authors) ? meta.authors : []).map((a) => props.nodes.find((n) => n.id === `agent:${a}`)?.label ?? a);
+    return names.length ? new Intl.ListFormat(intlLocale(), { type: "conjunction" }).format(names) : undefined;
+  }, [meta.authors, props.nodes]);
+  const line = t.meta(updated, authors);
+  const loading = readable && page.isPending;
 
   return (
-    <Card role="complementary" aria-label={title} className="absolute inset-y-3 right-3 left-3 sm:left-auto sm:w-96">
-      <CardHeader className="border-b">
-        <CardDescription className="flex items-center gap-2">
-          <span>
-            {t.type[type]}
-            {typeof meta.updated === "string" && t.updated(meta.updated)}
-          </span>
-        </CardDescription>
-        <CardTitle>{title}</CardTitle>
-        <CardAction>
-          <Button variant="ghost" size="icon-sm" aria-label={t.closePage} onClick={props.onClose}>
-            <CloseIcon />
-          </Button>
-        </CardAction>
-      </CardHeader>
-
-      <CardContent className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto">
-        {typeof meta.summary === "string" && meta.summary && <p className="text-sm text-muted-foreground">{meta.summary}</p>}
-        {Array.isArray(meta.tags) && meta.tags.length > 0 && (
-          <div className="flex flex-wrap gap-1">
-            {meta.tags.map((tag) => (
-              <Badge key={tag} variant="secondary">
-                #{tag}
-              </Badge>
-            ))}
+    <aside
+      aria-label={title}
+      className={cn("flex min-h-0 w-100 shrink-0 flex-col border-l bg-background", props.overlay && "absolute inset-0 z-10 w-auto border-l-0")}
+    >
+      <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-6 pt-1 pb-6">
+        <header className="flex flex-col gap-1.5">
+          <div className="flex h-8 items-center justify-end">
+            <Button variant="ghost" size="icon-sm" aria-label={t.closePage} onClick={props.onClose} className="-mr-2 text-muted-foreground">
+              <CloseIcon />
+            </Button>
           </div>
-        )}
+          <h2 className="text-xl font-semibold text-balance">{title}</h2>
+          {loading ? <Skeleton className="my-1 h-2.5 w-44" /> : line && <p className="text-ui text-muted-foreground">{line}</p>}
+        </header>
 
         {type === "ghost" && <p className="text-sm text-muted-foreground">{t.ghost}</p>}
         {type === "agent" && <p className="text-sm text-muted-foreground">{t.agent}</p>}
-        {page.isPending && readable && <Loading />}
+        {loading && (
+          <div role="status" className="flex flex-col gap-3.5 pt-1">
+            {["w-full", "w-11/12", "w-full", "w-2/3"].map((w, i) => (
+              <Skeleton key={i} className={cn("h-2.5", w)} />
+            ))}
+          </div>
+        )}
         {page.isError && <LoadError error={page.error} />}
         {page.data && (
           <div
             className={cn(
-              "text-sm [&_a]:underline [&_a]:underline-offset-4",
-              "[&_h1]:mb-2 [&_h1]:text-base [&_h1]:font-semibold [&_h2]:mb-1.5 [&_h2]:mt-4 [&_h2]:text-sm [&_h2]:font-semibold",
-              "[&_ol]:list-decimal [&_ol]:pl-5 [&_ul]:list-disc [&_ul]:pl-5 [&_li]:my-0.5 [&_p]:my-1.5",
+              "text-sm leading-relaxed [&_a]:underline [&_a]:underline-offset-4",
+              "[&_h1]:mb-2 [&_h1]:text-base [&_h1]:font-semibold [&_h2]:mt-4 [&_h2]:mb-1.5 [&_h2]:text-sm [&_h2]:font-semibold",
+              "[&_li]:my-1 [&_li_p]:my-0 [&_ol]:list-decimal [&_ol]:pl-5 [&_p]:my-2 [&_ul]:list-disc [&_ul]:pl-5",
             )}
           >
             <Streamdown
@@ -406,32 +522,13 @@ function PagePanel(props: {
                   ),
               }}
             >
-              {withLinks(page.data.body, props.nodes)}
+              {/* The pane already has the title: a page's own heading on its first line would say it twice. */}
+              {withLinks(page.data.body.replace(/^#\s[^\n]*\n+/, ""), props.nodes)}
             </Streamdown>
           </div>
         )}
 
-        {linked.length > 0 && (
-          <div className="flex flex-col gap-2">
-            <Separator />
-            <h4 className="text-xs font-medium text-muted-foreground">{t.linked(linked.length)}</h4>
-            {/* Tight rows, as the sidebar's: the page's name (a raw source without its bot id). */}
-            <ul className="-mx-2 flex flex-col">
-              {linked.map((n) => (
-                <li key={n.id}>
-                  <button
-                    type="button"
-                    onClick={() => props.onSelect(n.id)}
-                    className="flex h-7 w-full min-w-0 items-center gap-2.5 rounded-md px-2 text-left text-ui outline-none hover:bg-accent focus-visible:ring-3 focus-visible:ring-ring/50"
-                  >
-                    <span className="truncate">{n.label.replace(/^bot-[0-9a-f]+ · /, "")}</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
-      </CardContent>
-    </Card>
+      </div>
+    </aside>
   );
 }

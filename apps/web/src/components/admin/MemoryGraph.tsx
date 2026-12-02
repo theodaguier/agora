@@ -23,8 +23,8 @@ type SimNode = SimulationNodeDatum & WikiNode & { degree: number; r: number };
 type SimLink = SimulationLinkDatum<SimNode> & { authored: boolean };
 
 const INK = {
-  dark: { node: "#8a8a8a", nodeFocus: "#ededed", edge: "rgba(255,255,255,0.09)", authored: "rgba(255,255,255,0.035)", edgeFocus: "rgba(255,255,255,0.42)", ring: "#ffffff", label: "#e6e6e6" },
-  light: { node: "#a3a3a3", nodeFocus: "#262626", edge: "rgba(0,0,0,0.1)", authored: "rgba(0,0,0,0.035)", edgeFocus: "rgba(0,0,0,0.45)", ring: "#171717", label: "#262626" },
+  dark: { node: "#8a8a8a", nodeFocus: "#ededed", edge: "rgba(255,255,255,0.09)", authored: "rgba(255,255,255,0.035)", edgeFocus: "rgba(255,255,255,0.42)", ring: "#ffffff", label: "#e6e6e6", labelRest: "#8b8d93" },
+  light: { node: "#a3a3a3", nodeFocus: "#262626", edge: "rgba(0,0,0,0.1)", authored: "rgba(0,0,0,0.035)", edgeFocus: "rgba(0,0,0,0.45)", ring: "#171717", label: "#262626", labelRest: "#737373" },
 };
 const LABEL_SIZE = 12;
 
@@ -101,13 +101,11 @@ function paint(
     }
   }
 
-  // No label at rest, as in Obsidian: the hovered or opened node and its neighbors, the search matches,
-  // or everything once zoomed well past the fitted view. They are placed by priority and a label that
-  // would overlap one already drawn is skipped: zooming in spreads the nodes and reveals the rest.
-  const rank = (n: SimNode) => (n.id === focusId ? 0 : n.id === selected ? 1 : highlight?.has(n.id) ? 2 : 3);
-  const candidates = s.nodes
-    .filter((n) => (focus ? focus.has(n.id) : highlight ? highlight.has(n.id) : view.k > s.fitK * 2))
-    .sort((a, b) => rank(a) - rank(b) || b.degree - a.degree);
+  // Every page is titled, even at rest: a graph of anonymous dots tells nothing. They are placed by
+  // priority (the hovered or opened node, its neighbors, the search matches, then the most linked) and a
+  // label that would overlap one already drawn is skipped: zooming in spreads the nodes and reveals the rest.
+  const rank = (n: SimNode) => (n.id === focusId ? 0 : n.id === selected ? 1 : lit(n.id) && (focus || highlight) ? 2 : 3);
+  const candidates = [...s.nodes].sort((a, b) => rank(a) - rank(b) || b.degree - a.degree);
   ctx.font = `${LABEL_SIZE / view.k}px ${getComputedStyle(ctx.canvas).fontFamily}`;
   ctx.textAlign = "center";
   ctx.textBaseline = "top";
@@ -126,8 +124,10 @@ function paint(
     if (box[2] < 0 || box[0] > width || box[3] < 0 || box[1] > height) continue;
     if (n.id !== focusId && placed.some((p) => p[4] !== n.id && box[0] < p[2] && box[2] > p[0] && box[1] < p[3] && box[3] > p[1])) continue;
     placed.push(box);
-    ctx.globalAlpha = focus && n.id !== focusId ? 0.8 : lit(n.id) ? 0.95 : 0.3;
-    ctx.fillStyle = ink.label;
+    // At rest the titles stay quiet; a focus or a search brings its own forward and sinks the rest.
+    const on = lit(n.id);
+    ctx.globalAlpha = on ? 1 : 0.3;
+    ctx.fillStyle = on && (focus || highlight) ? ink.label : ink.labelRest;
     ctx.fillText(label, n.x!, n.y! + rad(n) + 3 / view.k);
   }
   ctx.globalAlpha = 1;
@@ -175,8 +175,8 @@ export function MemoryGraph(props: {
       x1 = Math.max(x1, n.x! + n.r);
       y1 = Math.max(y1, n.y! + n.r);
     }
-    // The graph fills its pane, with a small margin (no label at rest), rather than a small knot in the middle.
-    const k = Math.min(6, Math.max(0.2, Math.min((width - 64) / (x1 - x0 || 1), (height - 64) / (y1 - y0 || 1))));
+    // The graph fills its pane, with room left around it for the titles, rather than a small knot in the middle.
+    const k = Math.min(6, Math.max(0.2, Math.min((width - 200) / (x1 - x0 || 1), (height - 96) / (y1 - y0 || 1))));
     s.view = { k, x: (-(x0 + x1) / 2) * k, y: (-(y0 + y1) / 2) * k };
     s.fitK = k;
     s.draw();
@@ -393,13 +393,13 @@ export function MemoryGraph(props: {
     };
   }, []);
 
-  // Selection or search changed: redraw, and center the chosen node left of the panel.
+  // Selection or search changed: redraw, and center the chosen node (the page opens beside the canvas,
+  // which narrows: the view is kept relative to its center).
   useEffect(() => {
     const s = state.current;
     const node = props.selected ? s.nodes.find((n) => n.id === props.selected) : null;
     if (node && node.x !== undefined) {
-      const panel = s.size.width >= 640 ? 360 : 0;
-      s.view.x = -node.x * s.view.k - panel / 2;
+      s.view.x = -node.x * s.view.k;
       s.view.y = -node.y! * s.view.k;
       s.touched = true;
     }
