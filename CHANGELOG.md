@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.93.0 — 2026-12-02
+
+### Features
+- voice messages are transcribed before the bot reads them (#211)
+
+### Fixes
+- **imessage**: photos keep their real type (#212)
+
 ## v0.92.0 — 2026-12-02
 
 ### Features
