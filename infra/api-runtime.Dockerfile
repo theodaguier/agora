@@ -48,6 +48,12 @@ RUN browsers="$(find "$PLAYWRIGHT_BROWSERS_PATH" -mindepth 3 -maxdepth 3 -type f
  && for b in $browsers; do mv "$b" "$b.real" && install -m 0755 /opt/agora-browser/chromium-screen.sh "$b"; done \
  && chromium --headless=new --no-sandbox --dump-dom about:blank > /dev/null \
  && install -m 0755 /opt/agora-browser/agora-browser.sh /usr/local/bin/agora-browser
+# Whisper for voice messages (apps/api transcribe.ts): faster-whisper in a venv of its own, on Hermes's
+# Python, apart from Hermes's packages. The model is downloaded on the data volume at first start.
+ARG FASTER_WHISPER_VERSION=1.2.1
+RUN uv venv /opt/whisper --python /opt/hermes/.venv/bin/python3 \
+ && uv pip install --no-cache --python /opt/whisper/bin/python "faster-whisper==${FASTER_WHISPER_VERSION}" \
+ && /opt/whisper/bin/python -c "import faster_whisper"
 COPY --from=app /app /app
 ENV NODE_ENV=production \
     HOME=/opt/data \
@@ -58,7 +64,8 @@ ENV NODE_ENV=production \
     CHROMIUM_PATH=/usr/local/bin/chromium \
     PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 \
     PUPPETEER_SKIP_DOWNLOAD=1 \
-    PUPPETEER_EXECUTABLE_PATH=/usr/local/bin/chromium
+    PUPPETEER_EXECUTABLE_PATH=/usr/local/bin/chromium \
+    WHISPER_PYTHON=/opt/whisper/bin/python
 WORKDIR /app/apps/api
 ENTRYPOINT []
 CMD ["sh", "-c", "bun x drizzle-kit migrate && exec bun src/index.ts"]

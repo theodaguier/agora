@@ -21,6 +21,7 @@ iPhone ──iMessage──▶ Mac (Messages + BlueBubbles Server)
 - **Typing and read receipts.** With the bridge's Private API on (optional, see below), the person's message shows « Read » as soon as Agora gets it, and « … » stays on their phone until the reply arrives or the bot stops working. Without it, replies arrive the same, with no « … ».
 - **Commands.** `/new` starts a fresh conversation.
 - **Inbound files.** Photos and files up to 50 MB become attachments of the message.
+- **Voice messages.** They are transcribed on the server before the bot reads them (Whisper « small », `apps/api/src/transcribe.ts`), about 15 s for half a minute of speech; the audio never leaves the server. The same goes for voice recorded in the app.
 - **Limits.** Only one-to-one chats are handled: group chats are ignored. Each person can start up to 30 turns per hour. An address that isn't linked can try 5 codes per hour, and gets told how to link at most once a day.
 - **Unlinking** (Settings) stops both directions. The chat stays in the app.
 

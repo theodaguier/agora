@@ -3,6 +3,7 @@ import { schema } from "./db";
 import { skillFile, skills } from "./hermes";
 import { agentMcpServers } from "./hermes-admin";
 import { listRoutines, routineBrief } from "./routines";
+import { isVoice, transcribe } from "./transcribe";
 
 /** The Hermes API server caps a request at 10 MB: beyond that, the image is passed by its path. */
 export const MAX_INLINE_IMAGES = 6 * 1024 * 1024;
@@ -71,16 +72,21 @@ export async function withInvocations(profile: string, text: string, invocations
 }
 
 /**
- * Prepares the message for Hermes: images inline (data URL) while they fit,
- * other files (and large images) referenced by their absolute path, which the
+ * Prepares the message for Hermes: images inline (data URL) while they fit, voice
+ * messages as their transcript (transcribe.ts), other files (and large images, and
+ * voice that couldn't be transcribed) referenced by their absolute path, which the
  * agent reads with read_attachment (agora_files plugin) / vision_analyze.
  */
 export async function withAttachments(text: string, files: AttachmentRow[]) {
   const images: string[] = [];
   const byPath: AttachmentRow[] = [];
+  const heard: string[] = [];
   let budget = MAX_INLINE_IMAGES;
   for (const f of files) {
-    if (INLINE_IMAGE.test(f.mime) && f.size <= budget) {
+    const words = isVoice(f.mime) ? await transcribe(f.path) : null;
+    if (words !== null) {
+      heard.push(words ? `[Voice message from the user, transcribed:]\n${words}` : "[Voice message from the user: nothing could be heard in it.]");
+    } else if (INLINE_IMAGE.test(f.mime) && f.size <= budget) {
       budget -= f.size;
       const bytes = Buffer.from(await Bun.file(f.path).arrayBuffer());
       images.push(`data:${f.mime};base64,${bytes.toString("base64")}`);
@@ -88,8 +94,7 @@ export async function withAttachments(text: string, files: AttachmentRow[]) {
       byPath.push(f);
     }
   }
-  if (!byPath.length) return { text, images };
   const list = byPath.map((f) => `- ${f.name} (${f.mime}, ${Math.ceil(f.size / 1024)} Ko) : ${f.path}`).join("\n");
-  const note = `[Fichiers joints par l'utilisateur. Lis-les avec read_attachment (vision_analyze pour les images) avant de répondre.]\n${list}`;
-  return { text: text ? `${text}\n\n${note}` : note, images };
+  const note = byPath.length ? `[Fichiers joints par l'utilisateur. Lis-les avec read_attachment (vision_analyze pour les images) avant de répondre.]\n${list}` : "";
+  return { text: [text, ...heard, note].filter(Boolean).join("\n\n"), images };
 }
