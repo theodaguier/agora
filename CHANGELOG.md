@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.87.0 — 2026-12-02
+
+### Features
+- **web**: follow an agent's work in code sessions
+
+### Fixes
+- **web**: no status band over the composers
+
 ## v0.86.0 — 2026-12-02
 
 ### Features
