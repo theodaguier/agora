@@ -8,6 +8,7 @@ import { publishToAll, publishToConversation } from "./events";
 import { excerpt, findHandoffs, formatGroupContext, isNoReply, MAX_RELAYS, newChain, NO_REPLY, withQuote, type Chain, type ImplicitCall, type Quoting } from "./group";
 import { dirname, join } from "node:path";
 import { canUseCodeSessions } from "./code-engines";
+import { AUTO_MODEL, routeClaudeCodeModel } from "./claude-code-router";
 import { CLAUDE_CODE_PROVIDER, claudeCodeChat, canUseClaudeCode, isClaudeCodeModel, resolveClaudeCodeModel } from "./claude-code";
 import { CODEX_PROVIDER, canUseCodex, codexChat, isCodexModel } from "./codex";
 import { answerApproval, chat, profileHome, toolsets, type HermesApproval, type Reasoning } from "./hermes";
@@ -326,7 +327,8 @@ function openChat(
         sessionKey: opts.sessionId,
         text: opts.text,
         images: opts.images,
-        model: engine.model!.split("::")[1]!,
+        // « Auto »: GLM picks Haiku, Sonnet or Opus for this message (claude-code-router.ts).
+        model: engine.kind === "claude-code" && engine.model === `${CLAUDE_CODE_PROVIDER}::${AUTO_MODEL}` ? await routeClaudeCodeModel(opts.sessionId, opts.text) : engine.model!.split("::")[1]!,
         reasoning: engine.reasoning,
         // Outside Hermes, the bot's personality is not injected automatically.
         system: [await readSoul(bot.hermesProfile), opts.system].filter(Boolean).join("\n\n"),
