@@ -288,6 +288,69 @@ export async function wikiPage(id: string) {
   return { id, meta, body: body.length > 60_000 ? `${body.slice(-60_000)}` : body };
 }
 
+/** Lower case without accents, one character for one: "Équipe" and "equipe" match, and an index found in the folded text is the same in the original. */
+export const fold = (text: string) =>
+  [...text]
+    .map((c) => {
+      const plain = c.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+      return plain.length === c.length ? plain : c;
+    })
+    .join("");
+
+/** A page's body as it reads: [[links]] as the linked page's title, no page heading (the title says it), no time tags, no markdown marks, on one line. */
+const readable = (body: string, titles: Map<string, string>) =>
+  body
+    .replace(/^#\s[^\n]*$/gm, "")
+    .replace(/\[\d{1,2}h\d{2}\]\s*/g, "")
+    .replace(/\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|([^\]]*))?\]\]/g, (_, target: string, alias?: string) => {
+      const slug = target.trim().replace(/\.md$/, "").split("/").at(-1)!;
+      return alias?.trim() || titles.get(slug) || slug.replace(/-/g, " ");
+    })
+    .replace(/^\s*(?:#+|[-*+]|\d+\.)\s+/gm, "")
+    .replace(/[*_`>]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+
+const SNIPPET = 140;
+
+/**
+ * Keyword search in the wiki's pages (not the raw sources: every word of every conversation would bury
+ * them): the pages whose title, summary, tags or text hold every word, most mentions first, each with
+ * the passage around the first one.
+ */
+export async function wikiSearch(query: string, limit = 20) {
+  const words = fold(query).split(/\s+/).filter((w) => w.length > 1);
+  if (!words.length) return [];
+  const vault = vaultDir();
+  const pages = await Promise.all(
+    (await listMarkdown(vault, "wiki")).map(async (rel) => ({ rel, ...parsePage(await readFile(join(vault, rel), "utf8")) })),
+  );
+  const titles = new Map(pages.flatMap(({ rel, meta }) => (typeof meta.title === "string" && meta.title ? [[idOf(rel).split("/").at(-1)!, meta.title] as const] : [])));
+  const hits: { id: string; snippet: string; score: number }[] = [];
+  for (const { rel, meta, body } of pages) {
+    const text = readable(body, titles);
+    const folded = fold(text);
+    const head = fold([meta.title, meta.summary, ...(Array.isArray(meta.tags) ? meta.tags : [])].filter((v) => typeof v === "string").join(" "));
+    if (!words.every((w) => folded.includes(w) || head.includes(w))) continue;
+    const at = words.map((w) => folded.indexOf(w)).filter((i) => i >= 0);
+    const first = at.length ? Math.min(...at) : -1;
+    let snippet = typeof meta.summary === "string" ? meta.summary : text.slice(0, SNIPPET);
+    if (first >= 0) {
+      // From the start of a word, about 50 characters before the match.
+      const start = Math.max(0, first - 50);
+      const space = start > 0 ? text.indexOf(" ", start) : -1;
+      const from = space >= 0 && space < first ? space + 1 : start;
+      snippet = `${from > 0 ? "… " : ""}${text.slice(from, from + SNIPPET).trim()}${from + SNIPPET < text.length ? " …" : ""}`;
+    }
+    const score = words.reduce((n, w) => n + folded.split(w).length - 1 + (head.includes(w) ? 3 : 0), 0);
+    hits.push({ id: idOf(rel), snippet, score });
+  }
+  return hits
+    .sort((a, b) => b.score - a.score)
+    .slice(0, limit)
+    .map(({ id, snippet }) => ({ id, snippet }));
+}
+
 /* ---------- curator: raw → wiki ---------- */
 
 type CuratorState = {

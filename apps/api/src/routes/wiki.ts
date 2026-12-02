@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import { db, schema } from "../db";
-import { compileWiki, curatorStatus, wikiEnabled, wikiGraph, wikiPage } from "../memory";
+import { compileWiki, curatorStatus, wikiEnabled, wikiGraph, wikiPage, wikiSearch } from "../memory";
 import { requireAdmin, requireUser, type AppEnv } from "../middleware";
 import { defineMessages, tr } from "../i18n";
 
@@ -30,6 +30,13 @@ export const wiki = new Hono<AppEnv>()
     if (!id.success) return c.json({ error: "invalid_id" }, 400);
     const page = await wikiPage(id.data);
     return page ? c.json(page) : c.json({ error: "not_found" }, 404);
+  })
+
+  /** Keyword search in the pages' text: [{ id, snippet }], most mentions first. */
+  .get("/search", async (c) => {
+    const q = z.string().trim().min(2).max(100).safeParse(c.req.query("q"));
+    if (!q.success) return c.json([]);
+    return c.json(await wikiSearch(q.data));
   })
 
   .get("/status", async (c) => c.json(await curatorStatus()))
