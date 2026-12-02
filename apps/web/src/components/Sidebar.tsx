@@ -12,11 +12,12 @@ import { mcpCatalogQuery, mcpServersQuery } from "@/components/marketplace/data"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { CodeEnginesLogo, IntegrationsFolder, KnownIntegrationsLogo } from "@/components/ProviderLogo";
 import { useOrgName } from "@/lib/org";
-import type { ConversationSummary } from "@/lib/api";
+import type { AgentSummary, ConversationSummary } from "@/lib/api";
 import { listTime } from "@/lib/dates";
-import { useTurns } from "@/lib/realtime";
+import { useWorkingAgents } from "@/lib/realtime";
 import { cn } from "@/lib/utils";
 import { ConversationAvatar, PersonAvatar } from "@/components/ConversationAvatar";
+import { AgentAvatar } from "@/components/AgentAvatar";
 import { NewProjectDialog } from "@/components/NewProjectDialog";
 import { activeDiscussions, ProjectItem, ProjectMark, ProjectMenu, useOpenProjects } from "@/components/ProjectTree";
 import { CodeStateIcon } from "@/components/CodeSessionMarks";
@@ -61,7 +62,7 @@ import {
 import { authClient } from "@/lib/auth";
 import { openProfile } from "@/lib/profile";
 import { allCodeSessionsQuery } from "@/lib/code-sessions";
-import { brandsQuery, conversationsQuery, digestQuery, inboxQuery, tasksQuery } from "@/lib/queries";
+import { agentsQuery, brandsQuery, conversationsQuery, digestQuery, inboxQuery, tasksQuery } from "@/lib/queries";
 import { setDigestOpen } from "@/lib/digest";
 import { openSettings } from "@/lib/settings";
 import { availabilityLabel, dndPresets, isAway, scheduleSettingsQuery, setDnd, useAvailability } from "@/lib/availability";
@@ -110,6 +111,7 @@ const messages = defineMessages({
     conversations: "Conversations",
     agents: "Agents",
     projects: "Projects",
+    recentBots: "Recent agents",
     newProject: "New project",
     directMessages: "Messages",
     subscriptions: "Subscriptions",
@@ -154,6 +156,7 @@ const messages = defineMessages({
     conversations: "Conversations",
     agents: "Agents",
     projects: "Projets",
+    recentBots: "Agents récents",
     newProject: "Nouveau projet",
     directMessages: "Messages",
     subscriptions: "Abonnements",
@@ -284,8 +287,8 @@ function tabLink(path: string, desktop: boolean) {
  * Desktop (Figma « Agora v3 · pages », its sidebar): the organisation (its menu) and search; four
  * places — the inbox (unread in a blue pill), every discussion, the code sessions (what runs, with
  * its mark) and the agents; then the projects, each with its emoji and the mark of a session at work
- * in it. At the bottom, the coding subscriptions (share used, details on hover), memory, artifacts
- * and your account. No accordion of bots or people: they live in Agents and Discussions.
+ * in it; then the bots that spoke last, each opening its thread. At the bottom, the coding
+ * subscriptions (share used, details on hover), memory, artifacts and your account.
  */
 function DesktopSidebar() {
   const { conversationId } = useParams({ strict: false }) as { conversationId?: string };
@@ -428,6 +431,7 @@ function DesktopSidebar() {
             </SidebarGroupContent>
           </CollapsibleContent>
         </Collapsible>
+        <RecentBots conversations={conversations} activeId={conversationId} folded={folded.has("bots")} onFold={() => toggleFold("bots")} />
       </SidebarContent>
 
       <SidebarFooter className="px-3 pb-1.5">
@@ -481,6 +485,69 @@ function ProjectRow({ project, active, busy, unread }: { project: ConversationSu
       </SidebarMenuButton>
       <ProjectMenu project={project} trigger={<SidebarMenuAction showOnHover aria-label={t.projectActions(project.name)} />} />
     </SidebarMenuItem>
+  );
+}
+
+/** How many bots « Agents récents » lists. */
+const RECENT_BOTS = 5;
+
+/**
+ * « Agents récents »: the bots that wrote last in your conversations, each opening its thread with you,
+ * with the running mark while it replies somewhere and a blue dot when that thread is unread.
+ */
+function RecentBots({ conversations, activeId, folded, onFold }: { conversations: ConversationSummary[]; activeId?: string; folded: boolean; onFold: () => void }) {
+  const t = useT(messages);
+  const { data: bots = [] } = useQuery(agentsQuery);
+  const working = useWorkingAgents().split(",");
+  const recent = bots
+    .filter((b): b is AgentSummary & { lastMessageAt: string } => !b.onboarding && !!b.lastMessageAt && !!b.name.trim())
+    .sort((a, b) => b.lastMessageAt.localeCompare(a.lastMessageAt))
+    .slice(0, RECENT_BOTS);
+  if (!recent.length) return null;
+  const threadOf = (id: string) => conversations.find((c) => c.kind === "direct" && c.agents.length === 1 && c.agents[0]!.id === id);
+  return (
+    <Collapsible open={!folded} onOpenChange={onFold} render={<SidebarGroup className="group/fold pt-3.5" />}>
+      <SidebarGroupLabel render={<CollapsibleTrigger />} className="h-auto w-fit cursor-pointer gap-1 pb-1 leading-4.25 font-normal text-muted-foreground hover:text-foreground">
+        {t.recentBots}
+        <ChevronDownIcon className={cn("size-3! transition-[rotate] duration-150", folded && "-rotate-90")} />
+      </SidebarGroupLabel>
+      <CollapsibleContent>
+        <SidebarGroupContent>
+          <SidebarMenu className="gap-px">
+            {recent.map((bot) => {
+              const thread = threadOf(bot.id);
+              const active = !!thread && thread.id === activeId;
+              const busy = working.includes(bot.id);
+              const unread = !!thread?.unread && !active;
+              return (
+                <SidebarMenuItem key={bot.id}>
+                  <SidebarMenuButton
+                    isActive={active}
+                    className="h-7.5 gap-2.5 text-ui data-active:font-normal"
+                    render={
+                      thread ? (
+                        <Link to="/c/$conversationId" params={{ conversationId: thread.id }} aria-current={active ? "page" : undefined} {...tabLink(`/c/${thread.id}`, true)} />
+                      ) : (
+                        <Link to="/a/$agentId" params={{ agentId: bot.id }} />
+                      )
+                    }
+                  >
+                    <AgentAvatar agent={bot} className="size-4 shrink-0" />
+                    <span className="min-w-0 flex-1 truncate">{bot.name}</span>
+                    {busy && (
+                      <span role="img" aria-label={t.working} className="flex shrink-0">
+                        <CodeStateIcon state="running" className="size-3" />
+                      </span>
+                    )}
+                    {unread && !busy && <span className="size-1.5 shrink-0 rounded-full bg-brand" />}
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+              );
+            })}
+          </SidebarMenu>
+        </SidebarGroupContent>
+      </CollapsibleContent>
+    </Collapsible>
   );
 }
 

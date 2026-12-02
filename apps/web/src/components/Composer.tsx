@@ -33,6 +33,7 @@ const messages = defineMessages({
     tooLarge: "File too large (2 GB max)",
     uploadFailed: "Upload failed",
     mentionHint: "Ask it to reply",
+    relayHint: "Pass it a message",
     allHint: "The relevant bots reply",
     attachFiles: "Attach files",
     attachHint: "Images, PDFs, spreadsheets…",
@@ -54,6 +55,7 @@ const messages = defineMessages({
     tooLarge: "Fichier trop lourd (2 Go max)",
     uploadFailed: "Envoi impossible",
     mentionHint: "Le faire répondre",
+    relayHint: "Lui transmettre",
     allHint: "Les bots concernés répondent",
     attachFiles: "Joindre des fichiers",
     attachHint: "Images, PDF, tableurs…",
@@ -92,7 +94,7 @@ type Props = {
   placeholder: string;
   /** Direct conversation with a bot: "/" (skills, MCP, routines) and model choice. In a group, "/" offers the bots' skills. */
   botTools: boolean;
-  /** Bots that can be called with "@" (group). */
+  /** Bots that can be called with "@": the group's, or in a direct conversation your other bots, which the bot passes the message to. */
   mentionables?: AgentSummary[];
   onSend: (text: string, attachments: (Attachment & { previewUrl?: string })[], invocations: Invocation[], mentions: string[]) => void;
   onTyping?: () => void;
@@ -141,15 +143,16 @@ function useAutosize(area: RefObject<HTMLTextAreaElement | null>, text: string) 
 }
 
 /** "@" suggestions: "@all" and the bots that can be called here, then colleagues, best handle matches first. */
-function mentionItems(q: string, mentionables: AgentSummary[], people: ReturnType<typeof usePeople>, t: { mentionHint: string; allHint: string }): SlashItem[] {
-  const all: SlashItem[] = mentionables.length > 1 && ALL_HANDLE.startsWith(q) ? [{ key: "all", kind: "agent", name: ALL_HANDLE, description: t.allHint }] : [];
+/** `relay`: a direct conversation, where a bot mentioned gets the message through the one you talk to (no "@all"). */
+function mentionItems(q: string, mentionables: AgentSummary[], people: ReturnType<typeof usePeople>, t: { mentionHint: string; relayHint: string; allHint: string }, relay: boolean): SlashItem[] {
+  const all: SlashItem[] = !relay && mentionables.length > 1 && ALL_HANDLE.startsWith(q) ? [{ key: "all", kind: "agent", name: ALL_HANDLE, description: t.allHint }] : [];
   const bots = mentionables
     .filter((a) => a.name.toLowerCase().startsWith(q) || (!q.includes(" ") && a.name.toLowerCase().includes(q)))
     .map((a) => ({
       key: `agent:${a.id}`,
       kind: "agent" as const,
       name: a.name,
-      description: t.mentionHint,
+      description: relay ? t.relayHint : t.mentionHint,
       media: <AgentAvatar agent={a} className="size-5" />,
     }));
   const colleagues = people
@@ -247,9 +250,9 @@ export function Composer({ conversationId, placeholder, botTools, mentionables =
     if (replyTo) area.current?.focus();
   }, [replyTo]);
 
-  // Colleagues can be mentioned everywhere; bots only where they can be called (group).
+  // Colleagues can be mentioned everywhere; bots where they can be called (group) or reached through the bot (direct).
   const people = usePeople();
-  const colored = useMemo(() => [...mentionables, ...personMentionables(people), ...(mentionables.length > 1 ? [allMentionable] : [])], [mentionables, people]);
+  const colored = useMemo(() => [...mentionables, ...personMentionables(people), ...(!botTools && mentionables.length > 1 ? [allMentionable] : [])], [mentionables, people, botTools]);
   const segments = useMemo(() => splitMentions(text, colored), [text, colored]);
   // The field's text becomes transparent and a colored copy is rendered underneath.
   const highlighted = segments.some((x) => typeof x !== "string");
@@ -266,7 +269,7 @@ export function Composer({ conversationId, placeholder, botTools, mentionables =
 
   const items = useMemo<SlashItem[]>(() => {
     if (!token) return [];
-    if (token.trigger === "@") return mentionItems(token.query.toLowerCase(), mentionables, people, t);
+    if (token.trigger === "@") return mentionItems(token.query.toLowerCase(), mentionables, people, t, botTools);
     const fail = (err: unknown) => void toastError(err);
     const reset = async () => {
       if (await confirmAction({ title: t.newTitle, description: t.newBody, action: t.newAction })) sessionCommand(conversationId, "new").catch(fail);

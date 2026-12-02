@@ -41,6 +41,12 @@ const EMPTY_TYPING: Typing[] = [];
 export const useTurns = (conversationId: string) =>
   useSyncExternalStore(subscribe, () => state.turns[conversationId] ?? EMPTY_TURNS);
 
+/** Bots replying right now in any of your conversations, as a sorted "id,id" key (stable while it doesn't change). */
+const workingKey = () =>
+  [...new Set(Object.values(state.turns).flatMap((ts) => ts.flatMap((t) => (t.agentId ? [t.agentId] : []))))].sort().join(",");
+
+export const useWorkingAgents = () => useSyncExternalStore(subscribe, workingKey);
+
 export const useTyping = (conversationId: string) =>
   useSyncExternalStore(subscribe, () => state.typing[conversationId] ?? EMPTY_TYPING);
 
@@ -238,6 +244,8 @@ function apply(qc: QueryClient, me: string, ev: ServerEvent | GlobalEvent) {
       if (author?.kind === "agent") {
         const turn = state.turns[cid]?.find((t) => t.turnId === ev.message.data?.turn?.id);
         if (yours(qc, me, cid, turn) || kindOf(qc, cid) === "direct") notifyBotMessage(cid, ev.message, whereOf(qc, me, cid));
+        // The sidebar lists the bots that spoke last.
+        qc.invalidateQueries({ queryKey: ["agents"], exact: true });
       }
       qc.invalidateQueries({ queryKey: ["conversations"] });
       return;

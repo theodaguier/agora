@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { soulRole } from "@agora/core";
-import { and, asc, count, eq, isNotNull } from "drizzle-orm";
+import { and, asc, count, eq, isNotNull, max } from "drizzle-orm";
 import { Hono } from "hono";
 import { agentTurns } from "../bot-runner";
 import { accessibleAgentIds, agentDto } from "../conversations";
@@ -32,15 +32,21 @@ export const agents = new Hono<AppEnv>()
       .orderBy(asc(agent.name));
     // What each one is for (its SOUL.md's role), for the simple interface's assistant menu.
     const roles = await Promise.all(rows.map((r) => agentRole(r.agent.hermesProfile)));
-    // How many messages each one wrote in the employee's conversations (the Agents page), one grouped count.
+    // How many messages each one wrote in the employee's conversations (the Agents page) and when it last spoke
+    // (the sidebar's recent bots), one grouped query.
     const counts = await db
-      .select({ agentId: message.authorAgentId, n: count() })
+      .select({ agentId: message.authorAgentId, n: count(), last: max(message.createdAt) })
       .from(message)
       .innerJoin(conversationMember, and(eq(conversationMember.conversationId, message.conversationId), eq(conversationMember.userId, c.get("user").id)))
       .where(and(eq(message.kind, "bot"), isNotNull(message.authorAgentId)))
       .groupBy(message.authorAgentId);
-    const written = new Map(counts.map((r) => [r.agentId, r.n]));
-    return c.json(rows.map((r, i) => ({ ...agentDto(r.agent), role: roles[i], messageCount: written.get(r.agent.id) ?? 0 })));
+    const written = new Map(counts.map((r) => [r.agentId, r]));
+    return c.json(
+      rows.map((r, i) => {
+        const w = written.get(r.agent.id);
+        return { ...agentDto(r.agent), role: roles[i], messageCount: w?.n ?? 0, lastMessageAt: w?.last ?? null };
+      }),
+    );
   })
 
   /** A bot's profile, visible to everyone like a colleague's; `access`: the employee may write to it. */

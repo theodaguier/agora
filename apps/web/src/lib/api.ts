@@ -18,6 +18,8 @@ export type AgentSummary = {
   role?: string | null;
   /** Messages it wrote in your conversations (GET /agents only). */
   messageCount?: number;
+  /** When it last wrote in your conversations (GET /agents only). */
+  lastMessageAt?: string | null;
 };
 
 /** A bot's profile, as everyone sees it; `access`: you may write to it. */
