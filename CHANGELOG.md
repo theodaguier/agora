@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.88.0 — 2026-12-02
+
+### Features
+- talk to your assistant over iMessage
+
 ## v0.87.0 — 2026-12-02
 
 ### Features
