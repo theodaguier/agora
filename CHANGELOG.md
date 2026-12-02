@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.95.0 — 2026-12-02
+
+### Features
+- **vault**: share with chosen colleagues, standing permissions, routines that log in alone (#216)
+- **imessage**: rich replies — views as text, charts as images, answers by « oui » or number (#215)
+
 ## v0.94.0 — 2026-12-02
 
 ### Features
