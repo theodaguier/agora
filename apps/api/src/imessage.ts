@@ -54,6 +54,8 @@ const messages = defineMessages({
 
 /** Long enough to unlock a phone and send it, short enough that a code seen on a screen is soon useless. */
 const CODE_TTL_MS = 15 * 60_000;
+/** A code an admin passes on (email, chat) waits for the colleague to read it: a week. */
+export const SHARED_CODE_TTL_MS = 7 * 24 * 3_600_000;
 /** Turns one person can start from iMessage per hour: a loop between two automated senders stops there. */
 const MAX_TURNS_PER_HOUR = 30;
 /** Codes an unlinked address may try per hour: a code can't be guessed by sending many. */
@@ -86,15 +88,31 @@ export async function imessageState(userId: string) {
 }
 
 /** A new code to send from the phone; the previous one stops working. Only its hash is kept. */
-export async function newImessageCode(userId: string) {
+export async function newImessageCode(userId: string, ttlMs = CODE_TTL_MS) {
   const code = newLinkCode();
-  const expiresAt = new Date(Date.now() + CODE_TTL_MS);
+  const expiresAt = new Date(Date.now() + ttlMs);
   await db
     .insert(imessageLink)
     .values({ userId, codeHash: hash(code), codeExpiresAt: expiresAt })
     .onConflictDoUpdate({ target: imessageLink.userId, set: { codeHash: hash(code), codeExpiresAt: expiresAt } });
   return { code, address: env.IMESSAGE_ADDRESS, expiresAt: expiresAt.toISOString() };
 }
+
+/** Whether `code` is still the person's pending one (an admin emails the code they were just shown). */
+export async function isPendingCode(userId: string, code: string) {
+  const [row] = await db
+    .select({ userId: imessageLink.userId })
+    .from(imessageLink)
+    .where(and(eq(imessageLink.userId, userId), eq(imessageLink.codeHash, hash(code)), gt(imessageLink.codeExpiresAt, new Date())));
+  return !!row;
+}
+
+/**
+ * The page a colleague opens to link their iPhone (web /imessage): QR code and « Open Messages ».
+ * Address and code ride in the fragment, which never reaches a server or its logs.
+ */
+export const imessageShareLink = (code: string) =>
+  `${env.WEB_ORIGIN.replace(/\/$/, "")}/imessage#${new URLSearchParams({ to: env.IMESSAGE_ADDRESS, code })}`;
 
 /** Unlinked: the phone's messages are no longer read, nothing more goes to it. The chat stays in the app. */
 export const unlinkImessage = (userId: string) => db.delete(imessageLink).where(eq(imessageLink.userId, userId));
