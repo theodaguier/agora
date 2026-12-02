@@ -538,6 +538,8 @@ async function runTurn(turn: Turn) {
   let people: { id: string; name: string }[] = [];
   /** Direct conversation: the employee's other bots, which this bot may bring into a group. */
   let otherBots: { id: string; name: string }[] = [];
+  /** Direct conversation: the bots the employee mentioned ("@Nom"), which this bot passes the message to. */
+  let askedBots: { id: string; name: string }[] = [];
   // Woken by a session or a webhook: the event line has no author, the turn is its owner's.
   const requesterId = trigger.authorUserId ?? (turn.wake || turn.webhook || turn.personAnswer ? turn.requestedBy : null);
   const [requester] = !group && requesterId ? await db.select().from(user).where(eq(user.id, requesterId)) : [];
@@ -614,6 +616,9 @@ async function runTurn(turn: Turn) {
         return [];
       });
       if (otherBots.length) system = [system, relayPrompt(requester.name, otherBots)].join("\n\n");
+      // "@Nom" in the employee's message: this bot writes to them, in the group its mention opens.
+      askedBots = trigger.authorUserId ? otherBots.filter((b) => data?.mentions?.includes(b.id)) : [];
+      if (askedBots.length) text = `${text}\n\n---\n\n${relayAsk(requester.name, askedBots)}`;
     }
   }
   // Outside initial setup, the bot may request a missing MCP connector.
@@ -854,7 +859,8 @@ async function runTurn(turn: Turn) {
   if (!group) {
     await finishOnboarding(bot, parsed, conversationId);
     // The bot mentions other bots of the employee: the exchange continues in a group.
-    const targets = findHandoffs(parsed.text, otherBots, agentId);
+    // Those the employee mentioned are reached even if the reply forgets to mention them.
+    const targets = [...new Set([...findHandoffs(parsed.text, otherBots, agentId), ...askedBots.map((b) => b.id)])];
     if (targets.length && requester) {
       await openRelayGroup({ originId: conversationId, bot, requester, targets: otherBots.filter((b) => targets.includes(b.id)), message: saved, chain: turn.chain }).catch(
         (err) => console.error("bot-runner: relay group", err),
@@ -923,6 +929,12 @@ const relayPrompt = (userName: string, bots: { name: string }[]) =>
     `Quand l'aide de l'un d'eux est nécessaire, mentionne-le (@Nom) : un groupe s'ouvre avec ${userName}, toi et lui, où vous poursuivez l'échange ensemble. Il ne voit pas cette conversation : écris-lui une demande qui se suffit à elle-même.`,
     "Ne mentionne jamais un bot sans avoir besoin de lui : pour en parler, écris son nom sans @.",
   ].join("\n");
+
+/** The employee mentioned other bots in their message: this bot writes to them on their behalf. */
+const relayAsk = (userName: string, bots: { name: string }[]) =>
+  `${userName} mentioned ${bots.map((b) => `@${b.name}`).join(", ")} in this message: they want you to pass it on. ` +
+  `Write to ${bots.length > 1 ? "them" : "it"} now, mentioning ${bots.length > 1 ? "each one" : "it"} (@Name), with a request that stands on its own: ${bots.length > 1 ? "they don't" : "it doesn't"} see this conversation. ` +
+  `A group opens with ${userName}, you and ${bots.length > 1 ? "them" : "it"}, where the answer comes. Answer in ${userName}'s language.`;
 
 /** Messages of the direct conversation passed to the bot that opens a group from it. */
 const RELAY_EXCERPT = 20;

@@ -5,7 +5,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams, useRouteContext, useSearch } from "@tanstack/react-router";
 import { BrowserIcon, ChevronLeftIcon, FilesIcon, MoreIcon, PanelRightIcon, PinIcon, SearchIcon, WarningIcon } from "@/components/icons";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type Dispatch, type ReactNode, type RefObject, type SetStateAction } from "react";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type Dispatch, type ReactNode, type RefObject, type SetStateAction } from "react";
 import { AgentAvatar } from "@/components/AgentAvatar";
 import { useInPane } from "@/components/TwoPane";
 import { agentAccent } from "@/lib/agent-avatar";
@@ -79,7 +79,7 @@ import { clockTime, dayLabel } from "@/lib/dates";
 import { ConversationFilesProvider } from "@/lib/conversation-files";
 import { codeSessionsQuery } from "@/lib/code-sessions";
 import { updateSide, useConversationSide, type ConversationSide } from "@/lib/conversation-side";
-import { conversationQuery, conversationsQuery, messagesQuery, queueQuery } from "@/lib/queries";
+import { agentsQuery, conversationQuery, conversationsQuery, messagesQuery, queueQuery } from "@/lib/queries";
 import { QueueList } from "@/components/QueueList";
 import { seedTurns, useTurns, useTyping } from "@/lib/realtime";
 import { useOrgTitle } from "@/lib/org";
@@ -743,6 +743,9 @@ export function ConversationView({ conversationId, focus }: { conversationId: st
   const group = conv?.kind === "group";
   /** Direct conversation with a colleague: the header opens their profile. */
   const directPerson = conv?.kind === "direct" && !conv.agents.length ? (conv.members.find((m) => m.id !== user.id) ?? null) : null;
+  // In a direct conversation with a bot, "@" names your other bots: the bot passes them the message (a group opens).
+  const { data: myBots = noAgents } = useQuery({ ...agentsQuery, enabled: !!directBot });
+  const relayBots = useMemo(() => (directBot ? myBots.filter((a) => a.id !== directBot.id && !a.onboarding && a.name.trim()) : noAgents), [directBot, myBots]);
   const title = conv ? conversationTitle(conv, user.id) : "";
   useOrgTitle(title || undefined);
 
@@ -1270,7 +1273,7 @@ export function ConversationView({ conversationId, focus }: { conversationId: st
             conversationId={conversationId}
             placeholder={placeholder}
             botTools={!!directBot}
-            mentionables={group ? conv.agents : []}
+            mentionables={group ? conv.agents : relayBots}
             recipientId={directPerson?.id}
             onSend={(text, attachments, invocations, mentions) => {
               send(text, attachments, invocations, mentions, replyTo ?? undefined);

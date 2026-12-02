@@ -351,8 +351,14 @@ async function sendFromBody(conv: LoadedConversation, me: { id: string; name: st
       : [];
   // A bot whose skill is invoked is called as if mentioned.
   const invoked = invocations.flatMap((v) => (v.kind !== "routine" && v.agentId ? [v.agentId] : []));
+  // In a direct conversation with a bot, your other bots: it passes them the message (bot-runner, relay group).
+  const reachable = conv.directBot && body.mentions.length ? await accessibleAgentIds(me.id) : null;
   const mentions =
-    conv.conversation.kind === "group" ? [...new Set([...body.mentions, ...invoked])].filter((m) => conv.agents.some((a) => a.agent.id === m)) : [];
+    conv.conversation.kind === "group"
+      ? [...new Set([...body.mentions, ...invoked])].filter((m) => conv.agents.some((a) => a.agent.id === m))
+      : reachable
+        ? [...new Set(body.mentions)].filter((m) => m !== conv.directBot!.agent.id && reachable.has(m))
+        : [];
   let replyTo: ReplyTo | undefined;
   if (body.replyTo) {
     const quoted = await getMessage(id, body.replyTo);
