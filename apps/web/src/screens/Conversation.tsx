@@ -155,8 +155,6 @@ const strings = defineMessages({
     theBot: "The bot",
     botTyping: (name: string) => `${name} is typing…`,
     stop: "Stop response",
-    botWorking: (name: string) => `${name} is working..`,
-    botWaits: (name: string) => `${name} waits for your answer`,
     latest: "Latest messages",
     seeMembers: (n: number) => (n === 1 ? "See 1 member" : `See ${n} members`),
     openProfile: (name: string) => `See ${name}'s profile and tasks`,
@@ -185,8 +183,6 @@ const strings = defineMessages({
     theBot: "Le bot",
     botTyping: (name: string) => `${name} écrit…`,
     stop: "Arrêter la réponse",
-    botWorking: (name: string) => `${name} travaille..`,
-    botWaits: (name: string) => `${name} attend ta réponse`,
     latest: "Derniers messages",
     seeMembers: (n: number) => `Voir les ${n} membres`,
     openProfile: (name: string) => `Voir le profil et les tâches de ${name}`,
@@ -1268,9 +1264,6 @@ export function ConversationView({ conversationId, focus }: { conversationId: st
           />
         )}
         {conv && (
-          // Figma « Agora v3 · pages »: the composer says what its bot is doing, in a band over the field.
-          <div className="rounded-2xl bg-muted/70">
-          <ComposerStatus turns={turns} agents={conv.agents} />
           <Composer
             key={conversationId}
             ref={composer}
@@ -1289,7 +1282,6 @@ export function ConversationView({ conversationId, focus }: { conversationId: st
             onStop={mine.length ? () => mine.forEach((x) => stop(x.turnId)) : undefined}
             stopLabel={t.stop}
           />
-          </div>
         )}
         <ForwardDialog conversationId={conversationId} message={forwarding} onClose={() => setForwarding(null)} />
       </div>
@@ -1357,24 +1349,6 @@ const hideBlocks = (text: string) =>
         .trimEnd();
 
 /** The files a bot sent with its reply (its mockups have their own cards). */
-/**
- * The band over the composer: the bot at work and what it is doing (« Dev travaille.. », « Dev attend
- * ta réponse »), or the conversation's only bot at rest. Nothing when no bot is in it.
- */
-function ComposerStatus({ turns, agents }: { turns: ActiveTurn[]; agents: AgentSummary[] }) {
-  const t = useT(strings);
-  const turn = turns[0];
-  const agent = (turn && agents.find((a) => a.id === turn.agentId)) ?? (agents.length === 1 ? agents[0] : undefined);
-  if (!agent) return null;
-  const label = turn?.approval ? t.botWaits(agent.name) : turn ? t.botWorking(agent.name) : agent.name;
-  return (
-    <div className="flex items-center gap-2.5 px-4 pt-2.5 pb-2 text-sm">
-      <AgentAvatar agent={agent} className="size-5" />
-      <span className="min-w-0 truncate">{label}</span>
-    </div>
-  );
-}
-
 function BotFiles({ message }: { message: Message }) {
   const mockups = new Set(message.data?.previews?.map((p) => p.id));
   const files = (message.data?.attachments ?? []).filter((a) => !mockups.has(a.id));

@@ -1,5 +1,5 @@
 import { ChoiceOption } from "@/components/QuestionsCard";
-import { modelName } from "@agora/core";
+import { modelName, plainPreview } from "@agora/core";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCanGoBack, useRouteContext, useRouter } from "@tanstack/react-router";
 import { createContext, Fragment, memo, useCallback, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ClipboardEvent, type DragEvent, type KeyboardEvent, type ReactNode, type Ref, type RefObject } from "react";
@@ -38,7 +38,6 @@ import {
   BranchIcon,
   CheckCircleIcon,
   CheckIcon,
-  ChevronRightIcon,
   CommandIcon,
   FileTextIcon,
   LayersIcon,
@@ -74,7 +73,7 @@ import { PendingFiles, SentAttachments } from "@/components/Attachments";
 import { BesideButton, besideMessages } from "@/components/BesideButton";
 import { PaneHeader } from "@/components/PaneHeader";
 import { DetailHeader } from "@/components/TwoPane";
-import { SessionLiveLine } from "@/components/sessions/SessionLiveLine";
+import { EarlierSteps, LiveAction, PhaseActivity, SessionResultCard, sessionOver, sessionStream, useSince, type Phase, type StreamItem } from "@/components/sessions/work";
 import { Shimmer } from "@/components/ai-elements/shimmer";
 import { TaskStatusIcon } from "@/components/Marks";
 import { CodePriorityIcon, CodeStateIcon, IssueIcon, STATE_TONE } from "@/components/CodeSessionMarks";
@@ -244,48 +243,45 @@ export function CodeSessionCard({
 }
 
 /**
- * Figma « Carte de session vivante »: one card per session, that lives. Running: what it does now and
- * its tasks. Waiting for you: the decision itself, in the card (no separate block). At rest: its pull
- * request, or its answer. The way into the session at the bottom.
+ * Figma « Carte de session dans la discussion » (791:545): its state, its title, since when, and
+ * « Suivre », which opens it. Under it: what it waits for you to decide (decided right there); at work,
+ * its latest sentence and the action it does now; over, its answer in short, or its pull request.
  */
 export function LiveSessionCard({ session, onOpen, className }: { session: CodeSession; onOpen: () => void; className?: string }) {
   const t = useT(messages);
   const prT = useT(pullRequestMessages);
   const { user } = useRouteContext({ from: "/app" });
+  const since = useSince(session);
   const owner = session.requestedBy === user.id;
   const waiting = !!(session.approval || session.question);
   const running = session.status === "running" && !waiting;
-  const done = session.todos.filter((x) => x.status === "completed").length;
+  // Its steps only while it works: its latest sentence and its action under way (the list has neither).
+  const { data: detail } = useQuery({ ...codeSessionQuery(session.conversationId, session.id), enabled: running });
+  const steps = detail?.steps ?? [];
+  const phase = running ? sessionStream(steps, true).findLast((item): item is Phase => item.kind === "phase") : undefined;
+  const sentence = running ? steps.findLast((s): s is Extract<CodeStep, { kind: "text" }> => s.kind === "text" && !("parentId" in s && s.parentId))?.text : session.result;
   return (
-    // Figma « Conversation · Dev »: one line that opens the session (a terminal tile, its title over its
-    // repository, its state); what it asks or does now under it.
     <Card size="sm" className={cn("w-full gap-0 py-0", className)}>
-      <button type="button" onClick={onOpen} className="flex min-w-0 items-center gap-3 px-3.5 py-3 text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
-        {/* Who codes: Claude Code or Codex, by its logo; its name for screen readers and on hover. */}
-        <span title={CODE_ENGINE_NAMES[session.engine]} className="flex size-7 shrink-0 items-center justify-center rounded-md bg-accent">
-          <ModelLogo provider={session.engine} />
-          <span className="sr-only">{CODE_ENGINE_NAMES[session.engine]}</span>
-        </span>
-        <span className="grid min-w-0 flex-1 gap-0.5">
-          <span className="truncate text-ui font-medium">{session.title}</span>
-          {session.repo && <span className="truncate font-mono text-xs text-subtle-foreground">{session.repo}</span>}
-        </span>
-        <span className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
-          <StatusIcon session={session} />
-          <StatusText session={session} />
-          <ChevronRightIcon className="size-3 text-subtle-foreground" />
-        </span>
-      </button>
+      <div className="flex min-w-0 items-center gap-2.5 px-4 py-2.5">
+        <StatusIcon session={session} />
+        <span className="min-w-0 flex-1 truncate text-sm font-medium">{session.title}</span>
+        <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{since}</span>
+        <Button variant="secondary" size="sm" onClick={onOpen}>
+          {t.follow}
+        </Button>
+      </div>
       {waiting ? (
         <CardContent className="border-t py-3">
           <SessionDecision conversationId={session.conversationId} session={session} canAnswer={owner} inline />
         </CardContent>
       ) : running ? (
-        <CardContent className="flex min-w-0 items-center gap-2 border-t py-3 text-sm">
-          <Shimmer as="span" className="min-w-0 truncate text-ui">
-            {session.activity || t.status.running}
-          </Shimmer>
-          {session.todos.length > 0 && <span className="ml-auto shrink-0 text-muted-foreground">{t.view.tasksCount(done, session.todos.length)}</span>}
+        <CardContent className="flex flex-col gap-2 border-t py-3">
+          {sentence && <p className="line-clamp-2 text-sm">{plainPreview(sentence)}</p>}
+          <LiveAction session={session} steps={steps} count={phase ? phase.tools.length + phase.agents.length : 0} spread />
+        </CardContent>
+      ) : sentence ? (
+        <CardContent className="border-t py-3">
+          <p className="truncate text-sm text-muted-foreground">{plainPreview(sentence.split("\n").find((l) => l.trim()) ?? sentence)}</p>
         </CardContent>
       ) : session.git?.pr ? (
         // Its pull request: the whole line opens it on GitHub.
@@ -294,14 +290,10 @@ export function LiveSessionCard({ session, onOpen, className }: { session: CodeS
           target="_blank"
           rel="noreferrer"
           title={prT.openOnGithub}
-          className="flex min-w-0 border-t px-3.5 py-3 text-sm outline-none hover:bg-muted focus-visible:bg-muted"
+          className="flex min-w-0 border-t px-4 py-3 text-sm outline-none hover:bg-muted focus-visible:bg-muted"
         >
           <PullRequestStatus pr={session.git.pr} className="w-full" />
         </a>
-      ) : session.result ? (
-        <CardContent className="border-t py-3">
-          <p className="line-clamp-2 text-sm text-muted-foreground">{session.result}</p>
-        </CardContent>
       ) : null}
     </Card>
   );
@@ -1431,7 +1423,7 @@ function CodeSessionView({
                   className="relative h-full overflow-y-auto px-5 pt-4 pb-4"
                 >
                   <div ref={content} className="mx-auto flex min-h-full w-full max-w-2xl flex-col">
-                    <Overview conversationId={conversationId} session={session} owner={owner} decision={pending} />
+                    <Overview conversationId={conversationId} session={session} owner={owner} decision={pending} onShowChanges={changed ? () => setTab("changes") : undefined} />
                   </div>
                 </div>
                 {!atBottom && (
@@ -1452,12 +1444,9 @@ function CodeSessionView({
 
             <div className="mx-auto flex w-full max-w-2xl shrink-0 flex-col gap-3 px-4 pt-2 pb-4">
               {owner ? (
-                <SessionComposer ref={composer} conversationId={conversationId} session={session} live={<SessionLiveLine session={session} steps={session.steps} />} />
+                <SessionComposer ref={composer} conversationId={conversationId} session={session} />
               ) : (
-                <>
-                  <SessionLiveLine session={session} steps={session.steps} />
-                  <p className="text-sm text-muted-foreground">{t.readOnly}</p>
-                </>
+                <p className="text-sm text-muted-foreground">{t.readOnly}</p>
               )}
             </div>
           </>
@@ -1658,27 +1647,47 @@ function Section({ title, children }: { title: ReactNode; children: ReactNode })
 }
 
 /**
- * Avancement: what it did, in words, as it does it (its text steps and the instructions it got; its
- * actions stay out of the stream, the composer's top line says the one under way), its tasks first,
- * what it waits for at the end. Short, it sits at the bottom, by the field, as a thread does.
+ * Avancement, Figma « Agora v3 · suivre le travail d'un agent » (788:445): what it did, told as phases
+ * (each sentence of its own, its actions summed up under it, the action under way in the last one), the
+ * instructions it got as bubbles, the last three phases in view and the earlier ones folded behind one
+ * row; its tasks first; once over, its result card; what it waits for at the end. Short, it sits at the
+ * bottom, by the field, as a thread does.
  */
 function Overview({
   session,
   owner,
   conversationId,
   decision,
+  onShowChanges,
 }: {
   conversationId: string;
   session: CodeSessionDetail;
   owner: boolean;
   /** What it waits for an answer to: at the end of its stream, scrolled with it (never a card that scrolls inside). */
   decision: ReactNode;
+  /** Opens its Modifications tab (the result card's « Travail »), when it changed something. */
+  onShowChanges?: () => void;
 }) {
   const t = useT(messages);
+  const [earlier, setEarlier] = useState(false);
   const running = session.status === "running";
   const waiting = !!decision;
   // Its question to its bot is the decision below: its own step would say the same thing just above it.
   const steps = session.question ? session.steps.filter((s) => !(s.kind === "tool" && s.name === "mcp__agora__ask_bot" && s.status === "running")) : session.steps;
+  const live = running && !waiting;
+  const items = sessionStream(steps, live);
+  const phases = items.flatMap((item, i) => (item.kind === "phase" ? [i] : []));
+  // The last three phases in view; the instruction they answer stays above the fold.
+  const cut = !earlier && phases.length > 3 ? phases[phases.length - 3]! : 0;
+  const pinned = cut ? items.slice(0, cut).findLast((item) => item.kind === "step" && item.step.kind === "user") : undefined;
+  const lastPhase = items.findLast((item) => item.kind === "phase");
+  const lastStep = steps.at(-1);
+  const step = (item: StreamItem) =>
+    item.kind === "step" ? (
+      <StepView key={item.step.id} step={item.step} streaming={false} />
+    ) : (
+      <PhaseView key={item.id} phase={item} all={steps} session={session} live={live && item === lastPhase} streaming={running && !!item.text && item.text === lastStep} />
+    );
   return (
     <div className="flex flex-1 flex-col gap-6">
       {session.steps.length === 0 && !waiting ? (
@@ -1693,13 +1702,30 @@ function Overview({
       ) : (
         <div className="mt-auto flex flex-col gap-6">
           {session.todos.length > 0 && <SessionTodos session={session} />}
-          <div className="flex flex-col gap-4">
-            <Timeline steps={steps} running={running} words />
+          <div className="flex flex-col gap-6">
+            {pinned && step(pinned)}
+            {cut > 0 && <EarlierSteps onShow={() => setEarlier(true)} />}
+            {items.slice(cut).map(step)}
+            {!running && !waiting && sessionOver(session) && <SessionResultCard session={session} steps={session.steps} onShowChanges={onShowChanges} />}
             {decision}
           </div>
         </div>
       )}
       {owner && session.worktree && <WorktreeBanner conversationId={conversationId} session={session} worktree={session.worktree} />}
+    </div>
+  );
+}
+
+/**
+ * A phase: its sentence (normal text), then its work in one line, or, under way, the action it does now;
+ * its subagents in their own block.
+ */
+function PhaseView({ phase, all, session, live, streaming }: { phase: Phase; all: CodeStep[]; session: CodeSession; live: boolean; streaming: boolean }) {
+  return (
+    <div className="flex flex-col gap-2">
+      {phase.text && <MessageText text={phase.text.text} streaming={streaming} className="text-sm" />}
+      {live ? <LiveAction session={session} steps={all} count={phase.tools.length + phase.agents.length} /> : <PhaseActivity tools={phase.tools} />}
+      {phase.agents.length > 0 && <SubagentBlock steps={phase.agents} all={all} running={session.status === "running"} />}
     </div>
   );
 }
@@ -1723,16 +1749,13 @@ function blocks(steps: CodeStep[]): Block[] {
   return out;
 }
 
-/**
- * The steps of one level (the session's, or a subagent's), each subagent call holding its own. `words`:
- * the session's own stream, in plain language: its runs of actions are left out (noise lines).
- */
-function Timeline({ steps, running, parentId, words }: { steps: CodeStep[]; running: boolean; parentId?: string; words?: boolean }) {
+/** A subagent's own steps, each subagent call it makes holding its own. */
+function Timeline({ steps, running, parentId }: { steps: CodeStep[]; running: boolean; parentId?: string }) {
   const own = steps.filter((s) => parentOf(s) === parentId);
   const last = own.at(-1);
   return (
     <div className="flex flex-col gap-3">
-      {blocks(own).filter((b) => !(words && b.kind === "tools")).map((b) =>
+      {blocks(own).map((b) =>
         b.kind === "agents" ? (
           <SubagentBlock key={b.steps[0]!.id} steps={b.steps} all={steps} running={running} />
         ) : b.kind === "tools" ? (
@@ -2690,7 +2713,7 @@ function slashQuery(text: string, caret: number) {
  * Same field as the conversation's: the instruction, the session's mode and model, send. "/" at its
  * start lists Claude Code's skills and slash commands, as in its terminal; Shift+Tab switches the mode.
  */
-function SessionComposer({ conversationId, session, live, ref }: { conversationId: string; session: CodeSession; live?: ReactNode; ref?: Ref<{ addFiles: (files: FileList) => void }> }) {
+function SessionComposer({ conversationId, session, ref }: { conversationId: string; session: CodeSession; ref?: Ref<{ addFiles: (files: FileList) => void }> }) {
   const t = useT(messages);
   const m = useT(menuMessages);
   const qc = useQueryClient();
@@ -2739,12 +2762,6 @@ function SessionComposer({ conversationId, session, live, ref }: { conversationI
       />
       {slash.menu}
       <ComposerBox>
-        {/* Figma « État de l'agent »: what it does now, on the field's top line (nothing while it rests). */}
-        {live && session.status === "running" && (
-          <InputGroupAddon align="block-start" className="border-b px-4 py-2.5">
-            {live}
-          </InputGroupAddon>
-        )}
         {files.files.length > 0 && (
           <InputGroupAddon align="block-start">
             <PendingFiles items={files.files} onRemove={files.remove} />
