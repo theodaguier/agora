@@ -16,6 +16,7 @@ import { mcpServersQuery, pluginsQuery, useSkillOwners } from "./data";
 import { InitialTile, IntegrationTile, IntegrationTypeSub } from "./IntegrationType";
 import { integrations } from "@agora/core/i18n";
 import { ReconfigureDialog } from "./ReconfigureDialog";
+import { AgentAvatar } from "@/components/AgentAvatar";
 import type { IntegrationType } from "@agora/core";
 
 /** A connector's name as people read it: "cloudflare" → "Cloudflare". */
@@ -299,7 +300,14 @@ export function Installed() {
                   <ItemDescription>{s.description}</ItemDescription>
                 </ItemContent>
                 <ItemFooter className="justify-end">
-                  <span className="truncate text-sm text-muted-foreground">{s.agents.map((a) => a.name).join(", ")}</span>
+                  <span className="flex min-w-0 items-center gap-2 text-sm text-muted-foreground">
+                    <span aria-hidden className="flex shrink-0">
+                      {s.agents.slice(0, 4).map((a) => (
+                        <AgentAvatar key={a.id} agent={{ avatar: { shape: a.avatarShape, color: a.avatarColor } }} className="-ml-1 size-4 rounded-full ring-2 ring-card first:ml-0" />
+                      ))}
+                    </span>
+                    <span className="truncate">{s.agents.map((a) => a.name).join(", ")}</span>
+                  </span>
                 </ItemFooter>
               </Item>
             ))}

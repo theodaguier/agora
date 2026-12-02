@@ -172,7 +172,8 @@ export const usage = new Hono<AppEnv>()
       }),
       byTask: isAdmin ? sorted(byTask).map(([id, v]) => ({ id, taskId: id === "chat" ? null : id.slice(id.indexOf(":") + 1) || null, name: v.name, source: v.source, ...summary(v) })) : [],
       byModel: sorted(byModel).map(([, v]) => ({ provider: v.provider, model: v.model, priced: v.priced, ...summary(v) })),
-      options: isAdmin ? { users: users.map(({ id, name }) => ({ id, name })), agents: agents.map(({ id, name }) => ({ id, name })) } : null,
+      // The filters: members with their photo, bots with their orb.
+      options: isAdmin ? { users, agents } : null,
     });
   })
 
