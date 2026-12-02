@@ -421,9 +421,17 @@ export const admin = new Hono<AppEnv>()
     return c.json(row, 201);
   })
 
+  /** `master: true` makes it the default agent, in place of the previous one (one at most). */
   .patch("/agents/:id", async (c) => {
-    const body = agentInput.partial().safeParse(await c.req.json());
+    const body = agentInput.partial().extend({ master: z.literal(true).optional() }).safeParse(await c.req.json());
     if (!body.success) return c.json({ error: "invalid_body" }, 400);
-    const [row] = await db.update(agent).set(body.data).where(eq(agent.id, c.req.param("id"))).returning();
+    const id = c.req.param("id");
+    const row = await db.transaction(async (tx) => {
+      const [exists] = await tx.select({ id: agent.id }).from(agent).where(eq(agent.id, id));
+      if (!exists) return null;
+      if (body.data.master) await tx.update(agent).set({ master: false }).where(and(eq(agent.master, true), sql`${agent.id} <> ${id}`));
+      const [updated] = await tx.update(agent).set(body.data).where(eq(agent.id, id)).returning();
+      return updated;
+    });
     return row ? c.json(row) : c.json({ error: "not_found" }, 404);
   });

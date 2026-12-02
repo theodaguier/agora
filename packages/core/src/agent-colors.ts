@@ -5,6 +5,26 @@
  */
 export const AGENT_COLORS = ["#9a6a4b", "#1fa855", "#f26b1d", "#2f7cf6", "#14a89a", "#9a7cf0", "#9ca3af", "#e5484d"] as const;
 
+/**
+ * What an orb says about its agent (Figma « Agora v3 · orbes Master et proactifs », B): the master,
+ * the default agent, and the proactive ones, which an enabled webhook wakes on its own.
+ */
+export type AgentMark = "master" | "proactive";
+
+/** The master's orb turns through the bot palette, clockwise from the top. */
+export const MASTER_ORB_COLORS = ["#2f7cf6", "#14a89a", "#1fa855", "#f26b1d", "#e5484d", "#9a7cf0", "#2f7cf6"] as const;
+
+/** `a` moved towards `b` by `k` (0 to 1), two "#rrggbb" colours: the master's palette in between its stops. */
+export function mixColors(a: string, b: string, k: number) {
+  const [r1, g1, b1] = rgb(a);
+  const [r2, g2, b2] = rgb(b);
+  const mix = (x: number, y: number) => Math.round(x + (y - x) * k);
+  return `rgb(${mix(r1!, r2!)},${mix(g1!, g2!)},${mix(b1!, b2!)})`;
+}
+
+/** The proactive badge (a lightning bolt on a disc): its size and its offset from the orb's top left, in orb widths. */
+export const PROACTIVE_BADGE = { size: 11 / 18, offset: 11 / 18, glyph: 7 / 11 } as const;
+
 /** The mascot of each palette colour, in the same order (file names of the mascot images). */
 export const AGENT_MASCOTS = ["brown", "green", "orange", "blue", "teal", "violet", "grey", "red"] as const;
 export type AgentMascot = (typeof AGENT_MASCOTS)[number];

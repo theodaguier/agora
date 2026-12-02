@@ -43,7 +43,7 @@ export function AgentSheet({ agentId, open, onOpenChange }: { agentId: string; o
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent className="w-full data-[side=right]:sm:max-w-xl">
         <SheetHeader className="flex-row items-center gap-3">
-          {agent && <AgentAvatar agent={{ avatar: { shape: agent.avatarShape, color: agent.avatarColor } }} className="size-10" />}
+          {agent && <AgentAvatar agent={{ id: agent.id, avatar: { shape: agent.avatarShape, color: agent.avatarColor } }} className="size-10" />}
           <div className="min-w-0">
             <SheetTitle className="truncate">{agent ? t.editAgent(agent.name) : t.editBot}</SheetTitle>
             <SheetDescription className="truncate">

@@ -16,7 +16,7 @@ import { tr } from "../i18n";
 import { userLocale } from "../org";
 import { listAgentRoutines } from "../routines";
 
-const { agent, agentAccess, conversation, conversationAgent, conversationMember, message } = schema;
+const { agent, agentAccess, botWebhook, conversation, conversationAgent, conversationMember, message } = schema;
 
 /** Messaging goes through /conversations; this is only the bot directory and bot creation. */
 export const agents = new Hono<AppEnv>()
@@ -47,6 +47,16 @@ export const agents = new Hono<AppEnv>()
         return { ...agentDto(r.agent), role: roles[i], messageCount: w?.n ?? 0, lastMessageAt: w?.last ?? null };
       }),
     );
+  })
+
+  /**
+   * The agents whose orb says what they are: the master (the default agent) and the proactive ones,
+   * which an enabled webhook wakes without anybody writing to them. Ids only, for every agent.
+   */
+  .get("/marks", async (c) => {
+    const [master] = await db.select({ id: agent.id }).from(agent).where(eq(agent.master, true));
+    const proactive = await db.selectDistinct({ id: botWebhook.agentId }).from(botWebhook).where(eq(botWebhook.enabled, true));
+    return c.json({ master: master?.id ?? null, proactive: proactive.map((r) => r.id) });
   })
 
   /** A bot's profile, visible to everyone like a colleague's; `access`: the employee may write to it. */

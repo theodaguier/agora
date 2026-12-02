@@ -486,7 +486,7 @@ function Breakdown({ report }: { report: UsageReport }) {
     ...a,
     key: a.id ?? "none",
     label: a.name ?? (a.id ? t.deletedAgent : t.noAgent),
-    icon: a.avatarShape && a.avatarColor ? <AgentAvatar agent={{ avatar: { shape: a.avatarShape, color: a.avatarColor } }} className="size-4" /> : <Nobody />,
+    icon: a.avatarShape && a.avatarColor ? <AgentAvatar agent={{ id: a.id ?? undefined, avatar: { shape: a.avatarShape, color: a.avatarColor } }} className="size-4" /> : <Nobody />,
   }));
   // The sources: the tasks added up by where they come from.
   const bySource = new Map<Source, Line>();

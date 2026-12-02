@@ -47,7 +47,7 @@ export function AgentTargets(props: {
             accessibilityLabel={installed ? `${a.name}, ${t.installed}` : a.name}
             className="flex-row items-center gap-3 px-4 py-3"
           >
-            <AgentAvatar agent={{ avatar: { shape: a.avatarShape, color: a.avatarColor } }} size={30} />
+            <AgentAvatar agent={{ id: a.id, avatar: { shape: a.avatarShape, color: a.avatarColor } }} size={30} />
             <ListGroup.ItemContent>
               <ListGroup.ItemTitle>{a.name}</ListGroup.ItemTitle>
             </ListGroup.ItemContent>

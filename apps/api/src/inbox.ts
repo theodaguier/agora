@@ -77,14 +77,14 @@ async function relayToChat(rows: NewNotification[], actor: Actor) {
   return done;
 }
 
-/** The bot that speaks for someone in the simple interface: the first one they can use. */
+/** The bot that speaks for someone (simple interface, iMessage): the master if they can use it, else the oldest one they can. */
 export async function assistantOf(userId: string) {
   const [row] = await db
     .select({ agent })
     .from(agentAccess)
     .innerJoin(agent, eq(agent.id, agentAccess.agentId))
     .where(and(eq(agentAccess.userId, userId), eq(agent.onboarding, false)))
-    .orderBy(agent.createdAt)
+    .orderBy(desc(agent.master), agent.createdAt)
     .limit(1);
   return row?.agent ?? null;
 }

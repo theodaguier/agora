@@ -6,6 +6,7 @@ import { agentAccentColor } from "@agora/core";
 import { avatarColors } from "@/lib/agents-admin";
 import { defineMessages } from "@/lib/i18n";
 import type { AvatarShape } from "@/lib/types";
+import { AGENT_SHAPES } from "@agora/core";
 
 /* apps/web/src/components/admin/AvatarPicker.tsx */
 
@@ -23,8 +24,8 @@ const t = defineMessages<{ shapes: Record<AvatarShape, string>; shape: string; c
 });
 
 /**
- * An agent's clay mascot, picked by its colour: a single-choice tag group (a card of the grouped form)
- * whose tags are the mascots themselves. The shape stays in the data but is no longer drawn.
+ * An agent's figure: its colour, then its shape (Figma « formes des agents »), two single-choice tag
+ * groups in a card of the grouped form, each tag drawn as the figure it gives.
  */
 export function AvatarPicker(props: {
   shape: AvatarShape;
@@ -52,7 +53,19 @@ export function AvatarPicker(props: {
             <TagGroup.List>
               {avatarColors.map((c) => (
                 <TagGroup.Item key={c} id={c} accessibilityLabel={c}>
-                  <AgentAvatar agent={{ avatar: { color: c } }} size={32} />
+                  <AgentAvatar agent={{ avatar: { color: c, shape: props.shape } }} size={32} />
+                </TagGroup.Item>
+              ))}
+            </TagGroup.List>
+          </TagGroup>
+        </View>
+        <View className="gap-2">
+          <Label>{t.shape}</Label>
+          <TagGroup selectionMode="single" selectedKeys={[props.shape]} onSelectionChange={(keys) => pick(props.onShapeChange, keys, props.shape)} accessibilityLabel={t.shape}>
+            <TagGroup.List>
+              {(Object.keys(AGENT_SHAPES) as AvatarShape[]).map((s) => (
+                <TagGroup.Item key={s} id={s} accessibilityLabel={t.shapes[s]}>
+                  <AgentAvatar agent={{ avatar: { color: props.color, shape: s } }} size={32} />
                 </TagGroup.Item>
               ))}
             </TagGroup.List>

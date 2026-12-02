@@ -183,7 +183,7 @@ function SecretForm({ secret, taken, agents }: { secret?: Secret; taken: (key: s
               const checked = main || pickedIds.has(a.id);
               return (
                 <ControlField key={a.id} isSelected={checked} isDisabled={main} onSelectedChange={() => (haptic.select(), toggle(a.id))} className="flex-row items-center gap-3 px-4 py-3">
-                  <AgentAvatar agent={{ avatar: { shape: a.avatarShape, color: a.avatarColor } }} size={28} />
+                  <AgentAvatar agent={{ id: a.id, avatar: { shape: a.avatarShape, color: a.avatarColor } }} size={28} />
                   <ListGroup.ItemContent>
                     <ListGroup.ItemTitle>{a.name}</ListGroup.ItemTitle>
                     {main && <ListGroup.ItemDescription>{t.main}</ListGroup.ItemDescription>}

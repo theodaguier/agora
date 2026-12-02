@@ -194,7 +194,9 @@ export const setup = new Hono<AppEnv>()
 
     const id = crypto.randomUUID();
     await db.transaction(async (tx) => {
-      await tx.insert(schema.agent).values({ id, name: body.data.name, hermesProfile: slug, avatarShape: body.data.avatarShape, avatarColor: body.data.avatarColor });
+      // The first agent becomes the master, the default one.
+      const [master] = await tx.select({ id: schema.agent.id }).from(schema.agent).where(eq(schema.agent.master, true));
+      await tx.insert(schema.agent).values({ id, name: body.data.name, hermesProfile: slug, avatarShape: body.data.avatarShape, avatarColor: body.data.avatarColor, master: !master });
       await tx.insert(schema.agentAccess).values({ userId: c.get("user").id, agentId: id });
     });
     return c.json({ id, hermesProfile: slug }, 201);

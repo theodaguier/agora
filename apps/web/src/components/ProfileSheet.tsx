@@ -1,4 +1,4 @@
-import { AgentOrb } from "@/components/AgentOrb";
+import { AgentAvatar } from "@/components/AgentAvatar";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ClockIcon, UserIcon } from "@/components/icons";
 import { toolLabel } from "@agora/core";
@@ -351,7 +351,7 @@ function BotHeader({ agent }: { agent: AgentProfile }) {
   return (
     <div className="flex flex-col gap-3">
       <div className="flex aspect-[7/5] w-full items-center justify-center rounded-2xl bg-muted">
-        <AgentOrb color={agent.avatar.color} className="size-28" />
+        <AgentAvatar agent={agent} className="size-28" lively />
       </div>
       <div className="min-w-0">
         <SheetTitle className="truncate">{agent.name}</SheetTitle>

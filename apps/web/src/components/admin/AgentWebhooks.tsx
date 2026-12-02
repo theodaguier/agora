@@ -18,6 +18,7 @@ import { api, type BotWebhook } from "@/lib/api";
 import { confirmAction } from "@/lib/confirm";
 import { copyText } from "@/lib/feedback";
 import { dateFormat } from "@/lib/intl";
+import { agentMarksQuery } from "@/lib/queries";
 import { LoadError, Loading, SettingTile } from "./ui";
 
 const messages = agentTriggers;
@@ -30,7 +31,8 @@ export function AgentWebhooks({ agentId }: { agentId: string }) {
   const qc = useQueryClient();
   const path = `/agents/${agentId}/webhooks`;
   const key = ["agents", agentId, "webhooks"];
-  const refresh = () => qc.invalidateQueries({ queryKey: key });
+  // A webhook switched on or off makes its agent proactive or not (its orb's mark).
+  const refresh = () => Promise.all([qc.invalidateQueries({ queryKey: key }), qc.invalidateQueries({ queryKey: agentMarksQuery.queryKey })]);
   const { data, isPending, error } = useQuery({ queryKey: key, queryFn: () => api<BotWebhook[]>(path) });
   /** The form: a trigger being edited, or true for a new one. */
   const [form, setForm] = useState<BotWebhook | true | null>(null);

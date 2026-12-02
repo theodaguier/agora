@@ -542,7 +542,7 @@ function BotCards({ agents, onClose }: { agents: (AdminAgent & { description: st
       {agents.map((a) => (
         <ItemRow key={a.id} variant="outline" role="listitem" className="flex-nowrap gap-3 bg-card px-3 py-2.5">
           <ItemMedia>
-            <AgentAvatar agent={{ avatar: { shape: a.avatarShape, color: a.avatarColor } }} className="size-8" />
+            <AgentAvatar agent={{ id: a.id, avatar: { shape: a.avatarShape, color: a.avatarColor } }} className="size-8" />
           </ItemMedia>
           <ItemContent className="min-w-0 gap-0.5">
             <ItemTitle className="w-full truncate text-ui">{a.name}</ItemTitle>

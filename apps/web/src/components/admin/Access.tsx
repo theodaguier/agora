@@ -111,7 +111,7 @@ function UserAccess({ user: u, agents, onChange }: { user: AdminUser; agents: Ad
             {mine.slice(0, STACK).map((a) => (
               <AgentAvatar
                 key={a.id}
-                agent={{ avatar: { shape: a.avatarShape, color: a.avatarColor } }}
+                agent={{ id: a.id, avatar: { shape: a.avatarShape, color: a.avatarColor } }}
                 className="-ml-1.5 size-6 rounded-full bg-background ring-2 ring-background first:ml-0"
               />
             ))}
@@ -138,7 +138,7 @@ function UserAccess({ user: u, agents, onChange }: { user: AdminUser; agents: Ad
                       data-checked={allowed.has(a.id)}
                       onSelect={() => toggle(a.id)}
                     >
-                      <AgentAvatar agent={{ avatar: { shape: a.avatarShape, color: a.avatarColor } }} className="size-5" />
+                      <AgentAvatar agent={{ id: a.id, avatar: { shape: a.avatarShape, color: a.avatarColor } }} className="size-5" />
                       <span className="truncate">{a.name}</span>
                     </CommandItem>
                   ))}

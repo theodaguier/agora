@@ -32,6 +32,7 @@ export * from "./media";
 export * from "./devices";
 export * from "./model-names";
 export * from "./agent-colors";
+export * from "./agent-face";
 export * from "./attachments";
 export * from "./vaults";
 export * from "./ssh";

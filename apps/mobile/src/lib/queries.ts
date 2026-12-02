@@ -23,6 +23,13 @@ export const agentsQuery = queryOptions({
   queryFn: () => api<AgentSummary[]>("/agents"),
 });
 
+/** The master agent and the proactive ones, whose orbs are marked (lib/agent-marks.ts). */
+export const agentMarksQuery = queryOptions({
+  queryKey: ["agents", "marks"],
+  queryFn: () => api<{ master: string | null; proactive: string[] }>("/agents/marks"),
+  staleTime: 60_000,
+});
+
 export const conversationsQuery = queryOptions({
   queryKey: ["conversations"],
   queryFn: () => api<ConversationSummary[]>("/conversations"),

@@ -11,6 +11,7 @@ import { api } from "@/lib/api";
 import { haptic, withTap } from "@/lib/haptics";
 import { tr } from "@/lib/i18n";
 import type { BotWebhook } from "@agora/core";
+import { agentMarksQuery } from "@/lib/queries";
 
 /* WebhookForm and the « created » dialog of apps/web/src/components/admin/AgentWebhooks.tsx, as a pushed screen. */
 
@@ -49,7 +50,7 @@ function TriggerForm({ agentId, hook }: { agentId: string; hook: BotWebhook | nu
       return hook ? api(`${path}/${hook.id}`, { method: "PATCH", body }).then(() => undefined) : api<{ url: string }>(path, { method: "POST", body }).then((r) => r.url);
     },
     onSuccess: async (url) => {
-      await qc.invalidateQueries({ queryKey: agentTriggersQuery(agentId).queryKey });
+      await Promise.all([qc.invalidateQueries({ queryKey: agentTriggersQuery(agentId).queryKey }), qc.invalidateQueries({ queryKey: agentMarksQuery.queryKey })]);
       if (url) {
         haptic.success();
         setCreated(url);

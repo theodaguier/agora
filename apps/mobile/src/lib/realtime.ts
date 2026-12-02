@@ -1,4 +1,4 @@
-import { codeSessionState, insertMessage, removeMessage, type CodeSession, type CodeSessionState, type CodeSessionRef, type CodeStep, type Schedule } from "@agora/core";
+import { codeSessionState, insertMessage, MOOD_MS, removeMessage, type AgentMood, type CodeSession, type CodeSessionState, type CodeSessionRef, type CodeStep, type Schedule } from "@agora/core";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { fetch } from "expo/fetch";
 import { useEffect, useSyncExternalStore } from "react";
@@ -24,9 +24,11 @@ type State = {
   /** In-progress bot replies, per conversation. */
   turns: Record<string, ActiveTurn[]>;
   typing: Record<string, Typing[]>;
+  /** A mood an agent's face shows for a moment (it just finished, failed, was woken), per agent. */
+  passing: Record<string, { mood: AgentMood; until: number }>;
 };
 
-let state: State = { turns: {}, typing: {} };
+let state: State = { turns: {}, typing: {}, passing: {} };
 const listeners = new Set<() => void>();
 
 function set(next: State) {
@@ -89,6 +91,39 @@ function codeAttention(qc: QueryClient, me: string, session: CodeSession) {
 
 const EMPTY_TURNS: ActiveTurn[] = [];
 const EMPTY_TYPING: Typing[] = [];
+
+/** Shows `mood` on the agent's face for its MOOD_MS, then lets the face go back to what the agent is doing. */
+function passMood(agentId: string | undefined, mood: AgentMood) {
+  const ms = MOOD_MS[mood];
+  if (!agentId || !ms) return;
+  const until = Date.now() + ms;
+  set({ ...state, passing: { ...state.passing, [agentId]: { mood, until } } });
+  setTimeout(() => {
+    if (state.passing[agentId]?.until !== until) return;
+    const { [agentId]: _, ...rest } = state.passing;
+    set({ ...state, passing: rest });
+  }, ms + 20);
+}
+
+/** apps/web/src/lib/realtime.ts `moodOf`: a passing mood, then the reply underway; "" when idle. */
+function moodOf(agentId: string): AgentMood | "" {
+  const p = state.passing[agentId];
+  if (p && p.until > Date.now()) return p.mood;
+  const turns = Object.values(state.turns).flatMap((ts) => ts.filter((t) => t.agentId === agentId));
+  if (!turns.length) return "";
+  if (turns.some((t) => t.approval)) return "worried";
+  return turns.some((t) => t.text) ? "focused" : turns.some((t) => t.tools.length) ? "thinking" : "focused";
+}
+
+export const useAgentActivity = (agentId: string | undefined): AgentMood | undefined =>
+  useSyncExternalStore(subscribe, () => (agentId ? moodOf(agentId) : "")) || undefined;
+
+/** A trigger posted in a conversation names its bot: that bot's face shows surprise. */
+function wakeFromEvent(qc: QueryClient, m: Message) {
+  const ev = m.kind === "event" ? (m.data?.event as { type?: string; bot?: string } | undefined) : undefined;
+  if (!ev?.bot || (ev.type !== "webhook.received" && ev.type !== "code.wake")) return;
+  passMood(qc.getQueryData<{ id: string; name: string }[]>(["agents"])?.find((a) => a.name === ev.bot)?.id, "surprised");
+}
 
 export const useTurns = (conversationId: string) => useSyncExternalStore(subscribe, () => state.turns[conversationId] ?? EMPTY_TURNS);
 
@@ -217,6 +252,7 @@ function apply(qc: QueryClient, me: string, ev: ServerEvent | GlobalEvent) {
   switch (ev.type) {
     case "message.created": {
       qc.setQueryData<Message[]>(["messages", cid], (old) => old && insertMessage(old, ev.message));
+      wakeFromEvent(qc, ev.message);
       const author = ev.message.author;
       if (author?.kind === "user") updateTyping(cid, (ts) => ts.filter((t) => t.userId !== author.id));
       // A bot's answer for you: a turn you started, or a direct conversation.
@@ -292,6 +328,7 @@ function apply(qc: QueryClient, me: string, ev: ServerEvent | GlobalEvent) {
     case "bot.error":
       flushTurn(cid, ev.turnId);
       finished.add(ev.turnId);
+      passMood(state.turns[cid]?.find((t) => t.turnId === ev.turnId)?.agentId, ev.type === "bot.error" ? "worried" : "happy");
       updateTurns(cid, (ts) => ts.filter((t) => t.turnId !== ev.turnId));
       // The reply was lost on the way (a refetch that left before it overwrote it): fetch it.
       if (ev.type === "bot.done" && ev.messageId && !qc.getQueryData<Message[]>(["messages", cid])?.some((m) => m.id === ev.messageId))
@@ -305,7 +342,7 @@ function apply(qc: QueryClient, me: string, ev: ServerEvent | GlobalEvent) {
 /** After a reconnection: start over from the REST data and drop in-progress replies (no server-side replay). */
 function resync(qc: QueryClient) {
   dropDeltas();
-  set({ turns: {}, typing: {} });
+  set({ turns: {}, typing: {}, passing: {} });
   qc.invalidateQueries({ queryKey: ["conversations"] });
   qc.invalidateQueries({ queryKey: ["conversation"] });
   qc.invalidateQueries({ queryKey: ["messages"] });

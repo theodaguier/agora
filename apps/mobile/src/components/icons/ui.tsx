@@ -527,6 +527,11 @@ export const BrainIcon = createIcon("brain", {
   ),
 });
 
+/** A lightning bolt: a proactive agent's badge. */
+export const FlashIcon = createIcon("flash", {
+  fill: <Path d="M13.5 2.5 5 13.5h6l-1.5 8 8.5-11h-6z" />,
+});
+
 export const SparklesIcon = createIcon("sparkles", {
   solid: (
     <>

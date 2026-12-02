@@ -6,7 +6,7 @@ import { Button, SkeletonGroup, Typography, useToast } from "heroui-native";
 import { ScrollView, View } from "react-native";
 import { AgentActivity, ConversationRoutines } from "@/components/agents/agent-activity";
 import { AgentScreen } from "@/components/agents/agent-screen";
-import { AgentOrb } from "@/components/agent-orb";
+import { AgentAvatar } from "@/components/agent-avatar";
 import { headerIcon } from "@/components/header-button";
 import { TaskSection } from "@/components/people/task-section";
 import { useMe } from "@/components/server-scope";
@@ -78,7 +78,7 @@ export default function BotProfile() {
           <>
             {/* Figma « Fiche de l'agent »: its orb, its name, its actions as grey pills. */}
             <View className="flex-row items-center gap-4 pt-2">
-              <AgentOrb color={agent.avatar.color} size={88} />
+              <AgentAvatar agent={agent} size={88} />
               <View className="min-w-0 flex-1 gap-2">
                 <View className="gap-0.5">
                   <Typography.Heading type="h4" numberOfLines={1}>
