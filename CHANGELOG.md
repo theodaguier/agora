@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.91.1 — 2026-12-02
+
+### Fixes
+- **models**: keep Claude Code and Codex in the picker while Hermes is down (#208)
+
 ## v0.91.0 — 2026-12-02
 
 ### Features
