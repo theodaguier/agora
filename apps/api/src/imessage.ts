@@ -23,7 +23,7 @@ import { db, schema } from "./db";
 import { env } from "./env";
 import { newChain } from "./group";
 import { defineMessages, orgLocale, tr, type Locale } from "./i18n";
-import { imessageReply, newLinkCode, normalizeHandle, readLinkCode } from "./imessage-text";
+import { actualType, imessageReply, newLinkCode, normalizeHandle, readLinkCode } from "./imessage-text";
 import { assistantOf } from "./inbox";
 import { postMessage, userAuthor } from "./messages";
 import { userLocale } from "./org";
@@ -368,8 +368,9 @@ async function handleMessage(m: Incoming) {
     try {
       const blob = await downloadAttachment(a.guid);
       if (blob.size > MAX_INBOUND_FILE) continue;
-      const mime = a.mimeType || blob.type || "application/octet-stream";
-      const row = await storeAttachment(target.conversationId, target.bot.hermesProfile, a.transferName || "piece-jointe", mime, blob);
+      const said = { name: a.transferName || "piece-jointe", mime: a.mimeType || blob.type || "application/octet-stream" };
+      const { name, mime } = actualType(new Uint8Array(await blob.slice(0, 16).arrayBuffer()), said.name, said.mime);
+      const row = await storeAttachment(target.conversationId, target.bot.hermesProfile, name, mime, blob);
       files.push({ id: row.id, name: row.name, mime: row.mime, size: row.size });
     } catch (err) {
       console.error("imessage: attachment", err);

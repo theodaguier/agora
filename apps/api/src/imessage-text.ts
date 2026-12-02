@@ -67,3 +67,23 @@ export function readLinkCode(text: string) {
   const compact = text.replace(/[\s-]/g, "").toUpperCase();
   return compact.length === CODE_LENGTH && [...compact].every((c) => CODE_ALPHABET.includes(c)) ? compact : null;
 }
+
+/** Images told apart by their first bytes. */
+const SIGNATURES: { mime: string; ext: string; test: (b: Uint8Array) => boolean }[] = [
+  { mime: "image/jpeg", ext: "jpg", test: (b) => b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff },
+  { mime: "image/png", ext: "png", test: (b) => b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47 },
+  { mime: "image/gif", ext: "gif", test: (b) => b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46 },
+  { mime: "image/webp", ext: "webp", test: (b) => String.fromCharCode(...b.slice(0, 4)) === "RIFF" && String.fromCharCode(...b.slice(8, 12)) === "WEBP" },
+];
+
+/**
+ * The type a received file really has. The bridge converts iPhone photos to JPEG but still calls
+ * them « image/heic », « IMG_1234.heic »: taken at its word, neither the bot nor a browser shows it.
+ * Anything not recognized keeps what the bridge said.
+ */
+export function actualType(head: Uint8Array, name: string, mime: string) {
+  const found = SIGNATURES.find((s) => s.test(head));
+  if (!found || found.mime === mime) return { name, mime };
+  const base = name.replace(/\.[^./]*$/, "");
+  return { name: `${base || "image"}.${found.ext}`, mime: found.mime };
+}
