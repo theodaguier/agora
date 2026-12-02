@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.101.0 — 2026-12-02
+
+### Features
+- **memory**: the memory page is the graph alone, titled, with page and keyword search (#224)
+
+### Fixes
+- **imessage**: signed app links that sign in on their own, sign-in link on demand (#225)
+
 ## v0.100.1 — 2026-12-02
 
 ### Fixes
