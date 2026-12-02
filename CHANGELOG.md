@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.101.2 — 2026-12-02
+
+### Fixes
+- **browser**: bots sign in to sites — login card first, refusals in one sentence, a way out through an SSH machine (#227)
+
 ## v0.101.1 — 2026-12-02
 
 ### Fixes
