@@ -26,6 +26,13 @@ test("only authorizations through the relay get a wrapped state", () => {
   expect(viaRelay(direct, "pennylane", "https://agora.example.com")).toBe(direct);
 });
 
+test("a built-in client's extra parameters ride on the relayed authorization", () => {
+  const dropbox = builtinOAuthClient("https://mcp.dropbox.com/mcp")!;
+  expect(dropbox.client_id).toBeTruthy();
+  const relayed = new URL(viaRelay(authorizeUrl(RELAY_CALLBACK), "dropbox", "https://agora.example.com", dropbox));
+  expect(relayed.searchParams.get("token_access_type")).toBe("offline");
+});
+
 test("the relay redirects the provider's answer to the instance, original state restored", async () => {
   const state = wrapState("https://agora.example.com", "dropbox", "hermes-state");
   const res = await oauthRelay.request(`/callback?code=c0de&state=${state}`);

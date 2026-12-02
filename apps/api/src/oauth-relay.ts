@@ -12,11 +12,29 @@
 import { Hono } from "hono";
 import { env } from "./env";
 
-/** Public client: never a secret. */
-export type BuiltinOAuthClient = { client_id: string; client_secret?: undefined; scope?: string };
+/** Public client: never a secret. `params`: extra authorization parameters the provider needs. */
+export type BuiltinOAuthClient = { client_id: string; client_secret?: undefined; scope?: string; params?: Record<string, string> };
 
 /** By MCP server host. Add a provider: create its app once, redirect address = RELAY_CALLBACK. */
-const BUILTIN: Record<string, BuiltinOAuthClient> = {};
+const BUILTIN: Record<string, BuiltinOAuthClient> = {
+  // App « Agora » on the e-do Dropbox account. Scopes = mcp.dropbox.com's resource metadata, all enabled on the app.
+  "mcp.dropbox.com": {
+    client_id: "enln86eh58zhlwf",
+    scope: [
+      "account_info.read",
+      "files.metadata.read",
+      "files.metadata.write",
+      "files.content.read",
+      "files.content.write",
+      "sharing.read",
+      "sharing.write",
+      "file_requests.read",
+      "file_requests.write",
+    ].join(" "),
+    // Without it Dropbox gives a 4-hour token and no refresh token: the connector would drop by itself.
+    params: { token_access_type: "offline" },
+  },
+};
 
 /** The provider-facing redirect address of every built-in client (hermes.e-do.studio runs the relay). */
 export const RELAY_CALLBACK = env.OAUTH_RELAY_URL || "https://hermes.e-do.studio/api/oauth-relay/callback";
@@ -61,11 +79,12 @@ export function unwrapState(state: string | null | undefined): Wrapped | null {
  * Authorization URL from Hermes, sent through the relay: its state now also says which
  * instance to come back to. Untouched when it doesn't use the relay's address.
  */
-export function viaRelay(authorizationUrl: string, name: string, origin = env.WEB_ORIGIN) {
+export function viaRelay(authorizationUrl: string, name: string, origin = env.WEB_ORIGIN, client?: BuiltinOAuthClient) {
   const url = new URL(authorizationUrl);
   const state = url.searchParams.get("state");
   if (url.searchParams.get("redirect_uri") !== RELAY_CALLBACK || !state) return authorizationUrl;
   url.searchParams.set("state", wrapState(origin, name, state));
+  for (const [key, value] of Object.entries(client?.params ?? {})) url.searchParams.set(key, value);
   return url.toString();
 }
 
