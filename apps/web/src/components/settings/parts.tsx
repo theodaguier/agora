@@ -136,3 +136,36 @@ export function useSettingsSelection(fallback?: string): { open: string | undefi
   const mobile = useIsMobile();
   return { open, selected: open ?? (mobile ? undefined : fallback), select };
 }
+
+/**
+ * A row that is the field itself (Figma « Agora v3 · connexion, premiers pas, nouvel agent »): the label on
+ * the left, a bare input filling the rest, its text left-aligned (or at the end, beside value rows).
+ * `multiline` turns it into a few lines of text.
+ */
+export function SettingsField({
+  label,
+  id,
+  multiline,
+  align,
+  rows = 3,
+  className,
+  ...input
+}: { label: ReactNode; id: string; multiline?: boolean; align?: "end"; rows?: number } & Omit<ComponentProps<"input">, "id">) {
+  const control = cn(
+    "min-w-0 flex-1 bg-transparent text-ui outline-none placeholder:text-muted-foreground disabled:text-muted-foreground aria-invalid:text-destructive",
+    align === "end" && "text-right",
+    className,
+  );
+  return (
+    <Item size="xs" className={cn("min-h-10.5 flex-nowrap", multiline && "items-start")}>
+      <label htmlFor={id} className="w-36 shrink-0 text-ui">
+        {label}
+      </label>
+      {multiline ? (
+        <textarea id={id} rows={rows} className={cn(control, "resize-none")} {...(input as ComponentProps<"textarea">)} />
+      ) : (
+        <input id={id} className={control} {...input} />
+      )}
+    </Item>
+  );
+}

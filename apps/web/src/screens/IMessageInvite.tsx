@@ -1,11 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
-import { AgentAvatar } from "@/components/AgentAvatar";
+import { AuthActions, AuthHeader, AuthScreen } from "@/components/auth/AuthScreen";
 import { IMessageQr, smsUrl } from "@/components/IMessageLink";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { defineMessages, useT } from "@/i18n";
 import { orgQuery } from "@/lib/org";
-import { AuthPage } from "./ForgotPassword";
 
 const messages = defineMessages({
   en: {
@@ -41,26 +39,20 @@ export function IMessageInvite() {
   const url = address && code ? smsUrl(address, code) : null;
 
   return (
-    <AuthPage>
-      <Card className="w-full max-w-sm">
-        <CardHeader>
-          <AgentAvatar agent={{ avatar: { shape: "bean", color: "#9a6a4b" } }} className="size-9" />
-          <CardTitle>{url ? t.title : t.brokenTitle}</CardTitle>
-          <CardDescription>{url ? t.help(org.data?.name ?? "Agora") : t.broken}</CardDescription>
-        </CardHeader>
-        {url && (
-          <CardContent className="flex flex-col gap-4">
-            <Button nativeButton={false} render={<a href={url} />} className="w-full">
-              {t.open}
-            </Button>
-            <IMessageQr url={url} />
-            <div className="flex flex-col items-center gap-1 text-center">
-              <p className="text-sm text-muted-foreground">{t.orSend(address!)}</p>
-              <p className="font-mono text-2xl font-semibold tracking-widest select-all">{code}</p>
-            </div>
-          </CardContent>
-        )}
-      </Card>
-    </AuthPage>
+    <AuthScreen>
+      <AuthHeader title={url ? t.title : t.brokenTitle} text={url ? t.help(org.data?.name ?? "Agora") : t.broken} />
+      {url && (
+        <AuthActions>
+          <Button nativeButton={false} render={<a href={url} />} className="w-full">
+            {t.open}
+          </Button>
+          <IMessageQr url={url} />
+          <div className="flex flex-col items-center gap-1 text-center">
+            <p className="text-ui text-muted-foreground">{t.orSend(address!)}</p>
+            <p className="font-mono text-2xl font-semibold tracking-widest select-all">{code}</p>
+          </div>
+        </AuthActions>
+      )}
+    </AuthScreen>
   );
 }

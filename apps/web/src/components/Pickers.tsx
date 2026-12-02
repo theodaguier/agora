@@ -1,7 +1,10 @@
-import { useRef, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { ClockIcon } from "@/components/icons";
 import { Combobox, ComboboxContent, ComboboxEmpty, ComboboxInput, ComboboxItem, ComboboxList } from "@/components/ui/combobox";
+import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { InputGroupAddon } from "@/components/ui/input-group";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { SettingsItem } from "@/components/settings/parts";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 import { defineMessages, useT } from "@/i18n";
@@ -129,5 +132,60 @@ export function SearchSelect({
         </ComboboxList>
       </ComboboxContent>
     </Combobox>
+  );
+}
+
+/**
+ * A row of a settings card whose value is picked from a long list (time zone, model): the row opens a
+ * popover with a search over the list (Figma « Installation · Langue et fuseau »).
+ */
+export function SearchRow({
+  label,
+  options,
+  value,
+  onValueChange,
+  placeholder,
+  optionLabel = (v) => v,
+  icon,
+  disabled,
+}: {
+  label: ReactNode;
+  options: string[];
+  value: string;
+  onValueChange: (value: string) => void;
+  placeholder?: string;
+  optionLabel?: (value: string) => string;
+  icon?: (value: string) => ReactNode;
+  disabled?: boolean;
+}) {
+  const t = useT(messages);
+  const [open, setOpen] = useState(false);
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger render={<SettingsItem interactive disabled={disabled} label={label} value={value ? optionLabel(value) : undefined} />} />
+      <PopoverContent align="end" className="w-72 p-0">
+        <Command>
+          <CommandInput placeholder={placeholder} />
+          <CommandList>
+            <CommandEmpty>{t.noResults}</CommandEmpty>
+            {options.map((o) => (
+              <CommandItem
+                key={o}
+                value={o}
+                keywords={[optionLabel(o)]}
+                data-checked={o === value ? "true" : undefined}
+                onSelect={() => {
+                  onValueChange(o);
+                  setOpen(false);
+                }}
+              >
+                {icon?.(o)}
+                {optionLabel(o)}
+              </CommandItem>
+            ))}
+          </CommandList>
+        </Command>
+      </PopoverContent>
+    </Popover>
   );
 }

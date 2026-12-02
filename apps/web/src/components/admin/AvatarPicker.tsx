@@ -1,7 +1,11 @@
 import { AgentAvatar } from "@/components/AgentAvatar";
 import { AGENT_SHAPES } from "@agora/core";
 import { agentAccent, avatarColors, type AvatarShape } from "@/lib/agent-avatar";
+import { SettingsItem } from "@/components/settings/parts";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { useState } from "react";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/utils";
 import { defineMessages, useT } from "@/i18n";
@@ -67,5 +71,64 @@ export function AvatarPicker(props: {
         </ToggleGroup>
       </Field>
     </FieldGroup>
+  );
+}
+
+/** Figma « Premier agent » / « Nouvel agent »: the shape as a row of the Identité card, picked from a menu on the spot. */
+export function ShapeRow({ shape, color, onChange }: { shape: AvatarShape; color: string; onChange: (shape: AvatarShape) => void }) {
+  const t = useT(shapeMessages);
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger render={<SettingsItem interactive label={t.shape} value={t.shapes[shape]} />} />
+      <DropdownMenuContent align="end" className="w-48">
+        <DropdownMenuGroup>
+          <DropdownMenuRadioGroup value={shape} onValueChange={(v) => onChange(v as AvatarShape)}>
+            {(Object.keys(AGENT_SHAPES) as AvatarShape[]).map((s) => (
+              <DropdownMenuRadioItem key={s} value={s}>
+                <AgentAvatar agent={{ avatar: { color, shape: s } }} className="size-4" />
+                {t.shapes[s]}
+              </DropdownMenuRadioItem>
+            ))}
+          </DropdownMenuRadioGroup>
+        </DropdownMenuGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+/** The colour as a row: its swatch on the right, the palette in a popover drawn in the agent's shape. */
+export function ColorRow({ shape, color, onChange }: { shape: AvatarShape; color: string; onChange: (color: string) => void }) {
+  const t = useT(shapeMessages);
+  const [open, setOpen] = useState(false);
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger
+        render={
+          <SettingsItem interactive label={t.color}>
+            <AgentAvatar agent={{ avatar: { color, shape: "circle" } }} className="size-4" />
+          </SettingsItem>
+        }
+      />
+      <PopoverContent align="end" className="w-auto p-2">
+        <ToggleGroup
+          aria-label={t.color}
+          value={[agentAccent(color)]}
+          onValueChange={(v) => {
+            const next = (v as string[])[0];
+            if (!next) return;
+            onChange(next);
+            setOpen(false);
+          }}
+          spacing={1}
+          className="grid grid-cols-4"
+        >
+          {avatarColors.map((c) => (
+            <ToggleGroupItem key={c} value={c} aria-label={c} className="size-10 min-w-10 rounded-xl p-1">
+              <AgentAvatar agent={{ avatar: { color: c, shape } }} className="size-8" />
+            </ToggleGroupItem>
+          ))}
+        </ToggleGroup>
+      </PopoverContent>
+    </Popover>
   );
 }

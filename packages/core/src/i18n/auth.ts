@@ -29,11 +29,11 @@ export const auth = defineMessages({
     back: "Back to sign-in",
   },
   fr: {
-    invalid: "Email ou mot de passe incorrect.",
+    invalid: "E-mail ou mot de passe incorrect.",
     tooMany: "Trop de tentatives. Réessaie dans un instant.",
     title: (org: string) => `Connexion à ${org}`,
     hint: "Utilise le compte créé par ton administrateur.",
-    email: "Email",
+    email: "E-mail",
     emailPlaceholder: "prenom@exemple.com",
     password: "Mot de passe",
     signingIn: "Connexion…",

@@ -8,7 +8,8 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import type { ProfileInput } from "@/lib/api";
 import { AvatarCropDialog } from "@/components/AvatarCropDialog";
-import { CameraIcon } from "@/components/icons";
+import { CameraIcon, UserIcon } from "@/components/icons";
+import { SettingsField, SettingsItem } from "@/components/settings/parts";
 import { cropAvatar, readImage } from "@/lib/avatar";
 import { cn } from "@/lib/utils";
 import { defineMessages, useT } from "@/i18n";
@@ -54,12 +55,9 @@ const messages = defineMessages({
 export function ProfileFields({
   idPrefix,
   defaults,
-  rows,
 }: {
   idPrefix: string;
   defaults?: Partial<ProfileInput>;
-  /** Settings: one row per field, the label on the left, the input on the right (as Linear's). */
-  rows?: boolean;
 }) {
   const id = (name: string) => `${idPrefix}-${name}`;
   const t = useT(messages);
@@ -86,21 +84,8 @@ export function ProfileFields({
         />
       ),
     },
-    { name: "bio", label: t.bio, required: false, input: <Textarea id={id("bio")} name="bio" maxLength={500} rows={rows ? 2 : 3} placeholder={t.bioPlaceholder} defaultValue={defaults?.bio} /> },
+    { name: "bio", label: t.bio, required: false, input: <Textarea id={id("bio")} name="bio" maxLength={500} rows={3} placeholder={t.bioPlaceholder} defaultValue={defaults?.bio} /> },
   ];
-  if (rows)
-    return (
-      <>
-        {fields.map((f) => (
-          <div key={f.name} className={cn("flex justify-between gap-6 px-4 py-3", f.name === "bio" ? "items-start" : "items-center")}>
-            <FormLabel htmlFor={id(f.name)} required={f.required} className="font-medium text-foreground">
-              {f.label}
-            </FormLabel>
-            <div className="w-72 shrink-0">{f.input}</div>
-          </div>
-        ))}
-      </>
-    );
   return (
     <div className="grid gap-x-3 gap-y-4 sm:grid-cols-2">
       {fields.map((f) => (
@@ -115,6 +100,34 @@ export function ProfileFields({
   );
 }
 
+/**
+ * The same profile as field rows of a card (Figma « Invitation »): first name, last name, role, username;
+ * the bio is left to the settings. An array, so the card draws its hairlines between them.
+ */
+export function useProfileFieldRows(idPrefix: string, defaults?: Partial<ProfileInput>) {
+  const t = useT(messages);
+  const id = (name: string) => `${idPrefix}-${name}`;
+  return [
+    <SettingsField key="firstName" label={t.firstName} id={id("firstName")} name="firstName" required maxLength={60} autoComplete="given-name" placeholder={t.firstName} defaultValue={defaults?.firstName} />,
+    <SettingsField key="lastName" label={t.lastName} id={id("lastName")} name="lastName" required maxLength={60} autoComplete="family-name" placeholder={t.lastName} defaultValue={defaults?.lastName} />,
+    <SettingsField key="title" label={t.role} id={id("title")} name="title" required maxLength={60} placeholder={t.rolePlaceholder} defaultValue={defaults?.title} />,
+    <SettingsField
+      key="username"
+      label={t.username}
+      id={id("username")}
+      name="username"
+      required
+      maxLength={30}
+      pattern="[a-zA-Z0-9._]{2,30}"
+      autoComplete="username"
+      autoCapitalize="none"
+      spellCheck={false}
+      placeholder={t.usernamePlaceholder}
+      defaultValue={defaults?.username}
+    />,
+  ];
+}
+
 /** Picked photo, not uploaded yet: `null` = remove the photo, `undefined` = unchanged. */
 export type AvatarChange = Blob | null | undefined;
 
@@ -126,6 +139,7 @@ export function AvatarField({
   onChange,
   label,
   empty,
+  row,
 }: {
   id: string;
   name: string;
@@ -136,6 +150,8 @@ export function AvatarField({
   label?: string;
   /** Shown while there is no image, instead of the initials of `name` (a project's folder). */
   empty?: ReactNode;
+  /** A row of a card: the label, then the small photo and « Add a photo » (Figma « Invitation »). */
+  row?: boolean;
 }) {
   const input = useRef<HTMLInputElement>(null);
   const t = useT(messages);
@@ -170,6 +186,53 @@ export function AvatarField({
     URL.revokeObjectURL(picked.url);
     setPicked(null);
   };
+
+  const fileInput = (
+    <input
+      ref={input}
+      type="file"
+      accept="image/jpeg,image/png,image/webp"
+      className="hidden"
+      onChange={(e) => {
+        const file = e.target.files?.[0];
+        e.target.value = "";
+        pick(file);
+      }}
+    />
+  );
+  const cropDialog = (
+    <AvatarCropDialog
+      image={picked}
+      onCancel={close}
+      onApply={async (crop) => {
+        if (!picked) return;
+        try {
+          onChange(await cropAvatar(picked.bitmap, crop));
+        } catch {
+          setError(t.unreadable);
+        }
+        close();
+      }}
+    />
+  );
+
+  if (row)
+    return (
+      <>
+        <SettingsItem label={label ?? t.photo} onClick={() => input.current?.click()}>
+          {shown || (name && !empty) ? (
+            <PersonAvatar person={{ id, name, image: shown }} className="size-6" />
+          ) : (
+            <Avatar size="sm">
+              <AvatarFallback>{empty ?? <UserIcon />}</AvatarFallback>
+            </Avatar>
+          )}
+          <span className={error ? "text-destructive" : "text-muted-foreground"}>{error ?? (shown ? t.changePhoto : t.addPhoto)}</span>
+        </SettingsItem>
+        {fileInput}
+        {cropDialog}
+      </>
+    );
 
   return (
     <div className="flex items-center gap-4">
@@ -214,30 +277,8 @@ export function AvatarField({
       <Button type="button" variant="secondary" size="sm" onClick={() => input.current?.click()}>
         {shown ? t.changePhoto : t.addPhoto}
       </Button>
-      <input
-        ref={input}
-        type="file"
-        accept="image/jpeg,image/png,image/webp"
-        className="hidden"
-        onChange={(e) => {
-          const file = e.target.files?.[0];
-          e.target.value = "";
-          pick(file);
-        }}
-      />
-      <AvatarCropDialog
-        image={picked}
-        onCancel={close}
-        onApply={async (crop) => {
-          if (!picked) return;
-          try {
-            onChange(await cropAvatar(picked.bitmap, crop));
-          } catch {
-            setError(t.unreadable);
-          }
-          close();
-        }}
-      />
+      {fileInput}
+      {cropDialog}
     </div>
   );
 }
