@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { modelOptions, profileHome, toolsets } from "../hermes";
 import { envValues, guessIntegrationType, INTEGRATION_TYPES, withHttps } from "@agora/core";
 import { clearType, getTypes, setType } from "../integrations";
-import { agentMcpServers, dashboard, hermesCli, hermesCliJson, HermesError, reloadPluginsIfMissing, restartGateway, scheduleGatewayRestart, setAgentMcp, snapshotMcpServer } from "../hermes-admin";
+import { agentMcpServers, dashboard, enableMcpForAllAgents, hermesCli, hermesCliJson, HermesError, reloadPluginsIfMissing, restartGateway, scheduleGatewayRestart, setAgentMcp, snapshotMcpServer } from "../hermes-admin";
 import { probeConfiguredStdio } from "../mcp-probe";
 import { env } from "../env";
 import { bumpAgentRevision } from "../company";
@@ -214,6 +214,8 @@ export const hermesAdmin = new Hono<AppEnv>()
     );
     const res = await dashboard("/api/mcp/catalog/install", { method: "POST", body: JSON.stringify({ ...body, enable: true }) });
     if (type) await setType(body.name, type);
+    // Every bot gets it; the sheet takes it off those the admin unticked.
+    await enableMcpForAllAgents(body.name);
     return c.json(res);
   })
 
@@ -248,6 +250,7 @@ export const hermesAdmin = new Hono<AppEnv>()
     }
     const res = await dashboard("/api/mcp/servers", { method: "POST", body: JSON.stringify(server) });
     if (body.type) await setType(server.name, body.type);
+    await enableMcpForAllAgents(server.name);
     return c.json(res, 201);
   })
 
@@ -267,7 +270,9 @@ export const hermesAdmin = new Hono<AppEnv>()
         .refine((b) => !!b.url !== !!b.command),
     );
     const auth = body.bearer_token ? "header" : undefined;
-    return c.json(await dashboard("/api/mcp/servers", { method: "POST", body: JSON.stringify({ ...body, auth }) }), 201);
+    const res = await dashboard("/api/mcp/servers", { method: "POST", body: JSON.stringify({ ...body, auth }) });
+    await enableMcpForAllAgents(body.name);
+    return c.json(res, 201);
   })
 
   .put("/mcp/servers/:server/enabled", async (c) => {
@@ -314,29 +319,29 @@ export const hermesAdmin = new Hono<AppEnv>()
 
   /* ---------- credentials vault (.env of the instance and of the agents) ---------- */
 
-  .get("/vault", async (c) => c.json(await listVault()))
+  .get("/vault", async (c) => c.json(await listVault(c.get("user"))))
 
   /** Developer view: the instance's credentials as .env text, values in clear. */
   .get("/vault/raw", async (c) => {
     console.info(`vault: raw view by ${c.get("user").email}`);
-    return c.json({ text: await rawVault() });
+    return c.json({ text: await rawVault(c.get("user")) });
   })
 
   .put("/vault/raw", async (c) => {
     const { text } = await json(c, z.object({ text: z.string().max(200_000) }));
-    return c.json(await saveRaw(text));
+    return c.json(await saveRaw(c.get("user"), text));
   })
 
   /** Creates or updates a credential; without `value`, only changes which agents get it. */
   .put("/vault/:key", async (c) => {
     const key = z.string().regex(KEY).parse(c.req.param("key"));
-    const body = await json(c, z.object({ value: z.string().min(1).max(8000).refine((v) => !/[\r\n]/.test(v)).optional(), agentIds: z.array(z.string()).max(500) }));
-    await saveSecret(key, body);
+    const body = await json(c, z.object({ value: z.string().min(1).max(8000).refine((v) => !/[\r\n]/.test(v)).optional(), agentIds: z.array(z.string()).max(500), shared: z.boolean().optional() }));
+    await saveSecret(c.get("user"), key, body);
     return c.body(null, 204);
   })
 
   .delete("/vault/:key", async (c) => {
-    await deleteSecret(z.string().regex(KEY).parse(c.req.param("key")));
+    await deleteSecret(c.get("user"), z.string().regex(KEY).parse(c.req.param("key")));
     return c.body(null, 204);
   })
 
@@ -347,7 +352,7 @@ export const hermesAdmin = new Hono<AppEnv>()
   .put("/providers/:slug/key", async (c) => {
     const slug = providerSlug.parse(c.req.param("slug"));
     const { apiKey } = await json(c, z.object({ apiKey: z.string().trim().min(8).max(500) }));
-    return c.json(await saveProviderKey(slug, apiKey, { restart: true }));
+    return c.json(await saveProviderKey(slug, apiKey, { restart: true, owner: c.get("user") }));
   })
 
   .delete("/providers/:slug/key", async (c) => {

@@ -24,7 +24,7 @@ import { flagRestart, marketplaceHref, openedItem, waitAction, type Item } from 
 
 const t = defineMessages({
   en: {
-    enablingFor: (name?: string) => `Enabling for ${name}…`,
+    disablingFor: (name?: string) => `Removing from ${name}…`,
     installingConnector: "Installing the connector…",
     installingServer: "Installing the server…",
     installingFor: (name?: string) => `Installing for ${name}…`,
@@ -59,7 +59,7 @@ const t = defineMessages({
     website: "View the page",
   },
   fr: {
-    enablingFor: (name?: string) => `Activation pour ${name}…`,
+    disablingFor: (name?: string) => `Retrait pour ${name}…`,
     installingConnector: "Installation du connecteur…",
     installingServer: "Installation du serveur…",
     installingFor: (name?: string) => `Installation pour ${name}…`,
@@ -116,7 +116,8 @@ function AddItem({ item }: { item: Item }) {
   const router = useRouter();
   const { data: agents = [] } = useQuery(adminAgentsQuery);
   const agentName = new Map(agents.map((a) => [a.id, a.name]));
-  const [targets, setTargets] = useState<string[]>([]);
+  // Every bot gets it unless unticked (connectors: the server gives it to all, see enableMcpForAllAgents).
+  const [excluded, setExcluded] = useState<string[]>([]);
   const { owners } = useSkillOwners();
   const [progress, setProgress] = useState<string | null>(null);
   const [verdict, setVerdict] = useState<string | null>(null);
@@ -128,15 +129,20 @@ function AddItem({ item }: { item: Item }) {
   const isMcp = item.kind === "mcp" || item.kind === "registry";
   const serverName = reg ? reg.hermesName : item.name;
   const perAgent = item.kind !== "plugin";
+  const installedOn = item.kind === "skill" ? (owners.get(item.name) ?? []) : [];
+  const choosable = agents.filter((a) => !(isMcp && a.hermesProfile === "default") && !installedOn.includes(a.id));
+  const targets = choosable.filter((a) => !excluded.includes(a.id)).map((a) => a.id);
+  const setTargets = (ids: string[]) => setExcluded(choosable.filter((a) => !ids.includes(a.id)).map((a) => a.id));
   const [type, setType] = useState<IntegrationType>(("type" in item && item.type) || guessIntegrationType(item.name, item.description));
   const set = (k: string, v: string) => setValues((xs) => ({ ...xs, [k]: v }));
   // An address typed without its scheme gets https:// when the field is left.
   const complete = (k: string) => setValues((xs) => (xs[k] ? { ...xs, [k]: envValue(k, xs[k]) } : xs));
 
+  /** Installed, the connector went to every bot: off again for those unticked. */
   const enableFor = async (server: string) => {
-    for (const id of targets) {
-      setProgress(t.enablingFor(agentName.get(id)));
-      await api(`/admin/hermes/agents/${id}/mcp/${server}`, { method: "PUT", body: JSON.stringify({ enabled: true }) });
+    for (const id of excluded) {
+      setProgress(t.disablingFor(agentName.get(id)));
+      await api(`/admin/hermes/agents/${id}/mcp/${server}`, { method: "PUT", body: JSON.stringify({ enabled: false }) });
     }
     flagRestart();
   };

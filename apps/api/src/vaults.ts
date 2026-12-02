@@ -1,22 +1,23 @@
 /**
  * Coffre-fort: logins, payment cards and contact details (@agora/core vaults.ts).
  *
- * Every person has one personal vault (made on first use) and may share others with colleagues.
- * Each vault lists the bots that may read it, and a bot reads it only on behalf of the person who
- * started its turn, a member of that vault. Contact details go to the bot as they are; a login's
- * password only once that person agreed, on a card in the conversation (`vault_request`); a payment
- * card's number and security code never.
+ * Every person has one vault (made on first use), theirs alone. Every bot reads it on behalf of the
+ * person who started its turn, except the bots that person excluded. An item its owner marks `shared`
+ * is usable by the whole organization: colleagues see it exists and their bots may use it, but only
+ * its owner ever sees its secrets. Contact details go to the bot as they are; a login's password only
+ * once the person who started the turn agreed, on a card in the conversation (`vault_request`); a
+ * payment card's number and security code never.
  *
  * What can be shown lives in `fields`; the rest is sealed (sealed.ts) in `secret`. Never log either.
  */
 import { VAULT_ITEM_KINDS, withHttps, type ConversationEvent, type VaultItem, type VaultItemKind, type VaultItemSecret, type VaultRequestDto, type VaultRequestStatus, type VaultSummary } from "@agora/core";
-import { and, asc, eq, ilike, inArray, lt, or, sql } from "drizzle-orm";
+import { and, asc, eq, ilike, inArray, lt, ne, or, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
 import { db, schema } from "./db";
 import { defineMessages, tr } from "./i18n";
 import { seal, unseal } from "./sealed";
 
-const { agent, agentAccess, conversationMember, user, vault, vaultAgent, vaultItem, vaultMember, vaultRequest } = schema;
+const { agent, conversationMember, user, vault, vaultItem, vaultRequest } = schema;
 type VaultRow = typeof vault.$inferSelect;
 type ItemRow = typeof vaultItem.$inferSelect;
 type RequestRow = typeof vaultRequest.$inferSelect;
@@ -36,13 +37,9 @@ const messages = defineMessages({
     notFound: "Vault not found",
     itemNotFound: "Item not found",
     requestNotFound: "Request not found",
-    notShared: "Only a shared vault can be deleted",
     alreadyHandled: "Request already handled",
     expired: "This request has expired",
     notYours: "Only the person who asked the bot can answer",
-    unknownAgent: "You can only allow bots you have access to",
-    unknownUser: "Unknown person",
-    noMember: "A shared vault keeps at least one member",
     kindChange: "An item's kind can't change",
     notReadable: "This bot can't read that vault",
     notAsk: "This request isn't asking for a new login",
@@ -52,13 +49,9 @@ const messages = defineMessages({
     notFound: "Coffre introuvable",
     itemNotFound: "Élément introuvable",
     requestNotFound: "Demande introuvable",
-    notShared: "Seul un coffre partagé peut être supprimé",
     alreadyHandled: "Demande déjà traitée",
     expired: "Cette demande a expiré",
     notYours: "Seule la personne qui a sollicité le bot peut répondre",
-    unknownAgent: "Tu ne peux autoriser que les bots auxquels tu as accès",
-    unknownUser: "Personne inconnue",
-    noMember: "Un coffre partagé garde au moins un membre",
     kindChange: "Le type d'un élément ne peut pas changer",
     notReadable: "Ce bot ne peut pas lire ce coffre",
     notAsk: "Cette demande ne porte pas sur un nouvel identifiant",
@@ -114,8 +107,9 @@ export const itemInput = z.object({
   website,
   fields: z.record(z.string(), text(500)).default({}),
   secret: secret.default({}),
+  shared: z.boolean().default(false),
 });
-export const itemPatch = itemInput.partial();
+export const itemPatch = itemInput.extend({ shared: z.boolean() }).partial();
 export type ItemInput = z.infer<typeof itemInput>;
 export type ItemPatch = z.infer<typeof itemPatch>;
 
@@ -169,7 +163,7 @@ const readSecret = (row: ItemRow): VaultItemSecret => {
   }
 };
 
-export const toItem = (row: ItemRow): VaultItem => ({
+export const toItem = (row: ItemRow, owner?: { id: string; name: string }): VaultItem => ({
   id: row.id,
   vaultId: row.vaultId,
   kind: row.kind,
@@ -178,6 +172,8 @@ export const toItem = (row: ItemRow): VaultItem => ({
   fields: pick(row.fields, PUBLIC_FIELDS[row.kind]),
   // Whether there's a note to reveal, not the note itself.
   hasNotes: !!readSecret(row).notes,
+  shared: row.shared,
+  ...(owner && { owner }),
   updatedAt: row.updatedAt.toISOString(),
 });
 
@@ -195,134 +191,44 @@ export async function personalVault(userId: string) {
   return row!;
 }
 
-/** Vault ids the person belongs to: their own and the shared ones they're a member of. */
-async function memberVaultIds(userId: string) {
-  const rows = await db
-    .select({ id: vault.id })
-    .from(vault)
-    .leftJoin(vaultMember, and(eq(vaultMember.vaultId, vault.id), eq(vaultMember.userId, userId)))
-    .where(or(eq(vault.ownerId, userId), and(eq(vault.kind, "shared"), eq(vaultMember.userId, userId))));
-  return rows.map((r) => r.id);
-}
-
-/** The vault, when the person belongs to it (admins included: no vault is anyone else's to read). */
+/** The vault, when it is the person's own (admins included: no vault is anyone else's to read). */
 export async function vaultOf(userId: string, vaultId: string) {
   const [row] = await db.select().from(vault).where(eq(vault.id, vaultId));
-  if (!row) throw new VaultError(tr(messages).notFound, 404);
-  if (row.kind === "personal" ? row.ownerId === userId : (await db.select().from(vaultMember).where(and(eq(vaultMember.vaultId, vaultId), eq(vaultMember.userId, userId)))).length) return row;
-  throw new VaultError(tr(messages).notFound, 404);
+  if (!row || row.ownerId !== userId) throw new VaultError(tr(messages).notFound, 404);
+  return row;
 }
 
-async function summaries(rows: VaultRow[]): Promise<VaultSummary[]> {
-  if (!rows.length) return [];
-  const ids = rows.map((r) => r.id);
-  const [counts, agents, members] = await Promise.all([
-    db
-      .select({ vaultId: vaultItem.vaultId, kind: vaultItem.kind, n: sql<number>`count(*)::int` })
-      .from(vaultItem)
-      .where(inArray(vaultItem.vaultId, ids))
-      .groupBy(vaultItem.vaultId, vaultItem.kind),
-    db.select().from(vaultAgent).where(inArray(vaultAgent.vaultId, ids)),
-    db.select().from(vaultMember).where(inArray(vaultMember.vaultId, ids)),
-  ]);
-  return rows.map((r) => ({
-    id: r.id,
-    name: r.name,
-    kind: r.kind,
-    counts: Object.fromEntries(VAULT_ITEM_KINDS.map((k) => [k, counts.find((c) => c.vaultId === r.id && c.kind === k)?.n ?? 0])) as VaultSummary["counts"],
-    agentIds: agents.filter((a) => a.vaultId === r.id).map((a) => a.agentId),
-    memberIds: r.kind === "personal" ? [r.ownerId!] : members.filter((m) => m.vaultId === r.id).map((m) => m.userId),
-    // Every member manages the vault (its bots, its members), like the owner of a personal one.
-    canManage: true,
-  }));
+async function summary(row: VaultRow): Promise<VaultSummary> {
+  const counts = await db
+    .select({ kind: vaultItem.kind, n: sql<number>`count(*)::int` })
+    .from(vaultItem)
+    .where(eq(vaultItem.vaultId, row.id))
+    .groupBy(vaultItem.kind);
+  return {
+    id: row.id,
+    name: row.name,
+    kind: row.kind,
+    counts: Object.fromEntries(VAULT_ITEM_KINDS.map((k) => [k, counts.find((c) => c.kind === k)?.n ?? 0])) as VaultSummary["counts"],
+    excludedAgentIds: row.excludedAgentIds,
+  };
 }
 
-export async function getVault(userId: string, vaultId: string) {
-  return (await summaries([await vaultOf(userId, vaultId)]))[0]!;
-}
-
-/** The personal vault first, then the shared ones by name. */
+/** The person's vault, as a list (the screen's shape): there is no other. */
 export async function listVaults(userId: string): Promise<VaultSummary[]> {
-  const own = await personalVault(userId);
-  const ids = (await memberVaultIds(userId)).filter((id) => id !== own.id);
-  const shared = ids.length ? await db.select().from(vault).where(inArray(vault.id, ids)).orderBy(asc(vault.name), asc(vault.createdAt)) : [];
-  return summaries([own, ...shared]);
+  return [await summary(await personalVault(userId))];
 }
 
-/** Bots added to a vault must be ones the person may talk to (any for an admin). */
-async function checkAgents(viewer: Viewer, agentIds: string[]) {
-  if (!agentIds.length) return;
-  const known = await db.select({ id: agent.id }).from(agent).where(inArray(agent.id, agentIds));
-  if (known.length !== new Set(agentIds).size) throw new VaultError(tr(messages).unknownAgent, 400);
-  if (viewer.role === "admin") return;
-  const mine = await db
-    .select({ id: agentAccess.agentId })
-    .from(agentAccess)
-    .where(and(eq(agentAccess.userId, viewer.id), inArray(agentAccess.agentId, agentIds)));
-  if (mine.length !== new Set(agentIds).size) throw new VaultError(tr(messages).unknownAgent, 403);
-}
+export const vaultPatch = z.object({ excludedAgentIds: z.array(z.string().max(100)).max(500) });
 
-async function checkUsers(userIds: string[]) {
-  if (!userIds.length) return;
-  const known = await db.select({ id: user.id }).from(user).where(inArray(user.id, userIds));
-  if (known.length !== new Set(userIds).size) throw new VaultError(tr(messages).unknownUser, 400);
-}
-
-export const vaultInput = z.object({
-  name: z.string().trim().min(1).max(80),
-  memberIds: z.array(z.string().max(100)).max(200).default([]),
-  agentIds: z.array(z.string().max(100)).max(200).default([]),
-});
-export const vaultPatch = vaultInput.partial();
-
-export async function createSharedVault(viewer: Viewer, input: z.infer<typeof vaultInput>) {
-  const memberIds = [...new Set([viewer.id, ...input.memberIds])];
-  const agentIds = [...new Set(input.agentIds)];
-  await checkUsers(memberIds);
-  await checkAgents(viewer, agentIds);
-  const id = crypto.randomUUID();
-  await db.transaction(async (tx) => {
-    await tx.insert(vault).values({ id, name: input.name, kind: "shared", createdBy: viewer.id });
-    await tx.insert(vaultMember).values(memberIds.map((userId) => ({ vaultId: id, userId })));
-    if (agentIds.length) await tx.insert(vaultAgent).values(agentIds.map((agentId) => ({ vaultId: id, agentId })));
-  });
-  return getVault(viewer.id, id);
-}
-
-/** A personal vault only changes its bots; a shared one its name, members and bots too. */
+/** The bots the person keeps away from their vault; every other one, new ones included, may read it. */
 export async function updateVault(viewer: Viewer, vaultId: string, input: z.infer<typeof vaultPatch>) {
-  const row = await vaultOf(viewer.id, vaultId);
-  const shared = row.kind === "shared";
-  const before = await db.select().from(vaultAgent).where(eq(vaultAgent.vaultId, vaultId));
-  const agentIds = input.agentIds ? [...new Set(input.agentIds)] : null;
-  // Only the bots added are checked: those a co-member added stay, even if this person can't talk to them.
-  if (agentIds) await checkAgents(viewer, agentIds.filter((id) => !before.some((b) => b.agentId === id)));
-  const memberIds = shared && input.memberIds ? [...new Set(input.memberIds)] : null;
-  if (memberIds) {
-    if (!memberIds.length) throw new VaultError(tr(messages).noMember, 400);
-    await checkUsers(memberIds);
-  }
-  await db.transaction(async (tx) => {
-    if (shared && input.name) await tx.update(vault).set({ name: input.name }).where(eq(vault.id, vaultId));
-    else await tx.update(vault).set({ updatedAt: new Date() }).where(eq(vault.id, vaultId));
-    if (memberIds) {
-      await tx.delete(vaultMember).where(eq(vaultMember.vaultId, vaultId));
-      await tx.insert(vaultMember).values(memberIds.map((userId) => ({ vaultId, userId })));
-    }
-    if (agentIds) {
-      await tx.delete(vaultAgent).where(eq(vaultAgent.vaultId, vaultId));
-      if (agentIds.length) await tx.insert(vaultAgent).values(agentIds.map((agentId) => ({ vaultId, agentId })));
-    }
-  });
-  // Removed from it by this very change: they no longer see it.
-  if (memberIds && !memberIds.includes(viewer.id)) return null;
-  return getVault(viewer.id, vaultId);
-}
-
-export async function deleteVault(viewer: Viewer, vaultId: string) {
-  const row = await vaultOf(viewer.id, vaultId);
-  if (row.kind !== "shared") throw new VaultError(tr(messages).notShared, 400);
-  await db.delete(vault).where(eq(vault.id, vaultId));
+  await vaultOf(viewer.id, vaultId);
+  const [next] = await db
+    .update(vault)
+    .set({ excludedAgentIds: [...new Set(input.excludedAgentIds)], updatedAt: new Date() })
+    .where(eq(vault.id, vaultId))
+    .returning();
+  return summary(next!);
 }
 
 /* ---------- items, for the people ---------- */
@@ -330,7 +236,19 @@ export async function deleteVault(viewer: Viewer, vaultId: string) {
 export async function listItems(userId: string, vaultId: string) {
   await vaultOf(userId, vaultId);
   const rows = await db.select().from(vaultItem).where(eq(vaultItem.vaultId, vaultId)).orderBy(asc(vaultItem.title));
-  return rows.map(toItem);
+  return rows.map((r) => toItem(r));
+}
+
+/** Items colleagues shared with the organization: what they are, never their secrets. */
+export async function listSharedItems(userId: string) {
+  const rows = await db
+    .select({ item: vaultItem, ownerId: user.id, ownerName: user.name })
+    .from(vaultItem)
+    .innerJoin(vault, eq(vault.id, vaultItem.vaultId))
+    .innerJoin(user, eq(user.id, vault.ownerId))
+    .where(and(eq(vaultItem.shared, true), ne(vault.ownerId, userId)))
+    .orderBy(asc(vaultItem.title));
+  return rows.map((r) => toItem(r.item, { id: r.ownerId, name: r.ownerName }));
 }
 
 async function itemOf(userId: string, vaultId: string, itemId: string) {
@@ -353,6 +271,7 @@ export async function createItem(userId: string, vaultId: string, input: ItemInp
       website: input.website ?? null,
       fields: publicFields(input.kind, input.fields, secrets.number),
       secret: seal(JSON.stringify(secrets)),
+      shared: input.shared,
       createdBy: userId,
     })
     .returning();
@@ -371,6 +290,7 @@ export async function updateItem(userId: string, vaultId: string, itemId: string
     .set({
       ...(input.title !== undefined && { title: input.title }),
       ...(input.website !== undefined && { website: input.website }),
+      ...(input.shared !== undefined && { shared: input.shared }),
       fields,
       secret: seal(JSON.stringify(secrets)),
       updatedAt: new Date(),
@@ -395,69 +315,66 @@ const pickSecret = (k: VaultItemKind, s: VaultItemSecret) => Object.fromEntries(
 
 /* ---------- for the bots ---------- */
 
-/** Vaults the bot may read for this person: it is among their bots, and the person belongs to them. */
+/** The person's vault, when the bot may read it for them (they didn't exclude it): none or one. */
 export async function readableVaults(agentId: string, userId: string) {
-  return db
-    .select({ id: vault.id, name: vault.name, kind: vault.kind })
-    .from(vaultAgent)
-    .innerJoin(vault, eq(vault.id, vaultAgent.vaultId))
-    .leftJoin(vaultMember, and(eq(vaultMember.vaultId, vault.id), eq(vaultMember.userId, userId)))
-    .where(and(eq(vaultAgent.agentId, agentId), or(eq(vault.ownerId, userId), and(eq(vault.kind, "shared"), eq(vaultMember.userId, userId)))));
+  const own = await personalVault(userId);
+  return own.excludedAgentIds.includes(agentId) ? [] : [{ id: own.id, name: own.name, kind: own.kind }];
 }
 
-/** What a bot sees of an item: never a secret, never more than its public fields. */
-function forBot(row: ItemRow, vaultName: string) {
-  return { id: row.id, vault: vaultName, kind: row.kind, title: row.title, website: row.website, ...pick(row.fields, PUBLIC_FIELDS[row.kind]) };
-}
+type BotRow = { item: ItemRow; vaultName: string; ownerId: string | null; ownerName: string | null };
 
-export async function botSearch(turn: VaultTurn, query?: string, k?: VaultItemKind) {
-  const vaults = await readableVaults(turn.agentId, turn.requestedBy);
-  if (!vaults.length) return [];
-  const q = query?.trim().replace(/[\\%_]/g, (m) => `\\${m}`);
-  const rows = await db
-    .select()
+/**
+ * Items the bot may read for this person: their own vault's, and those colleagues shared with the
+ * organization (unless that colleague excluded this bot too). None when the person excluded the bot.
+ */
+async function botItems(turn: VaultTurn, where?: SQL) {
+  const own = await readableVaults(turn.agentId, turn.requestedBy);
+  if (!own.length) return [];
+  const rows: BotRow[] = await db
+    .select({ item: vaultItem, vaultName: vault.name, ownerId: vault.ownerId, ownerName: user.name })
     .from(vaultItem)
+    .innerJoin(vault, eq(vault.id, vaultItem.vaultId))
+    .leftJoin(user, eq(user.id, vault.ownerId))
     .where(
       and(
-        inArray(
-          vaultItem.vaultId,
-          vaults.map((v) => v.id),
-        ),
-        k ? eq(vaultItem.kind, k) : undefined,
-        q ? or(ilike(vaultItem.title, `%${q}%`), ilike(vaultItem.website, `%${q}%`), sql`${vaultItem.fields}::text ilike ${`%${q}%`}`) : undefined,
+        or(eq(vaultItem.vaultId, own[0]!.id), and(eq(vaultItem.shared, true), sql`not (${vault.excludedAgentIds} @> ${JSON.stringify([turn.agentId])}::jsonb)`)),
+        where,
       ),
     )
     .orderBy(asc(vaultItem.title))
     .limit(50);
-  return rows.map((r) => forBot(r, vaults.find((v) => v.id === r.vaultId)!.name));
+  return rows;
 }
 
-/** An item of a vault the bot may read for this person, else not found. */
+/** Where a bot reads an item from: the person's vault, or a colleague's shared item. */
+const sourceOf = (r: BotRow, userId: string) => (r.ownerId === userId ? r.vaultName : `shared by ${r.ownerName ?? "a colleague"}`);
+
+/** What a bot sees of an item: never a secret, never more than its public fields. */
+function forBot(row: ItemRow, source: string) {
+  return { id: row.id, vault: source, kind: row.kind, title: row.title, website: row.website, ...pick(row.fields, PUBLIC_FIELDS[row.kind]) };
+}
+
+export async function botSearch(turn: VaultTurn, query?: string, k?: VaultItemKind) {
+  const q = query?.trim().replace(/[\\%_]/g, (m) => `\\${m}`);
+  const rows = await botItems(
+    turn,
+    and(k ? eq(vaultItem.kind, k) : undefined, q ? or(ilike(vaultItem.title, `%${q}%`), ilike(vaultItem.website, `%${q}%`), sql`${vaultItem.fields}::text ilike ${`%${q}%`}`) : undefined),
+  );
+  return rows.map((r) => forBot(r.item, sourceOf(r, turn.requestedBy)));
+}
+
+/** An item the bot may read for this person, else not found. */
 async function botItem(turn: VaultTurn, itemId: string) {
-  const vaults = await readableVaults(turn.agentId, turn.requestedBy);
-  const [row] = vaults.length
-    ? await db
-        .select()
-        .from(vaultItem)
-        .where(
-          and(
-            eq(vaultItem.id, itemId),
-            inArray(
-              vaultItem.vaultId,
-              vaults.map((v) => v.id),
-            ),
-          ),
-        )
-    : [];
-  if (!row) throw new VaultError(tr(messages, "en").itemNotFound, 404);
-  return { row, vault: vaults.find((v) => v.id === row.vaultId)! };
+  const [found] = await botItems(turn, eq(vaultItem.id, itemId));
+  if (!found) throw new VaultError(tr(messages, "en").itemNotFound, 404);
+  return { row: found.item, source: sourceOf(found, turn.requestedBy) };
 }
 
 /** A contact's details: given without asking. */
 export async function botContact(turn: VaultTurn, itemId: string) {
-  const { row, vault: v } = await botItem(turn, itemId);
+  const { row, source } = await botItem(turn, itemId);
   if (row.kind !== "contact") throw new VaultError("Not a contact: use vault_use_login for a login. A card's number is never given.", 400);
-  return forBot(row, v.name);
+  return forBot(row, source);
 }
 
 /** Pending requests older than the TTL become expired. */
@@ -572,15 +489,16 @@ async function requestDto(row: RequestRow, viewer?: Viewer): Promise<VaultReques
     db.select({ name: agent.name }).from(agent).where(eq(agent.id, row.agentId)),
     row.vaultItemId
       ? db
-          .select({ title: vaultItem.title, website: vaultItem.website, fields: vaultItem.fields, vaultName: vault.name })
+          .select({ title: vaultItem.title, website: vaultItem.website, fields: vaultItem.fields, vaultName: vault.name, ownerId: vault.ownerId, ownerName: user.name })
           .from(vaultItem)
           .innerJoin(vault, eq(vault.id, vaultItem.vaultId))
+          .leftJoin(user, eq(user.id, vault.ownerId))
           .where(eq(vaultItem.id, row.vaultItemId))
       : [undefined],
   ]);
   // Waiting for its person to type the login: where it can be saved.
   const choosing = row.kind === "ask" && row.status === "pending" && !!viewer && viewer.id === row.requestedBy;
-  const vaults = choosing ? (await readableVaults(row.agentId, viewer.id)).sort((a, b) => (a.kind === b.kind ? a.name.localeCompare(b.name) : a.kind === "personal" ? -1 : 1)) : null;
+  const vaults = choosing ? await readableVaults(row.agentId, viewer.id) : null;
   return {
     id: row.id,
     kind: row.kind,
@@ -593,7 +511,8 @@ async function requestDto(row: RequestRow, viewer?: Viewer): Promise<VaultReques
       website: ctx?.website ?? row.website,
       ...(ctx?.fields.username && { username: ctx.fields.username }),
     },
-    vaultName: ctx?.vaultName ?? "",
+    // A colleague's shared item: their name stands for their vault.
+    vaultName: (ctx && ctx.ownerId !== row.requestedBy ? ctx.ownerName : ctx?.vaultName) ?? "",
     ...(vaults && { vaults: vaults.map((v) => ({ id: v.id, name: v.name, kind: v.kind })) }),
     reason: row.reason,
     requestedBy: row.requestedBy,
@@ -630,9 +549,11 @@ export async function decideVaultRequest(viewer: Viewer, id: string, approve: bo
   if (approve && row.kind === "ask") throw new VaultError(tr(messages).notAsk, 400);
   let status: VaultRequestStatus = approve ? "approved" : "denied";
   if (approve && row.vaultItemId) {
-    const itemId = row.vaultItemId;
-    const [item] = await db.select({ vaultId: vaultItem.vaultId }).from(vaultItem).where(eq(vaultItem.id, itemId));
-    const readable = item && (await readableVaults(row.agentId, viewer.id)).some((v) => v.id === item.vaultId);
+    const turn = { conversationId: row.conversationId, agentId: row.agentId, requestedBy: viewer.id };
+    const readable = await botItem(turn, row.vaultItemId).then(
+      () => true,
+      () => false,
+    );
     if (!readable || !live(row)) status = "expired";
   }
   const [next] = await db
@@ -674,6 +595,7 @@ export async function answerLoginRequest(viewer: Viewer, id: string, answer: z.i
     website: row.website,
     fields: { username: answer.username },
     secret: { password: answer.password },
+    shared: false,
   });
   const [next] = await db
     .update(vaultRequest)
@@ -696,7 +618,7 @@ export async function hasReadableVault(agentId: string, userId: string | null) {
  */
 export const VAULT_PROMPT = [
   "# Coffre-fort",
-  "Tu peux lire le coffre-fort de la personne qui t'a sollicité avec les outils vault_search, vault_contact, vault_use_login et vault_ask_login (tool_describe si tu ne vois pas leurs paramètres).",
+  "Tu peux lire le coffre-fort de la personne qui t'a sollicité, ainsi que les éléments que ses collègues ont partagés avec l'organisation, avec les outils vault_search, vault_contact, vault_use_login et vault_ask_login (tool_describe si tu ne vois pas leurs paramètres).",
   "Les coordonnées (vault_contact) te sont données directement : utilise-les pour remplir un formulaire à sa place.",
   "Le mot de passe d'un identifiant passe toujours par vault_use_login, avec la raison : la personne reçoit une carte dans la conversation et doit l'autoriser. L'outil attend sa réponse. Ne recopie jamais un mot de passe dans ta réponse, un fichier ou une mémoire : saisis-le là où il sert, puis oublie-le.",
   "Un site demande de se connecter et vault_search ne trouve aucun identifiant pour lui : appelle vault_ask_login avec l'adresse du site et la raison. La personne saisit son identifiant et son mot de passe sur une carte dans la conversation ; ils sont enregistrés dans son coffre-fort et l'outil te les rend. Ne lui demande jamais un mot de passe dans le fil de la conversation.",

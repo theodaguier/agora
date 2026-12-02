@@ -6,8 +6,15 @@
  * The instance .env is the master copy: new agents are cloned from it. Under
  * the multiplexed gateway each agent only reads its OWN .env, so granting a
  * credential to an agent = writing it into its profile too. Who has what is
- * read back from the files, nothing is stored in the database.
+ * read back from the files.
+ *
+ * Each variable belongs to the admin who created it (`technical_secret`): only
+ * they see its value and change it. Marked shared, the other admins see it
+ * exists and give it to their bots, never seeing its value. A variable nobody
+ * owns yet (written before owners existed, or by Hermes) goes to the admin who
+ * installed the instance.
  */
+import { and, asc, eq, inArray, isNotNull } from "drizzle-orm";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { db, schema } from "./db";
@@ -24,6 +31,9 @@ const messages = defineMessages({
     managedLine: (n: number, key: string) => `Line ${n}: ${key} is managed by the app.`,
     duplicate: (n: number, key: string) => `Line ${n}: ${key} is already defined above.`,
     emptyValue: (n: number, key: string) => `Line ${n}: ${key} has no value.`,
+    notYours: (owner: string) => `This secret belongs to ${owner}: only they can change its value.`,
+    notYoursLine: (n: number, key: string) => `Line ${n}: ${key} belongs to someone else.`,
+    taken: "Another secret already has this name.",
   },
   fr: {
     managed: "Cette variable est gérée par l'app.",
@@ -32,6 +42,9 @@ const messages = defineMessages({
     managedLine: (n: number, key: string) => `Ligne ${n} : ${key} est gérée par l'app.`,
     duplicate: (n: number, key: string) => `Ligne ${n} : ${key} est déjà définie plus haut.`,
     emptyValue: (n: number, key: string) => `Ligne ${n} : ${key} n'a pas de valeur.`,
+    notYours: (owner: string) => `Ce secret appartient à ${owner} : seul·e cette personne peut changer sa valeur.`,
+    notYoursLine: (n: number, key: string) => `Ligne ${n} : ${key} appartient à quelqu'un d'autre.`,
+    taken: "Un autre secret porte déjà ce nom.",
   },
 });
 
@@ -57,7 +70,16 @@ export type VaultSecret = {
   instance: boolean;
   /** Agents whose profile has it. */
   agents: string[];
+  /** The viewer's own: they see its preview, change its value, share or delete it. */
+  mine: boolean;
+  /** The organization's other admins may give it to their bots, never seeing its value. */
+  shared: boolean;
+  /** Someone else's shared secret: who owns it. */
+  owner?: { id: string; name: string };
 };
+
+/** The admin acting; null for the app itself (a provider's key removed from Models). */
+export type SecretViewer = { id: string } | null;
 
 /** Variables actually set in a profile's .env, minus what other screens own. */
 export async function profileSecrets(profile: string) {
@@ -81,7 +103,7 @@ async function buildVault(all: Agents): Promise<VaultSecret[]> {
   const secrets = new Map<string, VaultSecret>();
   for (const [profile, rows] of found) {
     for (const [key, r] of rows) {
-      const s = secrets.get(key) ?? { key, preview: r.redacted_value, description: r.description, instance: false, agents: [] };
+      const s = secrets.get(key) ?? { key, preview: r.redacted_value, description: r.description, instance: false, agents: [], mine: false, shared: false };
       if (isDefaultProfile(profile)) {
         s.instance = true;
         s.preview = r.redacted_value;
@@ -93,7 +115,65 @@ async function buildVault(all: Agents): Promise<VaultSecret[]> {
   return [...secrets.values()].sort((a, b) => a.key.localeCompare(b.key));
 }
 
-export const listVault = async () => buildVault(await agents());
+/* ---------- owners ---------- */
+
+const { technicalSecret, user } = schema;
+type Owner = { ownerId: string; ownerName: string; shared: boolean };
+
+/**
+ * The owner of the variables nobody owns yet: the admin who installed the instance (who finished the
+ * setup wizard, and so set its first keys), else the oldest admin.
+ */
+async function firstAdmin() {
+  const [installer] = await db
+    .select({ id: user.id })
+    .from(schema.setting)
+    .innerJoin(user, eq(user.id, schema.setting.updatedBy))
+    .where(and(eq(schema.setting.key, "setup_completed"), eq(user.role, "admin")));
+  if (installer) return installer.id;
+  const [row] = await db.select({ id: user.id }).from(user).where(eq(user.role, "admin")).orderBy(asc(user.createdAt)).limit(1);
+  return row?.id ?? null;
+}
+
+/** Each key's owner; those without one (or whose owner left) are given to the first admin. */
+async function ownersOf(keys: string[]): Promise<Map<string, Owner>> {
+  if (!keys.length) return new Map();
+  const read = () =>
+    db
+      .select({ key: technicalSecret.key, ownerId: technicalSecret.ownerId, shared: technicalSecret.shared, ownerName: user.name })
+      .from(technicalSecret)
+      .innerJoin(user, eq(user.id, technicalSecret.ownerId))
+      .where(and(inArray(technicalSecret.key, keys), isNotNull(technicalSecret.ownerId)));
+  let rows = await read();
+  const orphans = keys.filter((k) => !rows.some((r) => r.key === k));
+  const admin = orphans.length ? await firstAdmin() : null;
+  if (admin) {
+    await db
+      .insert(technicalSecret)
+      .values(orphans.map((key) => ({ key, ownerId: admin })))
+      .onConflictDoUpdate({ target: technicalSecret.key, set: { ownerId: admin, updatedAt: new Date() } });
+    rows = await read();
+  }
+  return new Map(rows.map((r) => [r.key, { ownerId: r.ownerId!, ownerName: r.ownerName, shared: r.shared }]));
+}
+
+/** What the admin sees: their own secrets, and the others' shared ones without any part of their value. */
+export async function listVault(viewer: { id: string }): Promise<VaultSecret[]> {
+  const all = await buildVault(await agents());
+  const owners = await ownersOf(all.map((s) => s.key));
+  return all.flatMap((s): VaultSecret[] => {
+    const o = owners.get(s.key);
+    if (!o || o.ownerId === viewer.id) return [{ ...s, mine: true, shared: o?.shared ?? false }];
+    if (!o.shared) return [];
+    return [{ ...s, preview: null, mine: false, shared: true, owner: { id: o.ownerId, name: o.ownerName } }];
+  });
+}
+
+/** Keys the viewer may not touch, with their owner's name: someone else's (shared or not). */
+async function othersKeys(viewer: { id: string }, keys: string[]) {
+  const owners = await ownersOf(keys);
+  return new Map([...owners].filter(([, o]) => o.ownerId !== viewer.id));
+}
 
 const put = (profile: string, key: string, value: string) =>
   dashboard("/api/env", { method: "PUT", profile, body: JSON.stringify({ key, value, profile }) });
@@ -127,11 +207,18 @@ async function apply(all: Agents, current: VaultSecret | undefined, key: string,
  * Creates or updates a credential: value in the instance .env, copied into
  * the chosen agents' profiles and removed from the others'. Without `value`,
  * only the agents change (the current value is read back from the instance).
+ * A new key is the viewer's; someone else's shared one only changes agents.
  */
-export async function saveSecret(key: string, input: { value?: string; agentIds: string[] }) {
+export async function saveSecret(viewer: { id: string }, key: string, input: { value?: string; agentIds: string[]; shared?: boolean }) {
   if (isManaged(key)) throw new HermesError(tr(messages).managed, 400);
   const all = await agents();
   const current = (await buildVault(all)).find((s) => s.key === key);
+  const owner = current ? (await ownersOf([key])).get(key) : undefined;
+  if (owner && owner.ownerId !== viewer.id) {
+    // Someone else's: hidden unless shared, and then only given to more or fewer agents.
+    if (!owner.shared) throw new HermesError(tr(messages).taken, 409);
+    if (input.value !== undefined || input.shared !== undefined) throw new HermesError(tr(messages).notYours(owner.ownerName), 403);
+  }
 
   let value = input.value;
   if (value === undefined) {
@@ -139,16 +226,28 @@ export async function saveSecret(key: string, input: { value?: string; agentIds:
     value = (await dashboard<{ value: string }>("/api/env/reveal", { method: "POST", body: JSON.stringify({ key }) })).value;
   }
   await apply(all, current, key, value, input.agentIds, input.value !== undefined);
+  if (!owner || owner.ownerId === viewer.id) {
+    const shared = input.shared ?? owner?.shared ?? false;
+    await db
+      .insert(technicalSecret)
+      .values({ key, ownerId: viewer.id, shared })
+      .onConflictDoUpdate({ target: technicalSecret.key, set: { ownerId: viewer.id, shared, updatedAt: new Date() } });
+  }
 }
 
 async function deleteEverywhere(all: Agents, key: string) {
   for (const p of ["default", ...agentProfiles(all)]) await remove(p, key);
 }
 
-/** Removes the credential from the instance and from every agent. */
-export async function deleteSecret(key: string) {
+/** Removes the credential from the instance and from every agent: its owner only (or the app itself). */
+export async function deleteSecret(viewer: SecretViewer, key: string) {
   if (isManaged(key)) throw new HermesError(tr(messages).managed, 400);
+  if (viewer) {
+    const owner = (await othersKeys(viewer, [key])).get(key);
+    if (owner) throw new HermesError(owner.shared ? tr(messages).notYours(owner.ownerName) : tr(messages).notFound, owner.shared ? 403 : 404);
+  }
   await deleteEverywhere(await agents(), key);
+  await db.delete(technicalSecret).where(eq(technicalSecret.key, key));
 }
 
 /* ---------- developer view: the instance .env as text ---------- */
@@ -195,9 +294,9 @@ export async function instanceSecret(...keys: string[]) {
   return null;
 }
 
-/** The vault's credentials of the instance .env, in clear: NAME=value per line. */
-export async function rawVault() {
-  const visible = (await buildVault(await agents())).filter((s) => s.instance).map((s) => s.key);
+/** The viewer's own credentials of the instance .env, in clear: NAME=value per line. */
+export async function rawVault(viewer: { id: string }) {
+  const visible = (await listVault(viewer)).filter((s) => s.instance && s.mine).map((s) => s.key);
   const file = await readFile(join(env.HERMES_HOME, ".env"), "utf8").catch(() => "");
   const values = new Map(parseEnv(file).entries.map((e) => [e.key, e.value]));
   return visible
@@ -207,11 +306,12 @@ export async function rawVault() {
 }
 
 /**
- * Applies an edited .env text: new names go to every agent, changed values
- * are rewritten where the credential already is, missing names are deleted
- * everywhere. Returns what changed.
+ * Applies the viewer's edited .env text: new names go to every agent (and are
+ * theirs), changed values are rewritten where the credential already is,
+ * missing names are deleted everywhere. Someone else's names are refused, and
+ * only the viewer's own can go missing. Returns what changed.
  */
-export async function saveRaw(text: string) {
+export async function saveRaw(viewer: { id: string }, text: string) {
   const { entries, errors } = parseEnv(text);
   const t = tr(messages);
   if (errors.length) throw new HermesError(t.badLine(errors[0]!.line), 400);
@@ -225,6 +325,9 @@ export async function saveRaw(text: string) {
 
   const all = await agents();
   const vault = await buildVault(all);
+  const others = await othersKeys(viewer, vault.map((s) => s.key));
+  const taken = entries.find((e) => others.has(e.key));
+  if (taken) throw new HermesError(t.notYoursLine(taken.line, taken.key), 400);
   const file = await readFile(join(env.HERMES_HOME, ".env"), "utf8").catch(() => "");
   const values = new Map(parseEnv(file).entries.map((e) => [e.key, e.value]));
   const byKey = new Map(vault.map((s) => [s.key, s]));
@@ -234,16 +337,21 @@ export async function saveRaw(text: string) {
     const current = byKey.get(e.key);
     if (!current) {
       await apply(all, undefined, e.key, e.value, all.map((a) => a.id), true);
+      await db
+        .insert(technicalSecret)
+        .values({ key: e.key, ownerId: viewer.id })
+        .onConflictDoUpdate({ target: technicalSecret.key, set: { ownerId: viewer.id, shared: false, updatedAt: new Date() } });
       changes.added.push(e.key);
     } else if (!current.instance || values.get(e.key) !== e.value) {
       await apply(all, current, e.key, e.value, current.agents, true);
       changes.updated.push(e.key);
     }
   }
-  // Only what the developer view showed can be removed from it.
+  // Only what the developer view showed (the viewer's own) can be removed from it.
   for (const s of vault) {
-    if (s.instance && values.has(s.key) && !seen.has(s.key)) {
+    if (s.instance && values.has(s.key) && !seen.has(s.key) && !others.has(s.key)) {
       await deleteEverywhere(all, s.key);
+      await db.delete(technicalSecret).where(eq(technicalSecret.key, s.key));
       changes.removed.push(s.key);
     }
   }

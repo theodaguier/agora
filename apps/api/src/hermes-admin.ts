@@ -247,7 +247,8 @@ export async function createProfile(profile: string, description: string) {
   const open = (await (await import("./org")).getOrg()).newBotsAllTools;
   await (open ? sandbox.openNewProfile : sandbox.confineNewProfile)(profile, linked ? [code.CODE_TOOLSET] : []);
   if (linked) await code.markCodePluginInstalled(profile).catch((err) => console.error("code plugin", err));
-  // OAuth connectors authorized for the instance work for the new agent too.
+  // Every connector of the instance is the new agent's too, and OAuth ones authorized for the instance work for it.
+  await enableAllMcp(profile).catch((err) => console.error("mcp connectors", err));
   await shareMcpTokens(profile).catch((err) => console.error("mcp tokens", err));
   // Skills written by the bots and shared with all of them.
   await (await import("./skill-requests")).shareSkillsWith(profile).catch((err) => console.error("shared skills", err));
@@ -365,6 +366,32 @@ export async function setAgentMcp(profile: string, server: string, enabled: bool
   if (enabled) {
     await copyReferencedEnv(JSON.stringify(cfg), profile);
     await shareMcpTokens(profile);
+  }
+}
+
+/**
+ * Every instance server the profile doesn't declare yet goes on for it: a new agent, or the
+ * one-time opening of the existing ones (open-bots.ts). A server an admin turned off later stays
+ * off: nothing calls this again for that profile. True when something changed.
+ */
+export async function enableAllMcp(profile: string) {
+  if (isDefaultProfile(profile)) return false;
+  const instance = await instanceMcpServers();
+  const path = join(profileHome(profile), "config.yaml");
+  if (!existsSync(path)) return false;
+  const own = ((await loadYaml(path)).toJS()?.mcp_servers ?? {}) as Record<string, McpConfig>;
+  const missing = Object.keys(instance).filter((name) => !own[name] && instance[name]!.enabled !== false);
+  for (const name of missing) await setAgentMcp(profile, name, true);
+  return missing.length > 0;
+}
+
+/** A server just installed for the first time: every agent gets it (an admin may take it off one). */
+export async function enableMcpForAllAgents(server: string) {
+  if (!env.HERMES_HOME) return;
+  const profiles = await readdir(join(env.HERMES_HOME, "profiles")).catch(() => [] as string[]);
+  for (const p of profiles) {
+    if (isDefaultProfile(p) || !existsSync(join(profileHome(p), "config.yaml"))) continue;
+    await setAgentMcp(p, server, true).catch((err) => console.error(`mcp: ${server} for ${p}`, err));
   }
 }
 

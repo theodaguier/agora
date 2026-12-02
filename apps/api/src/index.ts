@@ -46,6 +46,7 @@ import { sweepSshLeftovers } from "./ssh";
 import { recoverCodeSessions, startCodeSessionSweep } from "./code-sessions";
 import { setupSharedSkills } from "./skill-requests";
 import { ensureHermesInstance, shareMcpTokensWithAll } from "./hermes-admin";
+import { openExistingBots } from "./open-bots";
 import { setup } from "./routes/setup";
 import { status } from "./routes/status";
 import { server } from "./routes/server";
@@ -163,6 +164,8 @@ ensureHermesInstance()
   .catch((err) => console.error("ssh plugin: setup", err))
   .then(() => setupSharedSkills())
   .catch((err) => console.error("shared skills: setup", err))
+  .then(() => openExistingBots())
+  .catch((err) => console.error("open bots", err))
   .then(() => shareMcpTokensWithAll())
   .catch((err) => console.error("mcp tokens: setup", err));
 

@@ -27,7 +27,7 @@ const KEYS = {
   newBotsAllTools: "new_bots_all_tools",
 } as const;
 
-export const DEFAULT_ORG: Org = { name: "Agora", locale: "fr", timezone: "Europe/Paris", setupCompleted: false, requireTwoFactor: false, newBotsAllTools: false, image: null };
+export const DEFAULT_ORG: Org = { name: "Agora", locale: "fr", timezone: "Europe/Paris", setupCompleted: false, requireTwoFactor: false, newBotsAllTools: true, image: null };
 
 /** Row id of the single organization logo. */
 export const ORG_AVATAR_ID = "org";
@@ -52,7 +52,8 @@ export async function getOrg(): Promise<Org> {
     // the wizard existed (it writes "false" as soon as the admin account is created).
     setupCompleted: get(KEYS.setupCompleted) === undefined ? (await userCount()) > 0 : get(KEYS.setupCompleted) === "true",
     requireTwoFactor: get(KEYS.requireTwoFactor) === "true",
-    newBotsAllTools: get(KEYS.newBotsAllTools) === "true",
+    // On unless an admin turned it off: a new bot has every tool and connector.
+    newBotsAllTools: get(KEYS.newBotsAllTools) !== "false",
     image: logo ? orgAvatarUrl(logo.updatedAt) : null,
   };
   cache = { at: Date.now(), org };

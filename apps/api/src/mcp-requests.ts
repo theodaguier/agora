@@ -17,6 +17,7 @@ import {
   carryMcpSettings,
   configuredMcpEnvNames,
   dashboard,
+  enableMcpForAllAgents,
   HermesError,
   refreshAgentMcp,
   restartGateway,
@@ -622,9 +623,9 @@ export async function relayOAuthCallback(name: string, query: string) {
 /** Connector reachable: enabled for the requesting bot, then a clean gateway restart. */
 async function finish(row: Row, tools: string[]) {
   const [bot] = row.agentId ? await db.select().from(agent).where(eq(agent.id, row.agentId)) : [];
-  // Never installed before: the bot that asked gets it. Reconfigured: the agents that have it get the new secrets.
+  // Never installed before: every agent gets it. Reconfigured: the agents that have it get the new secrets.
   if (row.tools === null) {
-    if (bot && !isDefaultProfile(bot.hermesProfile)) await setAgentMcp(bot.hermesProfile, row.name, true);
+    await enableMcpForAllAgents(row.name);
   } else {
     await refreshAgentMcp(row.name);
   }

@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import type { VaultItem, VaultItemSecret } from "@agora/core";
 import { CopyIcon, ExternalLinkIcon } from "@/components/icons";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { IdentityHeader, SettingsCard, SettingsItem, SettingsPage } from "@/components/settings/parts";
 import { Item, ItemActions, ItemContent, ItemDescription, ItemTitle } from "@/components/ui/item";
@@ -25,7 +26,11 @@ const messages = defineMessages({
     empty: "Nothing saved.",
     unreachable: "Can't show it for now.",
     removeTitle: (title: string) => `Remove “${title}”?`,
-    removeText: "It's deleted from the vault for every member, and bots can no longer use it. This can't be undone.",
+    removeText: "It's deleted from your vault, and bots can no longer use it. This can't be undone.",
+    removeSharedText: "It's deleted from your vault: nobody in the organization can use it any more, nor can the bots. This can't be undone.",
+    shared: "Shared",
+    sharedBy: (name: string) => `Shared by ${name}`,
+    othersNote: (name: string) => `Your bots can use it for you. Only ${name} sees its secrets and can change it.`,
   },
   fr: {
     show: "Afficher",
@@ -37,7 +42,11 @@ const messages = defineMessages({
     empty: "Rien d'enregistré.",
     unreachable: "Affichage impossible pour le moment.",
     removeTitle: (title: string) => `Retirer « ${title} » ?`,
-    removeText: "Il est supprimé du coffre pour tous ses membres, et les bots ne peuvent plus s'en servir. C'est définitif.",
+    removeText: "Il est supprimé de ton coffre, et les bots ne peuvent plus s'en servir. C'est définitif.",
+    removeSharedText: "Il est supprimé de ton coffre : plus personne dans l'organisation ne peut s'en servir, ni les bots. C'est définitif.",
+    shared: "Partagé",
+    sharedBy: (name: string) => `Partagé par ${name}`,
+    othersNote: (name: string) => `Tes bots peuvent s'en servir pour toi. Seul·e ${name} voit ses secrets et peut le modifier.`,
   },
 });
 
@@ -45,7 +54,8 @@ type SecretKey = keyof VaultItemSecret;
 
 /**
  * An item opened from the list, in the Coffre-fort's right pane: its details, its secrets shown or
- * copied on demand, then edit or remove.
+ * copied on demand, then edit or remove. A colleague's shared item (`item.owner`) only shows what it
+ * is: its secrets and its changes are its owner's.
  */
 export function ItemView({ vaultId, item, onEdit, onRemoved }: { vaultId: string; item: VaultItem; onEdit: () => void; onRemoved: () => void }) {
   const t = useT(messages);
@@ -64,6 +74,7 @@ export function ItemView({ vaultId, item, onEdit, onRemoved }: { vaultId: string
     },
   });
 
+  const theirs = item.owner;
   const toggle = (key: SecretKey) =>
     setShown((current) => {
       const next = new Set(current);
@@ -89,6 +100,7 @@ export function ItemView({ vaultId, item, onEdit, onRemoved }: { vaultId: string
     </Button>
   );
   const secretRow = (key: SecretKey, label: string) => {
+    if (theirs) return;
     const open = shown.has(key);
     const value = secret.data?.[key];
     rows.push({
@@ -161,7 +173,12 @@ export function ItemView({ vaultId, item, onEdit, onRemoved }: { vaultId: string
 
   return (
     <SettingsPage>
-      <IdentityHeader media={<ItemLogo item={item} className="size-14 rounded-xl" />} name={item.title} line={s.kinds[item.kind]} />
+      <IdentityHeader
+        media={<ItemLogo item={item} className="size-14 rounded-xl" />}
+        name={item.title}
+        line={theirs ? t.sharedBy(theirs.name) : s.kinds[item.kind]}
+        action={!theirs && item.shared ? <Badge variant="secondary">{t.shared}</Badge> : undefined}
+      />
       {rows.length > 0 && (
         <SettingsCard>
           {rows.map((row) => (
@@ -175,16 +192,24 @@ export function ItemView({ vaultId, item, onEdit, onRemoved }: { vaultId: string
           ))}
         </SettingsCard>
       )}
-      <SettingsCard>
-        <SettingsItem label={c.edit} onClick={onEdit} />
-        <SettingsItem
-          label={c.remove}
-          tone="destructive"
-          disabled={remove.isPending}
-          onClick={async () => (await confirmAction({ title: t.removeTitle(item.title), description: t.removeText, action: c.remove })) && remove.mutate()}
-        />
-      </SettingsCard>
-      {item.kind !== "contact" && <p className="px-1 text-xs text-muted-foreground">{s.botsNote}</p>}
+      {theirs ? (
+        <p className="px-1 text-xs text-muted-foreground">{t.othersNote(theirs.name)}</p>
+      ) : (
+        <>
+          <SettingsCard>
+            <SettingsItem label={c.edit} onClick={onEdit} />
+            <SettingsItem
+              label={c.remove}
+              tone="destructive"
+              disabled={remove.isPending}
+              onClick={async () =>
+                (await confirmAction({ title: t.removeTitle(item.title), description: item.shared ? t.removeSharedText : t.removeText, action: c.remove })) && remove.mutate()
+              }
+            />
+          </SettingsCard>
+          {item.kind !== "contact" && <p className="px-1 text-xs text-muted-foreground">{s.botsNote}</p>}
+        </>
+      )}
     </SettingsPage>
   );
 }

@@ -6,8 +6,9 @@ import { FormLabel } from "@/components/FormLabel";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardFooter } from "@/components/ui/card";
 import { IdentityHeader, SettingsPage } from "@/components/settings/parts";
-import { Field, FieldDescription, FieldGroup } from "@/components/ui/field";
+import { Field, FieldContent, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
 import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/lib/api";
@@ -29,6 +30,8 @@ const messages = defineMessages({
     numberInvalid: "Between 12 and 19 digits.",
     cvcInvalid: "3 or 4 digits.",
     added: "Added to the vault.",
+    share: "Share with the organization",
+    shareHint: "Your colleagues and their bots can use it, never seeing its secrets.",
   },
   fr: {
     show: "Afficher",
@@ -42,6 +45,8 @@ const messages = defineMessages({
     numberInvalid: "Entre 12 et 19 chiffres.",
     cvcInvalid: "3 ou 4 chiffres.",
     added: "Ajouté au coffre.",
+    share: "Partager avec l'organisation",
+    shareHint: "Tes collègues et leurs bots peuvent s'en servir, sans jamais voir ses secrets.",
   },
 });
 
@@ -84,6 +89,7 @@ export function ItemForm({
   // null: the notes as stored, untouched.
   const [notes, setNotes] = useState<string | null>(item ? null : "");
   const [shown, setShown] = useState(false);
+  const [shared, setShared] = useState(item?.shared ?? false);
   const [tried, setTried] = useState(false);
   const stored = useQuery({ ...vaultSecretQuery(vaultId, item?.id ?? ""), enabled: !!item });
   const set = (key: string) => (e: { target: { value: string } }) => setValues((v) => ({ ...v, [key]: e.target.value }));
@@ -119,6 +125,7 @@ export function ItemForm({
         ...(kind === "login" && { website: v("website").trim() || null }),
         fields,
         secret: secret as VaultItemSecret,
+        shared,
       };
       const base = `/vaults/${encodeURIComponent(vaultId)}/items`;
       return item
@@ -246,6 +253,13 @@ export function ItemForm({
                   value={notes ?? stored.data?.notes ?? ""}
                   onChange={(e) => setNotes(e.target.value)}
                 />
+              </Field>
+              <Field orientation="horizontal">
+                <FieldContent>
+                  <FieldLabel htmlFor={id("shared")}>{t.share}</FieldLabel>
+                  <FieldDescription>{t.shareHint}</FieldDescription>
+                </FieldContent>
+                <Switch id={id("shared")} checked={shared} onCheckedChange={setShared} />
               </Field>
               <ErrorText error={save.error} />
             </FieldGroup>

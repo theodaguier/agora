@@ -11,10 +11,10 @@ import {
   botSearch,
   cardBrand,
   createItem,
-  createSharedVault,
   decideVaultRequest,
   getVaultRequest,
   listItems,
+  listSharedItems,
   listVaults,
   mergeSecret,
   personalVault,
@@ -65,7 +65,7 @@ describe.skipIf(process.env.AGORA_DB_TESTS !== "1")("vault access against Postgr
   let migrated = false;
   const announced: unknown[] = [];
   const announce = async (_c: string, e: unknown) => void announced.push(e);
-  let loginId = "", cardId = "", contactId = "", sharedId = "";
+  let loginId = "", cardId = "", contactId = "", colleagueVault = "", privateContactId = "";
 
   beforeAll(async () => {
     const result = await db.execute<{ name: string }>(sql`select current_database() as name`);
@@ -79,18 +79,19 @@ describe.skipIf(process.env.AGORA_DB_TESTS !== "1")("vault access against Postgr
     await db.insert(schema.conversationMember).values({ conversationId: conv, userId: me });
 
     const own = await personalVault(me);
-    await updateVault({ id: me }, own.id, { agentIds: [dev] });
-    loginId = (await createItem(me, own.id, { kind: "login", title: "mon-marche.fr", website: "https://mon-marche.fr", fields: { username: "theo" }, secret: { password: "hunter2" } })).id;
-    cardId = (await createItem(me, own.id, { kind: "card", title: "Carte pro", website: null, fields: { holder: "Théo", expiry: "04/29" }, secret: { number: "4242424242424242", cvc: "123" } })).id;
-    const shared = await createSharedVault({ id: colleague, role: "admin" }, { name: "Compta", memberIds: [], agentIds: [dev] });
-    sharedId = shared.id;
-    contactId = (await createItem(colleague, sharedId, { kind: "contact", title: "Siège", website: null, fields: { name: "E-do", email: "a@b.c" }, secret: { notes: "private" } })).id;
+    // Every bot reads it but the one excluded.
+    await updateVault({ id: me }, own.id, { excludedAgentIds: [other] });
+    loginId = (await createItem(me, own.id, { kind: "login", title: "mon-marche.fr", website: "https://mon-marche.fr", fields: { username: "theo" }, secret: { password: "hunter2" }, shared: false })).id;
+    cardId = (await createItem(me, own.id, { kind: "card", title: "Carte pro", website: null, fields: { holder: "Théo", expiry: "04/29" }, secret: { number: "4242424242424242", cvc: "123" }, shared: false })).id;
+    colleagueVault = (await personalVault(colleague)).id;
+    contactId = (await createItem(colleague, colleagueVault, { kind: "contact", title: "Siège", website: null, fields: { name: "E-do", email: "a@b.c" }, secret: { notes: "private" }, shared: true })).id;
+    privateContactId = (await createItem(colleague, colleagueVault, { kind: "contact", title: "Perso", website: null, fields: { name: "Moi" }, secret: {}, shared: false })).id;
   }, 60_000);
 
   // The connection is shared by every test file of the run: it isn't closed here.
   afterAll(async () => {
     if (!migrated) return;
-    await db.delete(schema.vault).where(inArray(schema.vault.createdBy, users));
+    await db.delete(schema.vault).where(inArray(schema.vault.ownerId, users));
     await db.delete(schema.conversation).where(eq(schema.conversation.id, conv));
     await db.delete(schema.agent).where(inArray(schema.agent.id, [dev, other]));
     await db.delete(schema.user).where(inArray(schema.user.id, users));
@@ -98,29 +99,44 @@ describe.skipIf(process.env.AGORA_DB_TESTS !== "1")("vault access against Postgr
 
   const turn = (agentId = dev, requestedBy = me): VaultTurn => ({ conversationId: conv, agentId, requestedBy });
 
-  test("a person sees their personal vault first, and only the shared vaults they belong to", async () => {
+  test("a person has one vault, their own: nobody else reads its items", async () => {
     const mine = await listVaults(me);
-    expect(mine[0]!.kind).toBe("personal");
-    expect(mine.map((v) => v.id)).not.toContain(sharedId);
-    expect((await listVaults(colleague)).map((v) => v.id)).toContain(sharedId);
+    expect(mine).toHaveLength(1);
+    expect(mine[0]).toMatchObject({ kind: "personal", excludedAgentIds: [other] });
+    await expect(listItems(outsider, colleagueVault)).rejects.toMatchObject({ status: 404 });
+    await expect(listItems(me, colleagueVault)).rejects.toMatchObject({ status: 404 });
   });
 
-  test("a non-member can't read a vault's items", async () => {
-    await expect(listItems(outsider, sharedId)).rejects.toMatchObject({ status: 404 });
-    await expect(listItems(me, sharedId)).rejects.toMatchObject({ status: 404 });
+  test("a colleague's shared item is listed for the others, without its secrets nor their private items", async () => {
+    const seen = await listSharedItems(me);
+    expect(seen.map((i) => i.id)).toEqual([contactId]);
+    expect(seen[0]).toMatchObject({ shared: true, owner: { id: colleague } });
+    expect(JSON.stringify(seen)).not.toContain("private");
+    // Its owner doesn't get it twice, and only they reveal or change it.
+    expect((await listSharedItems(colleague)).map((i) => i.id)).not.toContain(contactId);
+    await expect(revealItem(me, colleagueVault, contactId)).rejects.toMatchObject({ status: 404 });
+    await expect(updateItem(me, colleagueVault, contactId, { title: "x" })).rejects.toMatchObject({ status: 404 });
   });
 
-  test("a bot not allowed in the vault sees nothing", async () => {
+  test("a bot the person excluded sees nothing, not even the organization's shared items", async () => {
     expect(await botSearch(turn(other))).toEqual([]);
     await expect(requestLogin(turn(other), loginId, "x", announce)).rejects.toMatchObject({ status: 404 });
+    await expect(botContact(turn(other), contactId)).rejects.toMatchObject({ status: 404 });
   });
 
-  test("a bot reads a shared vault only for one of its members", async () => {
-    expect((await botSearch(turn(dev, me))).map((i) => i.id)).not.toContain(contactId);
-    await expect(botContact(turn(dev, me), contactId)).rejects.toMatchObject({ status: 404 });
-    const contact = await botContact(turn(dev, colleague), contactId);
+  test("any other bot reads the person's vault and the shared items, never a colleague's private ones", async () => {
+    // `dev` was never added anywhere: a bot is allowed by default.
+    const found = (await botSearch(turn(dev, me))).map((i) => i.id);
+    expect(found).toEqual(expect.arrayContaining([loginId, cardId, contactId]));
+    expect(found).not.toContain(privateContactId);
+    await expect(botContact(turn(dev, me), privateContactId)).rejects.toMatchObject({ status: 404 });
+    const contact = await botContact(turn(dev, me), contactId);
     expect(contact).toMatchObject({ name: "E-do", email: "a@b.c" });
     expect(JSON.stringify(contact)).not.toContain("private");
+    // An item stops being shared: the others' bots lose it.
+    await updateItem(colleague, colleagueVault, contactId, { shared: false });
+    await expect(botContact(turn(dev, me), contactId)).rejects.toMatchObject({ status: 404 });
+    await updateItem(colleague, colleagueVault, contactId, { shared: true });
   });
 
   test("a card's number and security code never reach a bot", async () => {
@@ -196,7 +212,7 @@ describe.skipIf(process.env.AGORA_DB_TESTS !== "1")("vault access against Postgr
     // Plain approval has nothing to give; only its person answers, in a vault the bot may read.
     await expect(decideVaultRequest({ id: me }, req.id, true)).rejects.toMatchObject({ status: 400 });
     await expect(answerLoginRequest({ id: outsider, role: "admin" }, req.id, { vaultId: own, username: "u", password: "p" })).rejects.toMatchObject({ status: 403 });
-    await expect(answerLoginRequest({ id: me }, req.id, { vaultId: sharedId, username: "u", password: "p" })).rejects.toMatchObject({ status: 403 });
+    await expect(answerLoginRequest({ id: me }, req.id, { vaultId: colleagueVault, username: "u", password: "p" })).rejects.toMatchObject({ status: 403 });
     const done = await answerLoginRequest({ id: me }, req.id, { vaultId: own, username: "theo.d", password: "s3cret" });
     expect(done).toMatchObject({ status: "approved", item: { title: "impots.gouv.fr", username: "theo.d" } });
     expect(JSON.stringify(done)).not.toContain("s3cret");
@@ -213,8 +229,12 @@ describe.skipIf(process.env.AGORA_DB_TESTS !== "1")("vault access against Postgr
     expect(await botRequestStatus(turn(), req.id)).toEqual({ status: "expired" });
   });
 
-  test("only bots the person can talk to can be added to a vault", async () => {
-    const own = (await listVaults(me))[0]!.id;
-    await expect(updateVault({ id: me }, own, { agentIds: [dev, other] })).rejects.toMatchObject({ status: 403 });
+  test("a colleague's shared login is used with the approval of the person who asked the bot", async () => {
+    const shared = await createItem(colleague, colleagueVault, { kind: "login", title: "compta.fr", website: "https://compta.fr", fields: { username: "edo" }, secret: { password: "team-pass" }, shared: true });
+    const req = await requestLogin(turn(), shared.id, "Exporter les factures", announce);
+    const dto = await getVaultRequest({ id: me }, req.id);
+    expect(dto.vaultName).toBe(colleague.slice(-5));
+    expect((await decideVaultRequest({ id: me }, req.id, true)).status).toBe("approved");
+    expect(await botRequestStatus(turn(), req.id)).toMatchObject({ status: "approved", password: "team-pass" });
   });
 });

@@ -987,8 +987,8 @@ export const digestPersonal = pgTable(
 /* ---------- Coffre-fort (@agora/core vaults.ts) ---------- */
 
 /**
- * A person's personal vault (one each, `ownerId`) or a vault shared by its members. The bots
- * listed in `vault_agent` read it, on behalf of a member who started the turn.
+ * A person's vault (one each, `ownerId`). Every bot reads it on behalf of its person, except the bots
+ * they excluded (`excludedAgentIds`): a new bot is allowed from the start.
  */
 export const vault = pgTable(
   "vault",
@@ -996,46 +996,19 @@ export const vault = pgTable(
     id: text("id").primaryKey(),
     name: text("name").notNull(),
     kind: text("kind").$type<VaultKind>().notNull(),
-    /** Personal vault only: its person. */
     ownerId: text("owner_id")
       .unique()
       .references(() => user.id, { onDelete: "cascade" }),
     createdBy: text("created_by").references(() => user.id, { onDelete: "set null" }),
+    excludedAgentIds: jsonb("excluded_agent_ids").$type<string[]>().default([]).notNull(),
     ...timestamps,
   },
-);
-
-/** Members of a shared vault (its creator included). */
-export const vaultMember = pgTable(
-  "vault_member",
-  {
-    vaultId: text("vault_id")
-      .notNull()
-      .references(() => vault.id, { onDelete: "cascade" }),
-    userId: text("user_id")
-      .notNull()
-      .references(() => user.id, { onDelete: "cascade" }),
-  },
-  (t) => [primaryKey({ columns: [t.vaultId, t.userId] }), index("vault_member_user_idx").on(t.userId)],
-);
-
-/** Bots allowed to read a vault. */
-export const vaultAgent = pgTable(
-  "vault_agent",
-  {
-    vaultId: text("vault_id")
-      .notNull()
-      .references(() => vault.id, { onDelete: "cascade" }),
-    agentId: text("agent_id")
-      .notNull()
-      .references(() => agent.id, { onDelete: "cascade" }),
-  },
-  (t) => [primaryKey({ columns: [t.vaultId, t.agentId] }), index("vault_agent_agent_idx").on(t.agentId)],
 );
 
 /**
  * A login, payment card or contact. `fields` holds what may be shown (a card's last 4 digits, never
  * its number); `secret` is the sealed JSON of the rest (sealed.ts): password, number, cvc, notes.
+ * `shared`: the whole organization (people and their bots) may use it; only its owner sees its secrets.
  */
 export const vaultItem = pgTable(
   "vault_item",
@@ -1049,11 +1022,25 @@ export const vaultItem = pgTable(
     website: text("website"),
     fields: jsonb("fields").$type<Record<string, string>>().notNull(),
     secret: text("secret").notNull(),
+    shared: boolean("shared").default(false).notNull(),
     createdBy: text("created_by").references(() => user.id, { onDelete: "set null" }),
     ...timestamps,
   },
   (t) => [index("vault_item_vault_idx").on(t.vaultId)],
 );
+
+/**
+ * Who owns a technical secret, a variable of the Hermes .env files (vault.ts): its creator alone sees
+ * its value and changes it. `shared`: the organization's other admins see it exists and give it to
+ * their bots, never its value. A variable without a row (written before owners existed, or by Hermes)
+ * goes to the admin who installed the instance.
+ */
+export const technicalSecret = pgTable("technical_secret", {
+  key: text("key").primaryKey(),
+  ownerId: text("owner_id").references(() => user.id, { onDelete: "set null" }),
+  shared: boolean("shared").default(false).notNull(),
+  ...timestamps,
+});
 
 /**
  * A bot asking for a login, answered by the person who started its turn. `use`: the password of a login

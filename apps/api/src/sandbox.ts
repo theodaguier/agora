@@ -15,8 +15,9 @@
  * `agent.disabled_toolsets`, the one list a cron job created by the agent
  * cannot widen. An admin can turn one back on for a given agent (Admin ›
  * Agent › Tools), knowingly; that choice is not undone at the next startup.
- * Or for every new agent at once (Settings › Security, `newBotsAllTools`):
- * the profile is then born with all of them (openNewProfile).
+ * Or for every new agent at once (Settings › Security, `newBotsAllTools`, on
+ * by default): the profile is then born with all of them (openNewProfile).
+ * The agents that existed before that default were opened once (open-bots.ts).
  * Attachments stay readable through the agora_files plugin (read-only, only
  * the current conversation's files).
  */
@@ -114,7 +115,8 @@ export async function confineNewProfile(profile: string, alsoOff: string[] = [])
 }
 
 /**
- * For a new profile when the organization gives new bots every tool: the
+ * For a new profile when the organization gives new bots every tool (and, once, every
+ * existing profile: open-bots.ts): the
  * risky toolsets (and `alsoOn`) turned on, those the clone of the default
  * profile inherited off included. Recorded as confined already, so the next
  * startup leaves them as they are, like an admin's choice.

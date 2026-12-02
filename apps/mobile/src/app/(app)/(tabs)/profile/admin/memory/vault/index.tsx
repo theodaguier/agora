@@ -34,6 +34,7 @@ const t = defineMessages({
     developer: "Developer",
     more: "More",
     hint: "Touch and hold a credential to delete it.",
+    shared: "shared",
   },
   fr: {
     title: "Coffre",
@@ -50,6 +51,7 @@ const t = defineMessages({
     developer: "Développeur",
     more: "Plus",
     hint: "Maintiens le doigt sur un credential pour le supprimer.",
+    shared: "partagé",
   },
 });
 
@@ -112,20 +114,25 @@ function Vault() {
               key={s.key}
               actions={[
                 { label: t.edit, icon: "pencil", onPress: () => router.push(secretHref(s.key)) },
-                {
-                  label: c.delete,
-                  icon: "trash",
-                  destructive: true,
-                  onPress: async () => {
-                    if (await confirmAction({ title: t.removeTitle(s.key), description: t.removeText, action: c.delete })) remove.mutate(s.key);
-                  },
-                },
+                // A colleague's shared secret is theirs to delete.
+                ...(s.mine
+                  ? [
+                      {
+                        label: c.delete,
+                        icon: "trash" as const,
+                        destructive: true,
+                        onPress: async () => {
+                          if (await confirmAction({ title: t.removeTitle(s.key), description: t.removeText, action: c.delete })) remove.mutate(s.key);
+                        },
+                      },
+                    ]
+                  : []),
               ]}
  >
               <PressableRow onPress={() => router.push(secretHref(s.key))}>
                 <ListGroup.ItemContent>
                   <ListGroup.ItemTitle numberOfLines={1}>{s.key}</ListGroup.ItemTitle>
-                  <ListGroup.ItemDescription numberOfLines={1}>{[s.preview, summary(s)].filter(Boolean).join(", ")}</ListGroup.ItemDescription>
+                  <ListGroup.ItemDescription numberOfLines={1}>{[s.mine ? s.preview : s.owner?.name, s.mine && s.shared && t.shared, summary(s)].filter(Boolean).join(", ")}</ListGroup.ItemDescription>
                 </ListGroup.ItemContent>
                 <ListGroup.ItemSuffix />
               </PressableRow>

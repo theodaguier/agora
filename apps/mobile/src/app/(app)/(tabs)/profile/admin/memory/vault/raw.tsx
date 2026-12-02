@@ -18,7 +18,7 @@ import { withTap } from "@/lib/haptics";
 const t = defineMessages({
   en: {
     developer: "Developer",
-    devHelp: "The instance's credentials as a .env file, values in clear. New names go to every agent, a line you delete is removed everywhere.",
+    devHelp: "Your credentials as a .env file, values in clear. New names go to every agent, a line you delete is removed everywhere. Colleagues' credentials aren't here.",
     devLabel: "Instance .env",
     reset: "Reset",
     more: "More",
@@ -29,7 +29,7 @@ const t = defineMessages({
   },
   fr: {
     developer: "Développeur",
-    devHelp: "Les credentials de l'instance au format .env, valeurs en clair. Un nouveau nom va à tous les agents, une ligne supprimée est retirée partout.",
+    devHelp: "Tes credentials au format .env, valeurs en clair. Un nouveau nom va à tous les agents, une ligne supprimée est retirée partout. Ceux de tes collègues n'y sont pas.",
     devLabel: ".env de l'instance",
     reset: "Réinitialiser",
     more: "Plus",
