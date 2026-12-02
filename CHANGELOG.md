@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.98.0 — 2026-12-02
+
+### Features
+- **browser**: a browser for every bot — windows in the thread, « C'est fait », the agent's computer, the vault on Claude Code and Codex (#218)
+
 ## v0.97.1 — 2026-12-02
 
 ### Fixes
