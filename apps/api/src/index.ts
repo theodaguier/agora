@@ -14,6 +14,7 @@ import { conversations, resumeQueues } from "./routes/conversations";
 import { codeSessions, internalCode, mySessions } from "./routes/code-sessions";
 import { github, internalGithub } from "./routes/github";
 import { internalMcp } from "./mcp-gateway";
+import { internalBrowser } from "./engine-browser";
 import { digest } from "./routes/digest";
 import { events } from "./routes/events";
 import { hermesAdmin } from "./routes/hermes-admin";
@@ -78,8 +79,8 @@ const smallBodies = bodyLimit({ maxSize: BODY_LIMIT, onError: (c) => c.json({ er
 
 const app = new Hono()
   .basePath("/api")
-  // A webhook's address is its secret, the iMessage bridge's too: they stay out of the logs.
-  .use(logger((line, ...rest) => console.log(line.replace(/\/api\/(hooks|imessage)\/\S+/, "/api/$1/…"), ...rest)))
+  // A webhook's address is its secret, the iMessage bridge's and an engine's browser too: they stay out of the logs.
+  .use(logger((line, ...rest) => console.log(line.replace(/\/api\/(hooks|imessage|internal\/browser)\/\S+/, "/api/$1/…"), ...rest)))
   .use(localeMiddleware)
   .use((c, next) => (c.req.method === "POST" && UPLOAD.test(c.req.path) ? next() : smallBodies(c, next)))
   .get("/health", (c) => c.json({ ok: true, version: version.app }))
@@ -144,7 +145,9 @@ const app = new Hono()
   // The agora_ssh Hermes plugin only (127.0.0.1, its own token).
   .route("/internal/ssh", internalSsh)
   // The engines' MCP connectors (127.0.0.1, a token per run).
-  .route("/internal/mcp", internalMcp);
+  .route("/internal/mcp", internalMcp)
+  // Their browser (127.0.0.1, a token per run).
+  .route("/internal/browser", internalBrowser);
 
 export type AppType = typeof app;
 

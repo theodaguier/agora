@@ -374,6 +374,7 @@ export async function screenInput(conversationId: string, input: ScreenInput) {
   }
   const control = screen?.control;
   if (!control) return false;
+  keepBrowser(conversationId);
   await control(input);
   return true;
 }
@@ -390,11 +391,12 @@ export async function screenEnv(conversationId: string, name: string): Promise<R
   return { AGORA_SCREEN: join(dir, `agora-${conversationId}-${name}`) };
 }
 
-/* ---------- waking the screen up ---------- */
+/* ---------- the conversation's own browser ---------- */
 
-/** A woken browser nobody uses closes after this. */
-const WAKE_MS = 30 * 60_000;
-const waking = new Map<string, Promise<boolean>>();
+/** The conversation's browser closes after this long unused (no bot turn, no member driving it). */
+const IDLE_MS = 30 * 60_000;
+const starting = new Map<string, Promise<string | null>>();
+const idle = new Map<string, ReturnType<typeof setTimeout>>();
 
 /** The agora-browser launcher: installed in the API image, else the repository's own (local development). */
 const launcher = async () => {
@@ -404,33 +406,60 @@ const launcher = async () => {
   return null;
 };
 
+/** Its profile (agora-browser: `$TMPDIR/<basename of AGORA_SCREEN>-browser`) names it: it stops with it, whatever its pid. */
+const browserProfile = (prefix: string) => `${process.env.TMPDIR ?? "/tmp"}/${prefix.split("/").at(-1)}-browser`.replace(/\/\//g, "/");
+
+/** (Re)starts the countdown to closing the conversation's browser. */
+function armIdle(conversationId: string, prefix: string) {
+  clearTimeout(idle.get(conversationId));
+  const profile = browserProfile(prefix);
+  const timer = setTimeout(() => {
+    idle.delete(conversationId);
+    void Bun.spawn(["pkill", "-f", profile]).exited.catch(() => {});
+  }, IDLE_MS);
+  timer.unref?.();
+  idle.set(conversationId, timer);
+}
+
+/** Pushes back the moment the conversation's browser closes, if this API started it. */
+export function keepBrowser(conversationId: string) {
+  const dir = screenDir();
+  if (dir && idle.has(conversationId)) armIdle(conversationId, join(dir, `agora-${conversationId}-screen`));
+}
+
 /**
- * The asleep screen clicked: a blank Chromium of the conversation's own, out of any bot's turn, shown on its
- * screen until someone (a bot, a session, an admin taking control) uses it. True once it runs; false when this
- * machine has no Chromium. It closes on its own after a while.
+ * The conversation's own Chromium, out of any bot's turn: its DevTools endpoint (http://127.0.0.1:<port>),
+ * started when needed, null when this machine has no Chromium. It shows on the conversation's screen
+ * (agora-browser records itself there), keeps its pages and cookies between turns, and closes once
+ * nobody has used it for IDLE_MS. What a member wakes from the asleep screen, and the browser the bots
+ * on engines other than Hermes drive (engine-browser.ts).
  */
-export async function wakeScreen(conversationId: string): Promise<boolean> {
-  if (await findBrowser(conversationId)) return true;
-  let pending = waking.get(conversationId);
+export async function conversationBrowser(conversationId: string): Promise<string | null> {
+  let pending = starting.get(conversationId);
   if (!pending) {
     pending = (async () => {
       const bin = await launcher();
-      const screen = await screenEnv(conversationId, "wake");
-      if (!bin || !screen.AGORA_SCREEN) return false;
+      const screen = await screenEnv(conversationId, "screen");
+      if (!bin || !screen.AGORA_SCREEN) return null;
       const proc = Bun.spawn(["sh", bin], {
         env: { ...process.env, ...screen, ...(env.CHROMIUM_PATH && { CHROMIUM_PATH: env.CHROMIUM_PATH }) },
-        stdout: "ignore",
+        stdout: "pipe",
         stderr: "ignore",
       });
-      if ((await proc.exited) !== 0) return false;
-      // Its profile names it: the browser stops with it, whatever its pid.
-      const profile = `${process.env.TMPDIR ?? "/tmp"}/${screen.AGORA_SCREEN.split("/").at(-1)}-browser`.replace(/\/\//g, "/");
-      setTimeout(() => void Bun.spawn(["pkill", "-f", profile]).exited.catch(() => {}), WAKE_MS).unref?.();
-      return true;
-    })().finally(() => waking.delete(conversationId));
-    waking.set(conversationId, pending);
+      const [code, out] = await Promise.all([proc.exited, new Response(proc.stdout).text()]);
+      const endpoint = out.trim();
+      if (code !== 0 || !LOCAL_CDP.test(endpoint)) return null;
+      armIdle(conversationId, screen.AGORA_SCREEN);
+      return endpoint;
+    })().finally(() => starting.delete(conversationId));
+    starting.set(conversationId, pending);
   }
   return pending;
+}
+
+/** The asleep screen clicked: the conversation's browser, unless one of its bots or sessions already shows one. True once it runs. */
+export async function wakeScreen(conversationId: string): Promise<boolean> {
+  return !!(await findBrowser(conversationId)) || !!(await conversationBrowser(conversationId));
 }
 
 /* ---------- plugin in every profile ---------- */

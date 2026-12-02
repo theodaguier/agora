@@ -653,6 +653,15 @@ export function ConversationView({ conversationId, focus }: { conversationId: st
       if (wide && !panel && !codeSession && !previewKey) setPreviewKey(`${turn.turnId}:0`);
     }
   }, [turns, user.id, wide, panel, codeSession, previewKey]);
+  // The bot takes its browser: its screen comes up beside the thread, as in Grok Bot, in place of its details but of nothing else.
+  const watched = useRef(new Set<string>());
+  useEffect(() => {
+    for (const turn of turns) {
+      if (watched.current.has(turn.turnId) || !turn.tools.some((x) => x.name.startsWith("browser_"))) continue;
+      watched.current.add(turn.turnId);
+      if (wide && (!panel || panel === "info") && !codeSession && !previewKey) setPanel("screen");
+    }
+  }, [turns, wide, panel, codeSession, previewKey]);
   const [dismissed, setDismissed] = useState<string | null>(null);
   const [replyTo, setReplyTo] = useState<ReplyTo | null>(null);
   const [forwarding, setForwarding] = useState<Message | null>(null);
