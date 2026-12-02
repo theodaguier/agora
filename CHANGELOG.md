@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.90.0 — 2026-12-02
+
+### Features
+- **claude-code**: Auto model, GLM picks Haiku, Sonnet or Opus per message (#206)
+
 ## v0.89.2 — 2026-12-02
 
 ### Fixes
