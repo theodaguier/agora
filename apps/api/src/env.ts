@@ -59,6 +59,15 @@ export const env = z
     POSTHOG_HOST: z.string().url().default("https://eu.posthog.com"),
     POSTHOG_PROJECT_ID: z.string().default(""),
     POSTHOG_LOG_ALERTS_TRIGGER: z.string().default(""),
+    /**
+     * iMessage (imessage.ts): the BlueBubbles Server on the Mac that has Messages signed in (reached over
+     * Tailscale), its password, the secret in the address it calls back, and the address people write to
+     * (shown in Settings). All four set = on.
+     */
+    IMESSAGE_BRIDGE_URL: z.string().url().or(z.literal("")).default(""),
+    IMESSAGE_BRIDGE_PASSWORD: z.string().default(""),
+    IMESSAGE_WEBHOOK_SECRET: z.string().min(24).or(z.literal("")).default(""),
+    IMESSAGE_ADDRESS: z.string().default(""),
     /** Local model runtimes on the host (Settings › Models). */
     OLLAMA_URL: z.string().url().default("http://127.0.0.1:11434"),
     LMSTUDIO_URL: z.string().url().default("http://127.0.0.1:1234"),

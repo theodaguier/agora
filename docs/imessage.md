@@ -1,0 +1,44 @@
+# iMessage
+
+Colleagues write to their assistant from Messages on their iPhone, and its replies come back in the same thread. Agora does all the work (`apps/api/src/imessage.ts`). A Mac that stays on only relays messages: it has Messages signed in to the organization's Apple ID and runs [BlueBubbles Server](https://bluebubbles.app).
+
+```
+iPhone ──iMessage──▶ Mac (Messages + BlueBubbles Server)
+                        │  POST https://<domain>/api/imessage/<IMESSAGE_WEBHOOK_SECRET>
+                        ▼
+                      Agora API ── direct chat « iMessage » with the person's assistant ── bot turn
+                        │  POST <IMESSAGE_BRIDGE_URL>/api/v1/message/text (over Tailscale)
+                        ▼
+                      Mac ──iMessage──▶ iPhone
+```
+
+## How it behaves
+
+- **Linking.** Under Settings › Mobile app › iMessage, a person gets a 6-character code that expires after 15 minutes. They send it to `IMESSAGE_ADDRESS` (the QR code opens Messages with the code already typed in). Whichever address sends the code is linked to that account. Agora keeps only a hash of the code.
+- **Conversation.** Each person's messages go to their own direct chat with their assistant (the first bot they can use, as in the simple interface). That chat is titled « iMessage » in the app. Every bot message posted there goes back to their phone, and the app's push notification is skipped for it.
+- **Replies are plain text.** Markdown is removed. When a reply also has things only the app can show (choices, files, code sessions, cards…), or is longer than 4000 characters, it ends with a link to the conversation.
+- **Commands.** `/new` starts a fresh conversation.
+- **Inbound files.** Photos and files up to 50 MB become attachments of the message.
+- **Limits.** Only one-to-one chats are handled: group chats are ignored. Each person can start up to 30 turns per hour. An address that isn't linked can try 5 codes per hour, and gets told how to link at most once a day.
+- **Unlinking** (Settings) stops both directions. The chat stays in the app.
+
+## Setting up the Mac
+
+1. Sign in to Messages with the organization's Apple ID. Make sure **no other device** is signed in to that Apple ID's Messages: any such device would see every colleague's conversation with the bot.
+2. System Settings: log in automatically, never sleep (`sudo pmset -a sleep 0 disksleep 0`), restart after a power failure.
+3. Install BlueBubbles Server and give it Full Disk Access and Accessibility. Leave the Private API **off**: it needs SIP disabled, and Agora sends through AppleScript. Set a strong server password (`IMESSAGE_BRIDGE_PASSWORD`).
+4. Install Tailscale on the Mac and on the VPS. Take the Mac's Tailscale address and BlueBubbles' port: `IMESSAGE_BRIDGE_URL=http://100.x.y.z:1234`. Don't use BlueBubbles' own public proxies (ngrok, Cloudflare): the server shouldn't be reachable from the internet.
+5. In BlueBubbles › API & Webhooks, add a webhook for **New Messages** to `https://<domain>/api/imessage/<IMESSAGE_WEBHOOK_SECRET>`.
+
+## Setting up Agora
+
+In `infra/.env`, then `docker compose up -d api`:
+
+```
+IMESSAGE_BRIDGE_URL=http://100.x.y.z:1234
+IMESSAGE_BRIDGE_PASSWORD=…
+IMESSAGE_WEBHOOK_SECRET=…        # openssl rand -hex 32 (at least 24 characters)
+IMESSAGE_ADDRESS=contact@example.com
+```
+
+The API container has to reach the Mac's Tailscale address. From the host, check with `docker compose exec api wget -qO- "$IMESSAGE_BRIDGE_URL/api/v1/ping?password=…"`. The iMessage card only shows in Settings once all four variables are set.

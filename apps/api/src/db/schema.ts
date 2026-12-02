@@ -1155,3 +1155,23 @@ export const sshLog = pgTable(
   },
   (t) => [index("ssh_log_host_idx").on(t.hostId, t.at)],
 );
+
+/**
+ * iMessage (imessage.ts): a person's iMessage address, linked by sending the code Settings shows to the
+ * organization's address. One address per person and per address one person. `codeHash`: the pending
+ * code while not linked yet; `chatGuid`: the bridge's chat the replies go back to; `conversationId`:
+ * the direct chat with their assistant (`agentId`) that iMessage writes into.
+ */
+export const imessageLink = pgTable("imessage_link", {
+  userId: text("user_id")
+    .primaryKey()
+    .references(() => user.id, { onDelete: "cascade" }),
+  handle: text("handle").unique(),
+  codeHash: text("code_hash").unique(),
+  codeExpiresAt: timestamp("code_expires_at"),
+  chatGuid: text("chat_guid"),
+  agentId: text("agent_id").references(() => agent.id, { onDelete: "set null" }),
+  conversationId: text("conversation_id").references(() => conversation.id, { onDelete: "set null" }),
+  linkedAt: timestamp("linked_at"),
+  ...timestamps,
+});

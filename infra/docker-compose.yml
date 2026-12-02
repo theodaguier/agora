@@ -87,6 +87,11 @@ services:
       POSTHOG_HOST: ${POSTHOG_HOST:-https://eu.posthog.com}
       POSTHOG_PROJECT_ID: ${POSTHOG_PROJECT_ID:-}
       POSTHOG_LOG_ALERTS_TRIGGER: ${POSTHOG_LOG_ALERTS_TRIGGER:-}
+      # iMessage through a Mac running BlueBubbles Server (docs/imessage.md); empty: off.
+      IMESSAGE_BRIDGE_URL: ${IMESSAGE_BRIDGE_URL:-}
+      IMESSAGE_BRIDGE_PASSWORD: ${IMESSAGE_BRIDGE_PASSWORD:-}
+      IMESSAGE_WEBHOOK_SECRET: ${IMESSAGE_WEBHOOK_SECRET:-}
+      IMESSAGE_ADDRESS: ${IMESSAGE_ADDRESS:-}
       AGORA_SETUP_TOKEN: ${AGORA_SETUP_TOKEN:-}
       MAIL_FROM: ${MAIL_FROM:-Agora <no-reply@example.com>}
       # Owner of the Claude Code and Codex subscriptions signed in from Settings › Models;
