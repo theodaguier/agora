@@ -231,6 +231,18 @@ export const SquashIcon = createIcon("squash", {
   line: <path d="M12 20v1.5M8.5 3s2.6 3 3.5 3 3.5-3 3.5-3M8.5 8s2.6 3 3.5 3 3.5-3 3.5-3" />,
 });
 
+/** A pull request: the branch's commits proposed to the target, GitHub's mark. */
+export const PullRequestIcon = createIcon("pull-request", {
+  fill: (
+    <>
+      <circle cx="6" cy="5" r="2.75" />
+      <circle cx="6" cy="19" r="2.75" />
+      <circle cx="18" cy="19" r="2.75" />
+    </>
+  ),
+  line: <path d="M6 7.75v8.5M18 16.25V9a3 3 0 0 0-3-3h-4M13 3.5 10.5 6 13 8.5" />,
+});
+
 /** Rebase: the branch's commits replayed on top of the target. */
 export const RebaseIcon = createIcon("rebase", {
   fill: (

@@ -4,6 +4,8 @@
  * owner can talk to, approve or stop (apps/api/src/code-sessions.ts).
  */
 
+import { connectorName } from "./model-names";
+
 /**
  * running: working; waiting: an action is waiting for approval, or its question to its bot for an answer; idle: it answered, and waits for the
  * next instruction; done: its pull request is merged, the task is over (never stored: an idle session
@@ -570,4 +572,108 @@ export function pullRequestLinks(text: string): { repo: string; number: number }
     out.push({ repo, number });
   }
   return out;
+}
+
+/**
+ * What a tool call counts as in a session's work, told in plain language (« 6 lectures, 4 commandes »):
+ * reads, commands, files changed, Figma's changes, images and captures, another connector's actions.
+ * Null: bookkeeping (its tasks, a tool search, its questions), not counted; subagents have their own block.
+ */
+export type CodeWorkKind = "read" | "command" | "edit" | "figmaEdit" | "figmaUpload" | "figmaCapture" | "mcp";
+
+const READ_TOOLS = new Set(["Read", "Grep", "Glob", "BashOutput", "WebFetch", "WebSearch"]);
+const EDIT_TOOLS = new Set(["Edit", "MultiEdit", "Write", "NotebookEdit"]);
+
+export function codeWorkKind(tool: string): { kind: CodeWorkKind; server?: string } | null {
+  if (READ_TOOLS.has(tool)) return { kind: "read" };
+  if (tool === "Bash") return { kind: "command" };
+  if (EDIT_TOOLS.has(tool)) return { kind: "edit" };
+  const m = /^mcp__(.+?)__(.+)$/.exec(tool);
+  // Agora's own (its question to its bot, its issue): said elsewhere in the session.
+  if (!m || /^agora$/i.test(m[1]!)) return null;
+  if (/figma/i.test(m[1]!)) {
+    if (m[2] === "use_figma") return { kind: "figmaEdit" };
+    if (m[2] === "upload_assets") return { kind: "figmaUpload" };
+    if (m[2] === "get_screenshot") return { kind: "figmaCapture" };
+    return { kind: "mcp", server: "Figma" };
+  }
+  return { kind: "mcp", server: connectorName(m[1]!) };
+}
+
+/** A tool call's input, when it is JSON (the connectors' calls): null when absent, cut or not JSON. */
+export function codeToolInput(step: { input?: string }): Record<string, unknown> | null {
+  if (!step.input) return null;
+  try {
+    const value: unknown = JSON.parse(step.input);
+    return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The images a Figma upload sends: its list of assets when its input says, else one. */
+export function figmaUploadCount(step: { input?: string }): number {
+  const input = codeToolInput(step);
+  const list = input && Object.values(input).find((v) => Array.isArray(v));
+  return Array.isArray(list) && list.length ? list.length : 1;
+}
+
+export type CodeWorkCounts = {
+  read: number;
+  command: number;
+  /** Distinct files changed. */
+  edit: number;
+  figmaEdit: number;
+  figmaUpload: number;
+  figmaCapture: number;
+  /** Other connectors' actions, by connector name. */
+  mcp: Record<string, number>;
+};
+
+/** The work of these steps (their tool calls), counted by kind. */
+export function codeWorkCounts(steps: CodeStep[]): CodeWorkCounts {
+  const counts: CodeWorkCounts = { read: 0, command: 0, edit: 0, figmaEdit: 0, figmaUpload: 0, figmaCapture: 0, mcp: {} };
+  const files = new Set<string>();
+  for (const step of steps) {
+    if (step.kind !== "tool") continue;
+    const work = codeWorkKind(step.name);
+    if (!work) continue;
+    if (work.kind === "edit") files.add(step.title);
+    else if (work.kind === "mcp") counts.mcp[work.server!] = (counts.mcp[work.server!] ?? 0) + 1;
+    else if (work.kind === "figmaUpload") counts.figmaUpload += figmaUploadCount(step);
+    else counts[work.kind] += 1;
+  }
+  counts.edit = files.size;
+  return counts;
+}
+
+type WorkLabels = {
+  reads: (n: number) => string;
+  commands: (n: number) => string;
+  files: (n: number) => string;
+  figmaEdits: (n: number) => string;
+  figmaUploads: (n: number) => string;
+  figmaCaptures: (n: number) => string;
+  actionsOf: (n: number, server: string) => string;
+};
+
+/**
+ * The work in one line, the largest first: « 6 lectures, 4 commandes ». `figmaTogether`: Figma's
+ * changes, images and captures as « N actions Figma » (a whole session's total). Empty: nothing counted.
+ */
+export function codeWorkSummary(c: CodeWorkCounts, t: WorkLabels, figmaTogether = false): string {
+  const mcp = { ...c.mcp };
+  const parts: [number, string][] = [
+    [c.read, t.reads(c.read)],
+    [c.command, t.commands(c.command)],
+    [c.edit, t.files(c.edit)],
+  ];
+  if (figmaTogether) mcp.Figma = (mcp.Figma ?? 0) + c.figmaEdit + c.figmaUpload + c.figmaCapture;
+  else parts.push([c.figmaEdit, t.figmaEdits(c.figmaEdit)], [c.figmaUpload, t.figmaUploads(c.figmaUpload)], [c.figmaCapture, t.figmaCaptures(c.figmaCapture)]);
+  for (const [server, n] of Object.entries(mcp)) parts.push([n, t.actionsOf(n, server)]);
+  return parts
+    .filter(([n]) => n > 0)
+    .sort((a, b) => b[0] - a[0])
+    .map(([, label]) => label)
+    .join(", ");
 }
