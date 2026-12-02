@@ -166,7 +166,11 @@ export async function projectPrompt(conv: ConversationRow): Promise<string> {
 /* ---------- what the bots write ---------- */
 
 export const discussionTitleSchema = z.object({ title: z.string().trim().min(1).max(80) });
-export const projectContextSchema = z.object({ context: z.string().max(MAX_PROJECT_CONTEXT), summary: z.string().trim().max(120).optional() });
+/** A summary past 120 characters is cut, not the whole context lost. */
+export const projectContextSchema = z.object({
+  context: z.string().max(MAX_PROJECT_CONTEXT),
+  summary: z.string().trim().transform((s) => s.slice(0, 120)).optional().catch(undefined),
+});
 
 export type DiscussionTitleBlock = z.infer<typeof discussionTitleSchema>;
 export type ProjectContextBlock = z.infer<typeof projectContextSchema>;

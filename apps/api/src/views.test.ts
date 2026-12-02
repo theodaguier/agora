@@ -42,6 +42,13 @@ describe("view blocks", () => {
     expect(parseReply(block({ type: "files", kind: "draft", draft: {} })).views).toBeUndefined();
     expect(parseReply(block({ type: "mail", kind: "draft", draft: { to: [], subject: "x", body: "y" } })).views).toBeUndefined();
   });
+  test("recipients written as a string are read as a list", () => {
+    const reply = `${block({ type: "mail", kind: "draft", source: "gmail", draft: { to: "theo@icloud.com", cc: "a@b.fr; c@d.fr", subject: "Bienvenue", body: "Bonjour" } })}\n\nJe t'envoie ça ?`;
+    const parsed = parseReply(reply);
+    expect(parsed.text).toBe("Je t'envoie ça ?");
+    expect(parsed.views?.[0]).toMatchObject({ draft: { to: ["theo@icloud.com"], cc: ["a@b.fr", "c@d.fr"] } });
+    expect(parseReply(block({ type: "mail", kind: "draft", draft: { to: " , ", subject: "x", body: "y" } })).views).toBeUndefined();
+  });
   test("a draft sent as a JSON string is accepted", () => {
     const draft = JSON.stringify({ channel: "#a", text: "b" });
     expect(parseReply(block({ type: "chat", kind: "draft", draft })).views?.[0]).toMatchObject({ draft: { channel: "#a", text: "b" } });
