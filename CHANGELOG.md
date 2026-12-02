@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.89.2 — 2026-12-02
+
+### Fixes
+- **imessage**: /new keeps the conversation's model (#205)
+
 ## v0.89.1 — 2026-12-02
 
 ### Fixes
