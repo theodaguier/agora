@@ -117,3 +117,11 @@ export const envValue = (name: string, value: string) => (isUrlEnvName(name) && 
 /** `envValue` over a whole set of connector values. */
 export const envValues = (values: Record<string, string>): Record<string, string> =>
   Object.fromEntries(Object.entries(values).map(([k, v]) => [k, envValue(k, v)]));
+
+/**
+ * Hermes's OAuth error when the provider won't register the app on its own: no dynamic
+ * registration, or one limited to pre-approved clients (Dropbox: "only allows pre-approved
+ * OAuth clients — it rejected client registration (403)"). The admin then brings their own client.
+ */
+export const needsOwnOAuthClient = (message: string | null | undefined) =>
+  !!message && /manually-registered|pre-approved|(dynamic|client) registration|registration_not_supported|invalid_client_metadata|\bregister\b/i.test(message);

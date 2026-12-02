@@ -288,7 +288,7 @@ function tabLink(path: string, desktop: boolean) {
  * places — the inbox (unread in a blue pill), every discussion, the code sessions (what runs, with
  * its mark) and the agents; then the projects, each with its emoji and the mark of a session at work
  * in it; then the bots that spoke last, each opening its thread. At the bottom, the coding
- * subscriptions (share used, details on hover), memory, artifacts and your account.
+ * subscriptions (share used, details on hover), memory, artifacts, the marketplace and your account.
  */
 function DesktopSidebar() {
   const { conversationId } = useParams({ strict: false }) as { conversationId?: string };
@@ -346,11 +346,6 @@ function DesktopSidebar() {
                 <DropdownMenuItem onClick={() => openSettings("usage")}>
                   <ChartIcon /> {t.usageNav}
                 </DropdownMenuItem>
-                {isAdmin && (
-                  <DropdownMenuItem onClick={() => setMarket(true)}>
-                    <PlugIcon /> {t.marketplace}
-                  </DropdownMenuItem>
-                )}
               </DropdownMenuGroup>
             </DropdownMenuContent>
           </DropdownMenu>
@@ -453,6 +448,14 @@ function DesktopSidebar() {
               <span>{t.artifactsNav}</span>
             </SidebarMenuButton>
           </SidebarMenuItem>
+          {isAdmin && (
+            <SidebarMenuItem>
+              <SidebarMenuButton className={navRow} onClick={() => setMarket(true)}>
+                <PlugIcon />
+                <span>{t.marketplace}</span>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+          )}
           <SidebarMenuItem className="pt-2">
             <UserMenu user={user} />
           </SidebarMenuItem>

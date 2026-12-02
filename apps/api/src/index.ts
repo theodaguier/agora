@@ -24,6 +24,7 @@ import { invitations } from "./routes/invitations";
 import { me } from "./routes/me";
 import { mobile } from "./routes/mobile";
 import { mcpOAuthCallback, mcpRequests } from "./routes/mcp-requests";
+import { oauthRelay } from "./oauth-relay";
 import { agentWebhooks, publicHooks } from "./routes/webhooks";
 import { imessageBridge, imessageMe } from "./routes/imessage";
 import { presence } from "./routes/presence";
@@ -119,6 +120,7 @@ const app = new Hono()
   .route("/skill-requests", skillRequests)
   .route("/tasks", tasks)
   .route("/mcp-oauth/callback", mcpOAuthCallback)
+  .route("/oauth-relay", oauthRelay)
   .route("/hooks", publicHooks)
   .route("/imessage", imessageBridge)
   .route("/agents/:agentId/webhooks", agentWebhooks)

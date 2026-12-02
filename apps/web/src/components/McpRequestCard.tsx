@@ -15,7 +15,7 @@ import { OAuthClientFields } from "@/components/marketplace/OAuthClientFields";
 import { needsOwnClient, oauthClientOf } from "@/lib/oauth-client";
 import { useState, type FormEvent } from "react";
 import { connectors, integrations } from "@agora/core/i18n";
-import type { StatusTone } from "@agora/core";
+import { needsOwnOAuthClient, type StatusTone } from "@agora/core";
 import { BlockCard, BlockFooter, BlockHeader, MetaList, MetaRow, StatusLine } from "@/components/views/block";
 import { common } from "@agora/core/i18n";
 
@@ -213,7 +213,7 @@ export function McpRequestCard({ id }: { id: string }) {
                   redirectUri={req.redirectUri}
                   value={client}
                   onChange={setClient}
-                  required={needsOwnClient(authorize.error) || /manually-registered|registration/i.test(req.error ?? "")}
+                  required={needsOwnClient(authorize.error) || needsOwnOAuthClient(req.error)}
                   disabled={busy}
                 />
               )}

@@ -22,14 +22,17 @@ const messages = defineMessages({
 /**
  * OAuth sign-in of an app-declared MCP connector (`/mcp-requests/:id`): opens the
  * provider in a new tab and waits for Hermes to receive the tokens.
- * `before` runs once the tab is open (the declaration in Hermes, for instance).
+ * `before` runs once the tab is open (the declaration in Hermes, for instance). `id` may be
+ * resolved there too, for a connector the marketplace only declares on this click.
  */
 export function useMcpOAuth() {
   const [status, setStatus] = useState<string | null>(null);
-  const authorize = async (id: string, before?: () => Promise<unknown>) => {
+  const authorize = async (request: string | (() => Promise<string>), before?: () => Promise<unknown>) => {
     // Open the window right away: otherwise the browser blocks it after the wait.
     const tab = window.open("about:blank", "_blank");
+    let id = typeof request === "string" ? request : "";
     try {
+      if (typeof request !== "string") id = await request();
       await before?.();
       const flow = await api<{ flow_id: string; authorization_url: string | null; error: string | null }>(`/mcp-requests/${id}/oauth`, { method: "POST" });
       if (!flow.authorization_url) throw new Error(flow.error ?? tr(messages).noAuthUrl);

@@ -142,6 +142,34 @@ export async function searchRegistry(q: string): Promise<RegistryServer[]> {
     .sort((a, b) => rank(a) - rank(b));
 }
 
+/**
+ * Whether a remote server signs in through OAuth. The registry doesn't say (Pennylane's entry
+ * declares no header): an MCP server that needs it answers an anonymous initialize with a 401.
+ */
+export async function remoteNeedsOAuth(url: string) {
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "agora", version: "1" } },
+    }),
+    redirect: "manual",
+    signal: AbortSignal.timeout(10_000),
+  }).catch(() => null);
+  await res?.body?.cancel().catch(() => {});
+  return res?.status === 401;
+}
+
+/** OAuth sign-in a registry entry needs, checked on the server itself. */
+export async function registryNeedsOAuth(id: string) {
+  const { server } = await get<{ server: Server }>(`/servers/${encodeURIComponent(id)}/versions/latest`);
+  const p = plan(server);
+  return p?.kind === "remote" && !p.bearer && (await remoteNeedsOAuth(p.url));
+}
+
 /** Body for the Hermes dashboard's POST /api/mcp/servers, rebuilt from the registry. */
 export async function registryInstallBody(id: string, values: { env: Record<string, string>; bearer_token?: string; oauth?: boolean }) {
   const { server } = await get<{ server: Server }>(`/servers/${encodeURIComponent(id)}/versions/latest`);
@@ -151,7 +179,8 @@ export async function registryInstallBody(id: string, values: { env: Record<stri
   if (p.kind === "remote") {
     if (p.bearer && !values.bearer_token) throw new Error(tr(messages).accessTokenRequired);
     if (p.bearer) return { name, url: p.url, auth: "header", bearer_token: values.bearer_token };
-    return { name, url: p.url, ...(values.oauth ? { auth: "oauth" } : {}) };
+    // Without a sign-in, a server answering 401 would only fail: declared with OAuth anyway.
+    return { name, url: p.url, ...((values.oauth || (await remoteNeedsOAuth(p.url))) && { auth: "oauth" }) };
   }
   const missing = p.env.filter((e) => e.required && !values.env[e.name]);
   if (missing.length) throw new Error(tr(messages).requiredVariables(missing.map((e) => e.name).join(", ")));
