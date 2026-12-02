@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.89.1 — 2026-12-02
+
+### Fixes
+- **imessage**: tell the phone when a turn fails
+
 ## v0.89.0 — 2026-12-02
 
 ### Features
