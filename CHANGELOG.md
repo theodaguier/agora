@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.100.1 — 2026-12-02
+
+### Fixes
+- **agents**: agent settings act in place, as the Users page (#223)
+
 ## v0.100.0 — 2026-12-02
 
 ### Features
