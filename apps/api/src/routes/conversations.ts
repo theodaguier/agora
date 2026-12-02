@@ -130,16 +130,27 @@ function modelTarget(conv: LoadedConversation, agentId: string | undefined) {
 
 type Pickable = Awaited<ReturnType<typeof pickable>>;
 
-/** What the employee may pick for a bot: its Hermes models, and Claude Code's and Codex's for their subscription owner. */
+/** Hermes's part of the picker while Hermes doesn't answer: nothing of its own to offer. */
+const NO_HERMES_MODELS: Awaited<ReturnType<typeof allowedModelOptions>> = { provider: "", defaultModel: "", models: [], others: [], defaultAllowed: false };
+
+/**
+ * What the employee may pick for a bot: its Hermes models, and Claude Code's and Codex's for their
+ * subscription owner. Hermes down (restarting after a connector was added, say): the subscription
+ * engines are still offered, they don't go through it; with neither, the error is thrown.
+ */
 async function pickable(profile: string, me: { id: string; email: string }) {
-  const [options, ccModels, cxModels] = await Promise.all([
-    allowedModelOptions(profile, me.id),
+  const [hermes, ccModels, cxModels] = await Promise.all([
+    allowedModelOptions(profile, me.id).catch((err: unknown) => (err instanceof Error ? err : new Error(String(err)))),
     // Claude Code or Codex unavailable (binary missing, not logged in): the section is simply not offered.
     canUseClaudeCode(me) ? allowedClaudeCodeModels(me.id).catch((err) => (console.error("claude code: models", err), [])) : [],
     canUseCodex(me) ? allowedCodexModels(me.id).catch((err) => (console.error("codex: models", err), [])) : [],
   ]);
+  const hermesDown = hermes instanceof Error;
+  if (hermesDown && !ccModels.length && !cxModels.length) throw hermes;
+  if (hermesDown) console.error("models: Hermes unavailable, subscription engines only", hermes.message);
   return {
-    options,
+    options: hermesDown ? NO_HERMES_MODELS : hermes,
+    hermesDown,
     // « Auto » first: GLM picks Haiku, Sonnet or Opus for each message (claude-code-router.ts).
     claudeCode: ccModels.length ? { provider: CLAUDE_CODE_PROVIDER, label: CLAUDE_CODE_LABEL, models: [AUTO_MODEL_INFO, ...ccModels] } : null,
     codex: cxModels.length ? { provider: CODEX_PROVIDER, label: CODEX_LABEL, models: cxModels } : null,
@@ -1285,7 +1296,7 @@ export const conversations = new Hono<AppEnv>()
       console.error("models: Hermes unavailable", err instanceof Error ? err.message : err);
       return null;
     });
-    // Hermes restarting or down: the picker hides until it answers again.
+    // Hermes restarting or down, and no subscription engine to offer: the picker hides until it answers again.
     if (!offer) return c.json({ error: "hermes_unavailable" }, 503);
     const { options, claudeCode, codex } = offer;
     // Nothing chosen here: the default model an admin set for the person shows as the choice (bot-runner runs it).
@@ -1296,7 +1307,9 @@ export const conversations = new Hono<AppEnv>()
     if (selectedProvider === CLAUDE_CODE_PROVIDER && selected) selected = resolveClaudeCodeModel(selected);
     // Choice has since been blocked or withdrawn: the thread falls back to an allowed model on the next message.
     // (Claude Code or Codex list unavailable: its choice is kept, the bot-runner decides at the next turn.)
-    const listed = (selectedProvider !== CLAUDE_CODE_PROVIDER || claudeCode) && (selectedProvider !== CODEX_PROVIDER || codex);
+    // (Hermes down: a Hermes choice is kept the same way.)
+    const engineChoice = selectedProvider === CLAUDE_CODE_PROVIDER || selectedProvider === CODEX_PROVIDER;
+    const listed = (selectedProvider !== CLAUDE_CODE_PROVIDER || claudeCode) && (selectedProvider !== CODEX_PROVIDER || codex) && (engineChoice || !offer.hermesDown);
     if (selected && listed && !modelInfo(offer, chosen)) [selectedProvider, selected] = [null, null];
     // With a personal default, the bot's own default is not offered: picking "default" would not reach it.
     const defaultAllowed = options.defaultAllowed && !(chosen && !bot.link.model);
