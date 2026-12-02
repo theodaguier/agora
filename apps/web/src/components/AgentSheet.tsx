@@ -8,6 +8,7 @@ import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTi
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { adminAgentsQuery } from "@/lib/queries";
+import { useAgentMark } from "@/lib/agent-marks";
 import { defineMessages, useT } from "@/i18n";
 import { common } from "@agora/core/i18n";
 
@@ -20,6 +21,8 @@ const messages = defineMessages({
     unavailable: "Settings unavailable",
     unavailableText: "The bot's settings can't be reached for now. Try again in a moment.",
     gone: "This bot no longer exists.",
+    masterLine: "Default agent: it answers when nobody picked an agent",
+    proactiveLine: "Proactive: a trigger wakes it without anybody writing to it",
   },
   fr: {
     editAgent: (name: string) => `Modifier ${name}`,
@@ -29,6 +32,8 @@ const messages = defineMessages({
     unavailable: "Réglages indisponibles",
     unavailableText: "Les réglages du bot sont injoignables pour le moment. Réessaie dans un instant.",
     gone: "Ce bot n'existe plus.",
+    masterLine: "Agent par défaut : il répond quand personne n'a choisi d'agent",
+    proactiveLine: "Proactif : un déclencheur le réveille sans qu'on lui écrive",
   },
 });
 
@@ -36,6 +41,7 @@ const messages = defineMessages({
 export function AgentSheet({ agentId, open, onOpenChange }: { agentId: string; open: boolean; onOpenChange: (open: boolean) => void }) {
   const { data: agents, error, refetch } = useQuery({ ...adminAgentsQuery, enabled: open });
   const agent = agents?.find((a) => a.id === agentId);
+  const mark = useAgentMark(agent?.id);
   const t = useT(messages);
   const c = useT(common);
 
@@ -47,15 +53,15 @@ export function AgentSheet({ agentId, open, onOpenChange }: { agentId: string; o
           <div className="min-w-0">
             <SheetTitle className="truncate">{agent ? t.editAgent(agent.name) : t.editBot}</SheetTitle>
             <SheetDescription className="truncate">
-              {agent ? t.hermesProfile(agent.hermesProfile) : t.botSettings}
+              {agent ? (mark === "master" ? t.masterLine : mark === "proactive" ? t.proactiveLine : t.hermesProfile(agent.hermesProfile)) : t.botSettings}
             </SheetDescription>
           </div>
         </SheetHeader>
         <ScrollArea className="min-h-0 flex-1">
-          <div className="px-4 pb-4">
+          <div className="flex flex-col gap-8 px-4 pb-6">
             <RestartProvider>
               {agent ? (
-                <AgentEditor key={agent.id} agent={agent} initialTab="Profil" />
+                <AgentEditor key={agent.id} agent={agent} embedded />
               ) : error ? (
                 <Empty>
                   <EmptyHeader>
