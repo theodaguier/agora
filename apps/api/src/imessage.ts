@@ -27,7 +27,7 @@ import { assistantOf } from "./inbox";
 import { postMessage, userAuthor } from "./messages";
 import { userLocale } from "./org";
 
-const { conversation, conversationAgent, conversationMember, imessageLink, user } = schema;
+const { conversation, conversationAgent, conversationMember, imessageLink, setting, user } = schema;
 
 const messages = defineMessages({
   en: {
@@ -107,9 +107,22 @@ const bridgeUrl = (path: string) => {
   return url;
 };
 
+/**
+ * A call to the bridge. Its password travels in the address, which a failed fetch puts in its error:
+ * the error is replaced by one that only says what failed, so that nothing logs the password.
+ */
+async function bridgeFetch(path: string, init: RequestInit & { signal: AbortSignal }) {
+  try {
+    return await fetch(bridgeUrl(path), init);
+  } catch (err) {
+    const reason = err instanceof Error ? ((err as { code?: string }).code ?? err.name) : "error";
+    throw new Error(`imessage: bridge unreachable (${reason})`);
+  }
+}
+
 /** Sends a text into a chat the bridge already knows (the one the person wrote from). */
 export async function sendImessage(chatGuid: string, text: string) {
-  const res = await fetch(bridgeUrl("api/v1/message/text"), {
+  const res = await bridgeFetch("api/v1/message/text", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     // AppleScript: works without the bridge's Private API, which needs SIP off on the Mac.
@@ -120,29 +133,31 @@ export async function sendImessage(chatGuid: string, text: string) {
 }
 
 async function downloadAttachment(guid: string) {
-  const res = await fetch(bridgeUrl(`api/v1/attachment/${encodeURIComponent(guid)}/download`), { signal: AbortSignal.timeout(120_000) });
+  const res = await bridgeFetch(`api/v1/attachment/${encodeURIComponent(guid)}/download`, { signal: AbortSignal.timeout(120_000) });
   if (!res.ok) throw new Error(`imessage: bridge answered ${res.status} to an attachment`);
   return res.blob();
 }
 
-/** What a BlueBubbles « new-message » webhook carries, as far as Agora reads it. */
-const bridgeEvent = z.object({
-  type: z.string(),
-  data: z
-    .object({
-      guid: z.string(),
-      text: z.string().nullish(),
-      isFromMe: z.boolean().nullish(),
-      handle: z.object({ address: z.string() }).nullish(),
-      chats: z.array(z.object({ guid: z.string() })).nullish(),
-      // A tapback or an edit points to the message it changes: not something to answer.
-      associatedMessageGuid: z.string().nullish(),
-      attachments: z
-        .array(z.object({ guid: z.string(), mimeType: z.string().nullish(), transferName: z.string().nullish(), totalBytes: z.number().nullish() }))
-        .nullish(),
-    })
-    .passthrough(),
-});
+/** A message as the bridge describes it (webhook and query alike), as far as Agora reads it. */
+const bridgeMessage = z
+  .object({
+    guid: z.string(),
+    /** Milliseconds since 1970. */
+    dateCreated: z.number().nullish(),
+    text: z.string().nullish(),
+    isFromMe: z.boolean().nullish(),
+    handle: z.object({ address: z.string() }).nullish(),
+    chats: z.array(z.object({ guid: z.string() })).nullish(),
+    // A tapback or an edit points to the message it changes: not something to answer.
+    associatedMessageGuid: z.string().nullish(),
+    attachments: z
+      .array(z.object({ guid: z.string(), mimeType: z.string().nullish(), transferName: z.string().nullish(), totalBytes: z.number().nullish() }))
+      .nullish(),
+  })
+  .passthrough();
+
+/** What a BlueBubbles « new-message » webhook carries. */
+const bridgeEvent = z.object({ type: z.string(), data: bridgeMessage });
 
 /** Message guids already handled: the bridge may call twice for one message. */
 const seen = new Set<string>();
@@ -169,10 +184,61 @@ const toldUnknown = new Map<string, number>();
 export function receiveBridgeEvent(body: unknown) {
   const parsed = bridgeEvent.safeParse(body);
   if (!parsed.success || parsed.data.type !== "new-message") return;
-  void handleMessage(parsed.data.data).catch((err) => console.error("imessage: inbound", err));
+  void handleMessage(parsed.data.data).catch((err) => console.error("imessage: inbound", err instanceof Error ? err.message : err));
 }
 
-type Incoming = z.infer<typeof bridgeEvent>["data"];
+/** How often the bridge is asked for new messages. */
+const POLL_MS = 5_000;
+/** Date of the last message read from the bridge (`setting` row). */
+const CURSOR_KEY = "imessage-cursor";
+
+const saveCursor = (at: number) =>
+  db
+    .insert(setting)
+    .values({ key: CURSOR_KEY, value: String(at) })
+    .onConflictDoUpdate({ target: setting.key, set: { value: String(at) } });
+
+/**
+ * The webhook comes from the bridge's listener on Messages' database, which on a Mac nobody uses
+ * fires late or not at all although the message is there. So Agora also asks the bridge, every few
+ * seconds, for what arrived since the last message it read; one the webhook already brought is
+ * skipped (`seen`). The cursor is kept in the database: a restart neither misses nor replays, and
+ * the first run starts from now.
+ */
+export function startImessagePolling() {
+  if (!imessageEnabled()) return;
+  let busy = false;
+  setInterval(() => {
+    if (busy) return;
+    busy = true;
+    pollBridge()
+      .catch((err) => console.error("imessage: poll", err instanceof Error ? err.message : err))
+      .finally(() => (busy = false));
+  }, POLL_MS);
+}
+
+async function pollBridge() {
+  const [row] = await db.select({ value: setting.value }).from(setting).where(eq(setting.key, CURSOR_KEY));
+  const start = row ? Number(row.value) : Date.now();
+  if (!row) await saveCursor(start);
+  const res = await bridgeFetch("api/v1/message/query", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ limit: 100, sort: "ASC", after: start, with: ["chat", "handle", "attachment"] }),
+    signal: AbortSignal.timeout(20_000),
+  });
+  if (!res.ok) throw new Error(`imessage: bridge answered ${res.status} to a query`);
+  const list = z.array(bridgeMessage).safeParse(((await res.json()) as { data?: unknown }).data);
+  if (!list.success) throw new Error("imessage: unexpected query answer");
+  let last = start;
+  for (const m of list.data) {
+    last = Math.max(last, m.dateCreated ?? last);
+    await handleMessage(m).catch((err) => console.error("imessage: inbound", err instanceof Error ? err.message : err));
+  }
+  if (last > start) await saveCursor(last);
+}
+
+type Incoming = z.infer<typeof bridgeMessage>;
 
 async function handleMessage(m: Incoming) {
   // What this Mac sends (the replies) comes back as events too.
