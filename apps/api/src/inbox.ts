@@ -78,7 +78,7 @@ async function relayToChat(rows: NewNotification[], actor: Actor) {
 }
 
 /** The bot that speaks for someone in the simple interface: the first one they can use. */
-async function assistantOf(userId: string) {
+export async function assistantOf(userId: string) {
   const [row] = await db
     .select({ agent })
     .from(agentAccess)

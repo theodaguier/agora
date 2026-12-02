@@ -44,6 +44,7 @@ import { Machines } from "@/components/admin/Machines";
 import { Safe } from "@/components/safe/Safe";
 import { Appearance } from "@/components/Appearance";
 import { MobileApp } from "@/components/MobileApp";
+import { IMessageLink } from "@/components/IMessageLink";
 import { TwoFactor } from "@/components/TwoFactor";
 import { AvailabilityEditor } from "@/components/AvailabilityEditor";
 import { WikiMemory } from "@/components/admin/WikiMemory";
@@ -438,6 +439,7 @@ function SettingsContent({ tab }: { tab: SettingsTab }) {
         <>
           <SectionHeader title={t.tabs.mobile} />
           <MobileApp />
+          <IMessageLink />
         </>
       );
       break;

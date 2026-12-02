@@ -1,0 +1,315 @@
+/**
+ * iMessage: colleagues talk to their assistant from Messages, without opening the app.
+ *
+ * A Mac kept on, with Messages signed in to the organization's Apple ID, runs BlueBubbles Server (the
+ * bridge). It calls `/api/imessage/<IMESSAGE_WEBHOOK_SECRET>` with each message it receives, and Agora
+ * sends the replies through its REST API (reached over Tailscale). Nothing else runs on the Mac: who
+ * someone is, which bot answers and what is said back are all decided here.
+ *
+ * Someone links their address by sending the code Settings › Mobile app shows them to IMESSAGE_ADDRESS:
+ * whoever sends it owns that address, and only the account that asked for the code can see it. From then
+ * on their messages go to a direct chat of its own with their assistant (the first bot they can use, as
+ * in the simple interface), titled « iMessage » in the app, and every reply posted there goes back to
+ * their phone as plain text. One to one only: group chats on the bridge are ignored.
+ */
+import { timingSafeEqual } from "node:crypto";
+import { and, eq, gt, isNotNull, isNull, or } from "drizzle-orm";
+import { z } from "zod";
+import { MAX_FILE, storeAttachment } from "./attachments";
+import { enqueueTurn } from "./bot-runner";
+import { accessibleAgentIds } from "./conversations";
+import { db, schema } from "./db";
+import { env } from "./env";
+import { newChain } from "./group";
+import { defineMessages, orgLocale, tr, type Locale } from "./i18n";
+import { imessageReply, newLinkCode, normalizeHandle, readLinkCode } from "./imessage-text";
+import { assistantOf } from "./inbox";
+import { postMessage, userAuthor } from "./messages";
+import { userLocale } from "./org";
+
+const { conversation, conversationAgent, conversationMember, imessageLink, user } = schema;
+
+const messages = defineMessages({
+  en: {
+    linked: (bot: string) => `You're connected: write here and ${bot} answers.`,
+    unknown: (address: string) => `This number isn't linked to an account yet. In the app, open Settings › Mobile app › iMessage and send the code shown to ${address}.`,
+    badCode: "This code is unknown or has expired. Ask for a new one in Settings › Mobile app › iMessage.",
+    noBot: "You don't have access to any bot yet: ask an admin.",
+    tooMany: "That's a lot of messages at once: wait a few minutes before the next one.",
+    newChat: "New conversation: what can I do for you?",
+    more: "More in the app:",
+    chatTitle: "iMessage",
+  },
+  fr: {
+    linked: (bot: string) => `C'est connecté : écris ici et ${bot} te répond.`,
+    unknown: (address: string) => `Ce numéro n'est lié à aucun compte. Dans l'app, ouvre Paramètres › App mobile › iMessage et envoie le code affiché à ${address}.`,
+    badCode: "Ce code est inconnu ou a expiré. Demandes-en un nouveau dans Paramètres › App mobile › iMessage.",
+    noBot: "Tu n'as encore accès à aucun bot : demande à un admin.",
+    tooMany: "Beaucoup de messages d'un coup : attends quelques minutes avant le suivant.",
+    newChat: "Nouvelle conversation : qu'est-ce que je peux faire pour toi ?",
+    more: "La suite dans l'app :",
+    chatTitle: "iMessage",
+  },
+});
+
+/** Long enough to unlock a phone and send it, short enough that a code seen on a screen is soon useless. */
+const CODE_TTL_MS = 15 * 60_000;
+/** Turns one person can start from iMessage per hour: a loop between two automated senders stops there. */
+const MAX_TURNS_PER_HOUR = 30;
+/** Codes an unlinked address may try per hour: a code can't be guessed by sending many. */
+const MAX_CODE_TRIES_PER_HOUR = 5;
+/** An unknown address is told how to link at most this often. */
+const UNKNOWN_REPLY_MS = 24 * 3_600_000;
+/** Attachments larger than this stay on the phone: the bridge sends them whole, in memory. */
+const MAX_INBOUND_FILE = Math.min(MAX_FILE, 50 * 1024 * 1024);
+
+export const imessageEnabled = () => !!(env.IMESSAGE_BRIDGE_URL && env.IMESSAGE_BRIDGE_PASSWORD && env.IMESSAGE_WEBHOOK_SECRET && env.IMESSAGE_ADDRESS);
+
+/** The bridge's call carries the secret in its path: compared in constant time. */
+export function bridgeSecretMatches(secret: string) {
+  if (!imessageEnabled()) return false;
+  const a = Buffer.from(secret);
+  const b = Buffer.from(env.IMESSAGE_WEBHOOK_SECRET);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+const hash = (code: string) => new Bun.CryptoHasher("sha256").update(code).digest("hex");
+
+/* ---------- Settings: link, state, unlink ---------- */
+
+/** What Settings shows: off, linked (to which address), or not yet. */
+export async function imessageState(userId: string) {
+  if (!imessageEnabled()) return { available: false as const };
+  const [row] = await db.select({ handle: imessageLink.handle, linkedAt: imessageLink.linkedAt }).from(imessageLink).where(eq(imessageLink.userId, userId));
+  const linked = row?.handle && row.linkedAt ? { handle: row.handle, linkedAt: row.linkedAt.toISOString() } : null;
+  return { available: true as const, address: env.IMESSAGE_ADDRESS, linked };
+}
+
+/** A new code to send from the phone; the previous one stops working. Only its hash is kept. */
+export async function newImessageCode(userId: string) {
+  const code = newLinkCode();
+  const expiresAt = new Date(Date.now() + CODE_TTL_MS);
+  await db
+    .insert(imessageLink)
+    .values({ userId, codeHash: hash(code), codeExpiresAt: expiresAt })
+    .onConflictDoUpdate({ target: imessageLink.userId, set: { codeHash: hash(code), codeExpiresAt: expiresAt } });
+  return { code, address: env.IMESSAGE_ADDRESS, expiresAt: expiresAt.toISOString() };
+}
+
+/** Unlinked: the phone's messages are no longer read, nothing more goes to it. The chat stays in the app. */
+export const unlinkImessage = (userId: string) => db.delete(imessageLink).where(eq(imessageLink.userId, userId));
+
+/* ---------- The bridge (BlueBubbles Server) ---------- */
+
+const bridgeUrl = (path: string) => {
+  const url = new URL(path, env.IMESSAGE_BRIDGE_URL.replace(/\/?$/, "/"));
+  url.searchParams.set("password", env.IMESSAGE_BRIDGE_PASSWORD);
+  return url;
+};
+
+/** Sends a text into a chat the bridge already knows (the one the person wrote from). */
+export async function sendImessage(chatGuid: string, text: string) {
+  const res = await fetch(bridgeUrl("api/v1/message/text"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    // AppleScript: works without the bridge's Private API, which needs SIP off on the Mac.
+    body: JSON.stringify({ chatGuid, tempGuid: crypto.randomUUID(), message: text, method: "apple-script" }),
+    signal: AbortSignal.timeout(30_000),
+  });
+  if (!res.ok) throw new Error(`imessage: bridge answered ${res.status} to a send`);
+}
+
+async function downloadAttachment(guid: string) {
+  const res = await fetch(bridgeUrl(`api/v1/attachment/${encodeURIComponent(guid)}/download`), { signal: AbortSignal.timeout(120_000) });
+  if (!res.ok) throw new Error(`imessage: bridge answered ${res.status} to an attachment`);
+  return res.blob();
+}
+
+/** What a BlueBubbles « new-message » webhook carries, as far as Agora reads it. */
+const bridgeEvent = z.object({
+  type: z.string(),
+  data: z
+    .object({
+      guid: z.string(),
+      text: z.string().nullish(),
+      isFromMe: z.boolean().nullish(),
+      handle: z.object({ address: z.string() }).nullish(),
+      chats: z.array(z.object({ guid: z.string() })).nullish(),
+      // A tapback or an edit points to the message it changes: not something to answer.
+      associatedMessageGuid: z.string().nullish(),
+      attachments: z
+        .array(z.object({ guid: z.string(), mimeType: z.string().nullish(), transferName: z.string().nullish(), totalBytes: z.number().nullish() }))
+        .nullish(),
+    })
+    .passthrough(),
+});
+
+/** Message guids already handled: the bridge may call twice for one message. */
+const seen = new Set<string>();
+const remember = (guid: string) => {
+  if (seen.has(guid)) return false;
+  seen.add(guid);
+  if (seen.size > 1000) seen.delete(seen.values().next().value!);
+  return true;
+};
+
+/** Times per key over the last hour (code tries per address, turns per person). */
+const windows = new Map<string, number[]>();
+function take(key: string, max: number) {
+  const now = Date.now();
+  const times = (windows.get(key) ?? []).filter((t) => now - t < 3_600_000);
+  windows.set(key, times);
+  if (times.length >= max) return false;
+  times.push(now);
+  return true;
+}
+const toldUnknown = new Map<string, number>();
+
+/** One call from the bridge. Answered at once; the work goes on after. */
+export function receiveBridgeEvent(body: unknown) {
+  const parsed = bridgeEvent.safeParse(body);
+  if (!parsed.success || parsed.data.type !== "new-message") return;
+  void handleMessage(parsed.data.data).catch((err) => console.error("imessage: inbound", err));
+}
+
+type Incoming = z.infer<typeof bridgeEvent>["data"];
+
+async function handleMessage(m: Incoming) {
+  // What this Mac sends (the replies) comes back as events too.
+  if (m.isFromMe || m.associatedMessageGuid || !m.handle?.address) return;
+  const chatGuid = m.chats?.[0]?.guid;
+  // « iMessage;+;chat… » is a group chat: one to one only.
+  if (!chatGuid || chatGuid.includes(";+;")) return;
+  if (!remember(m.guid)) return;
+  const handle = normalizeHandle(m.handle.address);
+  const text = (m.text ?? "").replace(/￼/g, "").trim();
+
+  const [link] = await db
+    .select({ link: imessageLink, user })
+    .from(imessageLink)
+    .innerJoin(user, eq(user.id, imessageLink.userId))
+    .where(and(eq(imessageLink.handle, handle), isNotNull(imessageLink.linkedAt)));
+  if (!link) return linkOrExplain(handle, chatGuid, text);
+  if (link.user.banned) return;
+  const locale = await userLocale(link.user.locale);
+  const t = tr(messages, locale);
+  if (link.link.chatGuid !== chatGuid) await db.update(imessageLink).set({ chatGuid }).where(eq(imessageLink.userId, link.user.id));
+  if (!take(`turn:${link.user.id}`, MAX_TURNS_PER_HOUR)) return sendImessage(chatGuid, t.tooMany);
+
+  const fresh = text.toLowerCase() === "/new";
+  const target = await chatOf(link.user.id, fresh ? null : link.link, t.chatTitle);
+  if (!target) return sendImessage(chatGuid, t.noBot);
+  if (fresh) return sendImessage(chatGuid, t.newChat);
+
+  const files = [];
+  for (const a of m.attachments ?? []) {
+    if ((a.totalBytes ?? 0) > MAX_INBOUND_FILE) continue;
+    try {
+      const blob = await downloadAttachment(a.guid);
+      if (blob.size > MAX_INBOUND_FILE) continue;
+      const mime = a.mimeType || blob.type || "application/octet-stream";
+      const row = await storeAttachment(target.conversationId, target.bot.hermesProfile, a.transferName || "piece-jointe", mime, blob);
+      files.push({ id: row.id, name: row.name, mime: row.mime, size: row.size });
+    } catch (err) {
+      console.error("imessage: attachment", err);
+    }
+  }
+  if (!text && !files.length) return;
+
+  const msg = await postMessage(
+    {
+      id: crypto.randomUUID(),
+      conversationId: target.conversationId,
+      kind: "user",
+      authorUserId: link.user.id,
+      text,
+      data: { via: "imessage", ...(files.length && { attachments: files }) },
+    },
+    userAuthor(link.user),
+  );
+  // Written from the phone: nothing unread in the app.
+  await db
+    .update(conversationMember)
+    .set({ lastReadAt: new Date() })
+    .where(and(eq(conversationMember.conversationId, target.conversationId), eq(conversationMember.userId, link.user.id)));
+  enqueueTurn({ conversationId: target.conversationId, agentId: target.bot.id, triggerId: msg.id, requestedBy: link.user.id, chain: newChain() });
+}
+
+/** An address not linked yet: a code links it, anything else gets told how (once a day). */
+async function linkOrExplain(handle: string, chatGuid: string, text: string) {
+  const code = readLinkCode(text);
+  const t = tr(messages, await orgLocale());
+  if (!code) {
+    const last = toldUnknown.get(handle) ?? 0;
+    if (Date.now() - last < UNKNOWN_REPLY_MS) return;
+    toldUnknown.set(handle, Date.now());
+    return sendImessage(chatGuid, t.unknown(env.IMESSAGE_ADDRESS));
+  }
+  if (!take(`code:${handle}`, MAX_CODE_TRIES_PER_HOUR)) return;
+  const [pending] = await db
+    .select({ link: imessageLink, user })
+    .from(imessageLink)
+    .innerJoin(user, eq(user.id, imessageLink.userId))
+    .where(and(eq(imessageLink.codeHash, hash(code)), gt(imessageLink.codeExpiresAt, new Date())));
+  if (!pending || pending.user.banned) return sendImessage(chatGuid, t.badCode);
+  const tu = tr(messages, await userLocale(pending.user.locale));
+  await db.transaction(async (tx) => {
+    // The address moves to whoever proves it last (a phone handed over to a colleague).
+    await tx.update(imessageLink).set({ handle: null, linkedAt: null, chatGuid: null }).where(eq(imessageLink.handle, handle));
+    await tx
+      .update(imessageLink)
+      .set({ handle, chatGuid, linkedAt: new Date(), codeHash: null, codeExpiresAt: null })
+      .where(eq(imessageLink.userId, pending.user.id));
+  });
+  const target = await chatOf(pending.user.id, pending.link, tu.chatTitle);
+  await sendImessage(chatGuid, target ? tu.linked(target.bot.name) : tu.noBot);
+}
+
+type LinkRow = typeof imessageLink.$inferSelect;
+
+/**
+ * The chat iMessage writes into: the one already used while its bot is still theirs, otherwise a new
+ * one with their assistant (`previous` null: always a new one, « /new »). Null: no bot to talk to.
+ */
+async function chatOf(userId: string, previous: LinkRow | null, title: string) {
+  const keep =
+    previous?.conversationId && previous.agentId && (await accessibleAgentIds(userId)).has(previous.agentId)
+      ? await db.select({ agent: schema.agent }).from(schema.agent).where(eq(schema.agent.id, previous.agentId))
+      : [];
+  if (keep[0] && previous?.conversationId) return { conversationId: previous.conversationId, bot: keep[0].agent };
+  const bot = await assistantOf(userId);
+  if (!bot) return null;
+  const conversationId = crypto.randomUUID();
+  await db.transaction(async (tx) => {
+    await tx.insert(conversation).values({ id: conversationId, kind: "direct", title, createdBy: userId });
+    await tx.insert(conversationMember).values({ conversationId, userId });
+    await tx.insert(conversationAgent).values({ conversationId, agentId: bot.id, addedBy: userId });
+    await tx.update(imessageLink).set({ conversationId, agentId: bot.id }).where(eq(imessageLink.userId, userId));
+  });
+  return { conversationId, bot };
+}
+
+/* ---------- Replies ---------- */
+
+type Posted = { id: string; conversationId: string; kind: string; text: string; authorAgentId?: string | null; data?: unknown };
+
+/**
+ * A bot's message in a chat linked to iMessage goes to the phone too (messages.ts calls this for every
+ * message posted). True when it was sent: the app's own notification is then left out.
+ */
+export async function relayToImessage(m: Posted) {
+  if (m.kind !== "bot" || !m.authorAgentId || !imessageEnabled()) return false;
+  const [row] = await db
+    .select({ chatGuid: imessageLink.chatGuid, locale: user.locale })
+    .from(imessageLink)
+    .innerJoin(user, eq(user.id, imessageLink.userId))
+    .where(and(eq(imessageLink.conversationId, m.conversationId), isNotNull(imessageLink.linkedAt), or(isNull(user.banned), eq(user.banned, false))));
+  if (!row?.chatGuid) return false;
+  const locale: Locale = await userLocale(row.locale);
+  const link = `${env.WEB_ORIGIN.replace(/\/$/, "")}/c/${m.conversationId}`;
+  const text = imessageReply(m.text, m.data as Record<string, unknown> | null, link, tr(messages, locale).more);
+  if (!text) return false;
+  await sendImessage(row.chatGuid, text);
+  return true;
+}
+

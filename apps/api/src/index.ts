@@ -25,6 +25,7 @@ import { me } from "./routes/me";
 import { mobile } from "./routes/mobile";
 import { mcpOAuthCallback, mcpRequests } from "./routes/mcp-requests";
 import { agentWebhooks, publicHooks } from "./routes/webhooks";
+import { imessageBridge, imessageMe } from "./routes/imessage";
 import { presence } from "./routes/presence";
 import { availability } from "./routes/availability";
 import { skillRequests } from "./routes/skill-requests";
@@ -73,8 +74,8 @@ const smallBodies = bodyLimit({ maxSize: BODY_LIMIT, onError: (c) => c.json({ er
 
 const app = new Hono()
   .basePath("/api")
-  // A webhook's address is its secret: it stays out of the logs.
-  .use(logger((line, ...rest) => console.log(line.replace(/\/api\/hooks\/\S+/, "/api/hooks/…"), ...rest)))
+  // A webhook's address is its secret, the iMessage bridge's too: they stay out of the logs.
+  .use(logger((line, ...rest) => console.log(line.replace(/\/api\/(hooks|imessage)\/\S+/, "/api/$1/…"), ...rest)))
   .use(localeMiddleware)
   .use((c, next) => (c.req.method === "POST" && UPLOAD.test(c.req.path) ? next() : smallBodies(c, next)))
   .get("/health", (c) => c.json({ ok: true, version: version.app }))
@@ -106,6 +107,7 @@ const app = new Hono()
   .route("/inbox", inbox)
   .route("/integrations", integrations)
   .route("/invitations", invitations)
+  .route("/me/imessage", imessageMe)
   .route("/me", me)
   .route("/mobile", mobile)
   .route("/mcp-requests", mcpRequests)
@@ -115,6 +117,7 @@ const app = new Hono()
   .route("/tasks", tasks)
   .route("/mcp-oauth/callback", mcpOAuthCallback)
   .route("/hooks", publicHooks)
+  .route("/imessage", imessageBridge)
   .route("/agents/:agentId/webhooks", agentWebhooks)
   .route("/usage", usage)
   .route("/users", users)

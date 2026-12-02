@@ -6,6 +6,7 @@ import { publishToConversation, publishToUser } from "./events";
 import { orgLocale } from "./i18n";
 import { notifyMessage, quietly } from "./inbox";
 import { pushDirectMessage } from "./push";
+import { relayToImessage } from "./imessage";
 
 const { agent, attachment, message, notification, user } = schema;
 
@@ -122,7 +123,8 @@ export async function postMessage(values: typeof message.$inferInsert, author: A
   await db.update(schema.conversation).set({ updatedAt: new Date() }).where(eq(schema.conversation.id, row!.conversationId));
   await publishToConversation(row!.conversationId, { type: "message.created", conversationId: row!.conversationId, message: dto });
   await quietly(notifyMessage(row!));
-  void quietly(pushDirectMessage(row!));
+  // A reply that went to the person's phone by iMessage isn't notified a second time by the app.
+  void quietly(relayToImessage(row!).then((sent) => (sent ? undefined : pushDirectMessage(row!))));
   return dto;
 }
 
