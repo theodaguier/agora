@@ -63,6 +63,7 @@ import { localeMiddleware } from "./i18n";
 import { protectProcess } from "./harden";
 import { startRoutineDelivery } from "./routine-delivery";
 import { startImessagePolling } from "./imessage";
+import { warmTranscription } from "./transcribe";
 import { MAX_FILE } from "./attachments";
 
 protectProcess();
@@ -173,6 +174,7 @@ startPosthogAlertSync();
 startOffsiteWatch();
 startRoutineDelivery();
 startImessagePolling();
+warmTranscription();
 recoverTurns()
   .then(() => resumeQueues())
   .catch((err) => console.error("bot-runner: recovery", err));

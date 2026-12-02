@@ -68,6 +68,12 @@ export const env = z
     IMESSAGE_BRIDGE_PASSWORD: z.string().default(""),
     IMESSAGE_WEBHOOK_SECRET: z.string().min(24).or(z.literal("")).default(""),
     IMESSAGE_ADDRESS: z.string().default(""),
+    /**
+     * Voice messages to text (transcribe.ts): the Python with faster-whisper (set by the API image) and
+     * the Whisper model it runs. Empty = off: voice reaches the bot as a file.
+     */
+    WHISPER_PYTHON: z.string().default(""),
+    WHISPER_MODEL: z.string().default("small"),
     /** Local model runtimes on the host (Settings › Models). */
     OLLAMA_URL: z.string().url().default("http://127.0.0.1:11434"),
     LMSTUDIO_URL: z.string().url().default("http://127.0.0.1:1234"),
