@@ -1,13 +1,7 @@
-import { useQuery } from "@tanstack/react-query";
 import { toolLabel, type CodeSession, type CodeStep } from "@agora/core";
 import { codeSessions } from "@agora/core/i18n";
-import { AgentAvatar } from "@/components/AgentAvatar";
-import { STATE_TONE } from "@/components/CodeSessionMarks";
-import { ModelLogo } from "@/components/ProviderLogo";
 import { Shimmer } from "@/components/ai-elements/shimmer";
 import { defineMessages, useT } from "@/i18n";
-import { conversationsQuery } from "@/lib/queries";
-import { cn } from "@/lib/utils";
 
 /** What a tool does, as a verb in the present: « Lit.. project-tour.tsx ». */
 const messages = defineMessages({
@@ -65,32 +59,22 @@ function currentTool(steps: CodeStep[]): ToolStep | undefined {
 }
 
 /**
- * Figma « V3 · Sessions de code », the composer's top line: who works (the bot's orb, else the engine's
- * logo), then what it does now, its verb in the running colour and its target after it. Nothing while it rests.
+ * What the session does right now, one quiet line over the composer: the whole action, verb and
+ * target (« Exécute npm test », « Lit project-tour.tsx »), shimmering while it runs. No band, no logo,
+ * no colour: the stop button already says it is at work. Nothing while it rests.
  */
 export function SessionLiveLine({ session, steps }: { session: CodeSession; steps: CodeStep[] }) {
   const t = useT(messages);
   const tc = useT(codeSessions);
-  const { data: conversations = [] } = useQuery(conversationsQuery);
   if (session.status !== "running") return null;
-  const agent = session.agentId ? conversations.find((c) => c.id === session.conversationId)?.agents.find((a) => a.id === session.agentId) : undefined;
   const tool = currentTool(steps);
   const label = tool ? toolLabel(tool.name, tc.toolNames) : null;
   const verb = tool ? (t.verbs[tool.name] ?? label!.name) : null;
   const target = tool ? (tool.title && tool.title !== tool.name ? shortTitle(tool.title) : (label!.action ?? "")) : null;
+  const text = verb ? [verb, target].filter(Boolean).join(" ") : session.activity || t.working;
   return (
-    <div className="flex min-w-0 items-center gap-2.5 text-sm">
-      {agent ? <AgentAvatar agent={agent} className="size-5 shrink-0" /> : <ModelLogo provider={session.engine} className="size-4 shrink-0" />}
-      {verb ? (
-        <span className="flex min-w-0 items-center gap-1">
-          <span className={cn("shrink-0", STATE_TONE.running)}>{verb}..</span>
-          {target && <span className="min-w-0 truncate text-muted-foreground">{target}</span>}
-        </span>
-      ) : (
-        <Shimmer as="span" className="min-w-0 truncate">
-          {session.activity || t.working}
-        </Shimmer>
-      )}
-    </div>
+    <Shimmer as="p" className="min-w-0 truncate px-1 text-sm">
+      {text}
+    </Shimmer>
   );
 }

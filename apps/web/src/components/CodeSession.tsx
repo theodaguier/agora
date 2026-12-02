@@ -1451,13 +1451,11 @@ function CodeSessionView({
             )}
 
             <div className="mx-auto flex w-full max-w-2xl shrink-0 flex-col gap-3 px-4 pt-2 pb-4">
+              <SessionLiveLine session={session} steps={session.steps} />
               {owner ? (
-                <SessionComposer ref={composer} conversationId={conversationId} session={session} live={<SessionLiveLine session={session} steps={session.steps} />} />
+                <SessionComposer ref={composer} conversationId={conversationId} session={session} />
               ) : (
-                <>
-                  <SessionLiveLine session={session} steps={session.steps} />
-                  <p className="text-sm text-muted-foreground">{t.readOnly}</p>
-                </>
+                <p className="text-sm text-muted-foreground">{t.readOnly}</p>
               )}
             </div>
           </>
@@ -2690,7 +2688,7 @@ function slashQuery(text: string, caret: number) {
  * Same field as the conversation's: the instruction, the session's mode and model, send. "/" at its
  * start lists Claude Code's skills and slash commands, as in its terminal; Shift+Tab switches the mode.
  */
-function SessionComposer({ conversationId, session, live, ref }: { conversationId: string; session: CodeSession; live?: ReactNode; ref?: Ref<{ addFiles: (files: FileList) => void }> }) {
+function SessionComposer({ conversationId, session, ref }: { conversationId: string; session: CodeSession; ref?: Ref<{ addFiles: (files: FileList) => void }> }) {
   const t = useT(messages);
   const m = useT(menuMessages);
   const qc = useQueryClient();
@@ -2739,12 +2737,6 @@ function SessionComposer({ conversationId, session, live, ref }: { conversationI
       />
       {slash.menu}
       <ComposerBox>
-        {/* Figma « État de l'agent »: what it does now, on the field's top line (nothing while it rests). */}
-        {live && session.status === "running" && (
-          <InputGroupAddon align="block-start" className="border-b px-4 py-2.5">
-            {live}
-          </InputGroupAddon>
-        )}
         {files.files.length > 0 && (
           <InputGroupAddon align="block-start">
             <PendingFiles items={files.files} onRemove={files.remove} />
