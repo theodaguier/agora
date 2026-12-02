@@ -20,6 +20,7 @@ import { db, schema } from "../db";
 import { readAvatar } from "../profile";
 import { env } from "../env";
 import { forgetMembers, publishToConversation, publishToUser } from "../events";
+import { AUTO_MODEL_INFO } from "../claude-code-router";
 import { CLAUDE_CODE_LABEL, CLAUDE_CODE_PROVIDER, canUseClaudeCode, isClaudeCodeModel, resolveClaudeCodeModel } from "../claude-code";
 import { CODEX_LABEL, CODEX_PROVIDER, canUseCodex, isCodexModel } from "../codex";
 import { skills, type ModelInfo } from "../hermes";
@@ -139,7 +140,8 @@ async function pickable(profile: string, me: { id: string; email: string }) {
   ]);
   return {
     options,
-    claudeCode: ccModels.length ? { provider: CLAUDE_CODE_PROVIDER, label: CLAUDE_CODE_LABEL, models: ccModels } : null,
+    // « Auto » first: GLM picks Haiku, Sonnet or Opus for each message (claude-code-router.ts).
+    claudeCode: ccModels.length ? { provider: CLAUDE_CODE_PROVIDER, label: CLAUDE_CODE_LABEL, models: [AUTO_MODEL_INFO, ...ccModels] } : null,
     codex: cxModels.length ? { provider: CODEX_PROVIDER, label: CODEX_LABEL, models: cxModels } : null,
   };
 }
