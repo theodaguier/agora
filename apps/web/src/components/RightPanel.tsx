@@ -17,7 +17,7 @@ import { CardTitle } from "@/components/ui/card";
 import { Item, ItemActions, ItemContent, ItemDescription, ItemTitle } from "@/components/ui/item";
 import { ShortcutTooltip } from "@/components/Shortcuts";
 import { shortcuts } from "@/lib/shortcuts";
-import { AgentOrb } from "@/components/AgentOrb";
+import { AgentAvatar } from "@/components/AgentAvatar";
 import type { AgentSummary } from "@/lib/api";
 import { defineMessages, useT } from "@/i18n";
 import { dividerLabel } from "@/lib/dates";
@@ -102,7 +102,7 @@ export function RightPanel({
         {/* Who it is, centred, on its details only: its files and its computer need no introduction. */}
         {initialTab === "details" && (
           <div className="flex flex-col items-center gap-3 text-center">
-            <AgentOrb color={agent.avatar.color} className="size-24" />
+            <AgentAvatar agent={agent} className="size-24" lively />
             <h2 className="text-lg font-medium">{agent.name}</h2>
           </div>
         )}

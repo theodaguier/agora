@@ -44,7 +44,7 @@ export const accessMessages = defineMessages({
   },
 });
 
-export const agentSpec = (a: AdminAgent) => ({ avatar: { shape: a.avatarShape, color: a.avatarColor } });
+export const agentSpec = (a: AdminAgent) => ({ id: a.id, avatar: { shape: a.avatarShape, color: a.avatarColor } });
 
 /** Summary of one employee's agents; only agents that still exist count. */
 export function accessSummary(user: AdminUser, agents: AdminAgent[]) {

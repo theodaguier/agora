@@ -650,3 +650,143 @@
 [data-tone] * {
   color: inherit !important;
 }
+
+/*
+ * Agents' figures (components/AgentOrb.tsx, Figma « Agora v3 » sections « rendu et animations »,
+ * « orbes humanisées », « formes des agents »). Curves: --orb-out for answers to an event, a sine for
+ * breathing. Lists get blinks and the working halo only; idle motion, turning colours, gaze and press
+ * are for large (lively) figures.
+ */
+.agent-orb {
+  --orb-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --orb-sine: cubic-bezier(0.37, 0, 0.63, 1);
+}
+.agent-orb :is(.orb-figure, .orb-face, .orb-eyes, .orb-halo, .orb-read) {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.agent-orb .orb-eyes {
+  animation: orb-blink var(--blink-dur, 6s) var(--blink-delay, 0s) infinite;
+}
+.agent-orb .orb-eyes.is-double {
+  animation-name: orb-blink-double;
+}
+@keyframes orb-blink {
+  0%, 90%, 93%, 100% { transform: scaleY(1); }
+  91.2% { transform: scaleY(0.08); }
+}
+@keyframes orb-blink-double {
+  0%, 80%, 82.6%, 84%, 86.6%, 100% { transform: scaleY(1); }
+  81.2%, 85.2% { transform: scaleY(0.08); }
+}
+/* The face changes while the eyes are shut. */
+.agent-orb .orb-swap {
+  animation: orb-swap 190ms var(--orb-out);
+}
+@keyframes orb-swap {
+  0%, 100% { transform: scaleY(1); }
+  37% { transform: scaleY(0.08); }
+}
+.agent-orb .orb-look {
+  transform: translate(var(--gx, 0px), var(--gy, 0px));
+  transition: transform 380ms var(--orb-out);
+}
+/* Writing: the eyes read along a line. */
+.agent-orb .orb-read.is-reading {
+  animation: orb-read 2.4s var(--orb-out) infinite;
+}
+@keyframes orb-read {
+  0%, 19% { transform: translate(-3px, 2px); }
+  22%, 40% { transform: translate(0px, 2px); }
+  43%, 62% { transform: translate(3px, 2px); }
+  70%, 100% { transform: translate(-3px, 2.5px); }
+}
+.agent-orb .orb-halo {
+  animation: orb-halo 2.4s var(--orb-sine) infinite;
+}
+@keyframes orb-halo {
+  0%, 100% { opacity: 0.15; transform: scale(1.05); }
+  50% { opacity: 0.75; transform: scale(1.35); }
+}
+/* Working beats idling: the breath replaces the shape's idle motion. */
+.agent-orb .orb-figure.orb-breath {
+  animation: orb-breath 2.4s var(--orb-sine) infinite;
+}
+@keyframes orb-breath {
+  50% { transform: scale(1.04); }
+}
+.agent-orb .orb-spin {
+  transform-box: view-box;
+  transform-origin: 16px 16px;
+  animation: orb-spin 30s linear infinite;
+}
+@keyframes orb-spin {
+  to { transform: rotate(-360deg); }
+}
+/* Each shape idles its own way. */
+.agent-orb .orb-idle-bean { animation: orb-idle-bean 3.2s var(--orb-sine) infinite; }
+.agent-orb .orb-idle-pill { animation: orb-idle-pill 3.2s var(--orb-sine) infinite; }
+.agent-orb .orb-idle-triangle { animation: orb-idle-triangle 3.2s infinite; }
+.agent-orb .orb-idle-circle { animation: orb-idle-circle 3.2s var(--orb-sine) infinite; }
+.agent-orb .orb-idle-cloud { animation: orb-idle-cloud 3.2s var(--orb-sine) infinite; }
+.agent-orb .orb-idle-drop { animation: orb-idle-drop 3.2s var(--orb-out) infinite; }
+@keyframes orb-idle-bean { 50% { transform: scale(1.04, 1.03); } }
+@keyframes orb-idle-pill { 25% { transform: rotate(5deg); } 75% { transform: rotate(-5deg); } }
+@keyframes orb-idle-triangle {
+  0%, 25.6% { transform: none; animation-timing-function: var(--orb-out); }
+  28% { transform: scale(1.08, 0.92); animation-timing-function: var(--orb-out); }
+  35% { transform: translateY(-3.5px) scale(0.96, 1.05); animation-timing-function: cubic-bezier(0.55, 0, 1, 0.45); }
+  42% { transform: scale(1.08, 0.92); animation-timing-function: var(--orb-out); }
+  50% { transform: translateY(-1.2px); animation-timing-function: cubic-bezier(0.55, 0, 1, 0.45); }
+  55%, 100% { transform: none; }
+}
+@keyframes orb-idle-circle { 25% { transform: translate(-1.2px, -0.4px); } 75% { transform: translate(1.2px, -0.4px); } }
+@keyframes orb-idle-cloud { 50% { transform: translateY(-2.4px); } }
+@keyframes orb-idle-drop {
+  0%, 59%, 75%, 100% { transform: none; }
+  62% { transform: scale(1.06, 0.94); }
+  66% { transform: scale(0.96, 1.04); }
+  70% { transform: scale(1.02, 0.98); }
+}
+/* Pressing a large figure squeezes it; it comes back fast, without bouncing. */
+.agent-orb[data-lively] {
+  transition: transform 200ms var(--orb-out);
+}
+.agent-orb[data-lively]:active {
+  transform: scale(0.97);
+  transition-duration: 140ms;
+}
+/* Woken by a trigger: a wave leaves the figure, the bolt pops. */
+.agent-orb .orb-wave {
+  animation: orb-wave 750ms var(--orb-out) forwards;
+}
+@keyframes orb-wave {
+  from { opacity: 0.8; transform: scale(1); }
+  to { opacity: 0; transform: scale(1.6); }
+}
+.agent-orb .orb-pop {
+  animation: orb-pop 600ms var(--orb-out);
+}
+@keyframes orb-pop {
+  37% { transform: scale(1.25); }
+  70% { transform: scale(0.97); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .agent-orb :is(.orb-spin, .orb-breath, .orb-read, .orb-wave, .orb-pop, [class*="orb-idle-"]) {
+    animation: none;
+  }
+  .agent-orb .orb-halo {
+    animation-name: orb-halo-fade;
+    transform: scale(1.2);
+  }
+  .agent-orb .orb-look {
+    transition: none;
+  }
+  .agent-orb[data-lively]:active {
+    transform: none;
+  }
+}
+@keyframes orb-halo-fade {
+  0%, 100% { opacity: 0.15; }
+  50% { opacity: 0.6; }
+}

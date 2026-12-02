@@ -13,6 +13,7 @@ import { api } from "@/lib/api";
 import { haptic, withTap } from "@/lib/haptics";
 import { locale, tr } from "@/lib/i18n";
 import { dateFormat } from "@/lib/intl";
+import { agentMarksQuery } from "@/lib/queries";
 
 /* apps/web/src/components/admin/AgentWebhooks.tsx: the list; its dialog is the trigger screen. */
 
@@ -41,7 +42,8 @@ function Triggers({ agentId }: { agentId: string }) {
   const query = agentTriggersQuery(agentId);
   const { data, isPending, error, refetch } = useQuery(query);
   const when = dateFormat(locale, { dateStyle: "short", timeStyle: "short" });
-  const refresh = () => qc.invalidateQueries({ queryKey: query.queryKey });
+  // A webhook switched on or off makes its agent proactive or not (its orb's mark).
+  const refresh = () => Promise.all([qc.invalidateQueries({ queryKey: query.queryKey }), qc.invalidateQueries({ queryKey: agentMarksQuery.queryKey })]);
   const toggle = useMutation({
     mutationFn: ({ id, enabled }: { id: string; enabled: boolean }) => api(`/agents/${agentId}/webhooks/${id}`, { method: "PATCH", body: JSON.stringify({ enabled }) }),
     onMutate: ({ id, enabled }) => qc.setQueryData<BotWebhook[]>(query.queryKey, (xs) => xs?.map((x) => (x.id === id ? { ...x, enabled } : x))),

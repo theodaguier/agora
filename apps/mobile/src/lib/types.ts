@@ -11,6 +11,10 @@ export type AgentSummary = {
   name: string;
   avatar: AgentAvatarSpec;
   onboarding?: boolean;
+  /** The default agent: it answers when nobody picked one. */
+  master?: boolean;
+  /** When it last wrote in your conversations (GET /agents only). */
+  lastMessageAt?: string | null;
   /** What it is for, from its SOUL.md (GET /agents only). */
   role?: string | null;
 };

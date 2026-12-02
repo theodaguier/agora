@@ -133,7 +133,7 @@ export function AgentProfile({
       <div className="min-h-0 flex-1 overflow-y-auto px-6">
         <div className="mx-auto flex w-full max-w-165 flex-col gap-7 pt-10 pb-6">
           <header className="flex items-center gap-4">
-            <AgentAvatar agent={agent} className="size-13" />
+            <AgentAvatar agent={agent} className="size-13" lively />
             <div className="flex min-w-0 flex-1 flex-col gap-1">
               <h2 className="truncate text-[22px] leading-tight font-semibold">{agent.name}</h2>
               {summary && <p className="truncate text-sm text-muted-foreground">{summary}</p>}

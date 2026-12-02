@@ -22,10 +22,10 @@ export function useAssistants() {
 /** A conversation with one bot only: a chat of the history (not a group, not a colleague). */
 export const isBotChat = (c: ConversationSummary) => c.kind === "direct" && c.agents.length === 1 && c.members.length <= 2;
 
-/** The assistant a new chat starts with: the one of the latest chat, else the first. */
+/** The assistant a new chat starts with: the one of the latest chat, else the master, else the first. */
 export function defaultAssistant(agents: AgentSummary[], chats: ConversationSummary[]) {
   const latest = chats.filter(isBotChat).find((c) => agents.some((a) => a.id === c.agents[0]!.id));
-  return latest?.agents[0]!.id ?? agents[0]?.id ?? null;
+  return latest?.agents[0]!.id ?? (agents.find((a) => a.master) ?? agents[0])?.id ?? null;
 }
 
 /** "New chat" with a bot: opens it in the home (the empty one from last time comes back). */

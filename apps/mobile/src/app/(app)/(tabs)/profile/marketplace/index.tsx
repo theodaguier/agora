@@ -226,7 +226,7 @@ function BotCards({ agents }: { agents: (AdminAgent & { description: string })[]
           onPress={() => void open(a)}
         >
           <ListGroup.ItemPrefix>
-            <AgentAvatar agent={{ avatar: { shape: a.avatarShape, color: a.avatarColor } }} size={32} />
+            <AgentAvatar agent={{ id: a.id, avatar: { shape: a.avatarShape, color: a.avatarColor } }} size={32} />
           </ListGroup.ItemPrefix>
           <ListGroup.ItemContent>
             <ListGroup.ItemTitle numberOfLines={1}>{a.name}</ListGroup.ItemTitle>

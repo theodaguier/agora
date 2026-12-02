@@ -321,7 +321,7 @@ function Breakdown({ report }: { report: UsageReport }) {
     ...a,
     key: a.id ?? "none",
     label: a.name ?? (a.id ? t.deletedAgent : t.noAgent),
-    icon: a.avatarShape && a.avatarColor ? <AgentAvatar agent={{ avatar: { shape: a.avatarShape, color: a.avatarColor } }} size={24} /> : undefined,
+    icon: a.avatarShape && a.avatarColor ? <AgentAvatar agent={{ id: a.id ?? undefined, avatar: { shape: a.avatarShape, color: a.avatarColor } }} size={24} /> : undefined,
   }));
   const users: Line[] = report.byUser.map((u) => ({
     ...u,

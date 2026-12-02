@@ -14,6 +14,8 @@ export type AdminAgent = {
   hermesProfile: string;
   avatarShape: AvatarShape;
   avatarColor: string;
+  /** The default agent (one at most). */
+  master?: boolean;
 };
 
 export type AdminUser = {

@@ -1,4 +1,5 @@
-import { type AnyPgColumn, boolean, customType, date, doublePrecision, index, integer, jsonb, pgTable, primaryKey, text, timestamp, unique } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
+import { type AnyPgColumn, boolean, customType, date, doublePrecision, index, integer, jsonb, pgTable, primaryKey, text, timestamp, unique, uniqueIndex } from "drizzle-orm/pg-core";
 import type { UiMode, AbsenceKind, ProjectBotAccess, ProjectContextAuthor, ProjectResource, ProjectStatus, ArtifactShareMode, BotWebhookStatus, CodeAccount, CodeCommand, CodeEngine, CodeGit, CodeIssue, CodeMergeMethod, CodePriority, CodeSessionStatus, CodeStep, CodeTodo, CodeUsage, CodeWorktree, GitHubMergeRequestStatus, IntegrationType, McpEnvField, VaultItemKind, VaultKind, VaultRequestKind, VaultRequestStatus, WeeklyHours } from "@agora/core";
 import type { ImplicitCall } from "../group";
 
@@ -236,8 +237,10 @@ export const agent = pgTable("agent", {
   onboarding: boolean("onboarding").default(false).notNull(),
   /** Incremented when the personality changes: threads restart on a new Hermes session. */
   revision: integer("revision").default(0).notNull(),
+  /** The default agent: it answers when nobody picked one (iMessage, a new chat). One at most. */
+  master: boolean("master").default(false).notNull(),
   ...timestamps,
-});
+}, (t) => [uniqueIndex("agent_master_unique").on(t.master).where(sql`${t.master}`)]);
 
 /**
  * An address an outside service calls to start a bot (an alert, a form, a CI run…). The bot answers in

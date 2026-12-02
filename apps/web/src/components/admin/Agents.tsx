@@ -90,7 +90,7 @@ export function Agents() {
                 className={paneRow(!creating && current?.id === a.id)}
                 onClick={() => select(a.id)}
               >
-                <AgentAvatar agent={{ avatar: { shape: a.avatarShape, color: a.avatarColor } }} className="size-6" />
+                <AgentAvatar agent={{ id: a.id, avatar: { shape: a.avatarShape, color: a.avatarColor } }} className="size-6" />
                 <RowText title={a.name} />
               </button>
             ))}

@@ -14,6 +14,8 @@ export type AgentSummary = {
   name: string;
   avatar: AgentAvatarSpec;
   onboarding: boolean;
+  /** The default agent: it answers when nobody picked one. */
+  master?: boolean;
   /** What it is for, from its SOUL.md (GET /agents only). */
   role?: string | null;
   /** Messages it wrote in your conversations (GET /agents only). */
@@ -528,6 +530,8 @@ export type AdminAgent = {
   hermesProfile: string;
   avatarShape: AvatarShape;
   avatarColor: string;
+  /** The default agent (one at most). */
+  master?: boolean;
 };
 
 export class ApiError extends Error {

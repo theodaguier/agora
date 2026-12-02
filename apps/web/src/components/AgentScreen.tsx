@@ -396,7 +396,7 @@ export function AgentScreen({
             onClick={() => wake.mutate()}
             className="flex aspect-[16/10] flex-col items-center justify-center gap-1 rounded-xl border bg-muted transition-colors outline-none enabled:hover:bg-accent focus-visible:ring-3 focus-visible:ring-ring/50"
           >
-            <AgentOrb color={mascotColor} className={cn("mb-1 size-12", !(waking || wake.isPending || wake.isSuccess) && "opacity-60 grayscale")} />
+            <AgentOrb color={mascotColor} mood={waking || wake.isPending || wake.isSuccess ? "surprised" : "sleepy"} className={cn("mb-1 size-12", !(waking || wake.isPending || wake.isSuccess) && "opacity-60 grayscale")} />
             {waking || wake.isPending || wake.isSuccess ? (
               <span className="text-sm text-muted-foreground">{t.waking}</span>
             ) : (

@@ -16,7 +16,7 @@ export function OrgLogo({ server, image, className }: { server?: string; image?:
         <Image style={{ width: "100%", height: "100%" }} contentFit="cover" />
       </Avatar.Image>
       <Avatar.Fallback animation="disabled">
-        <AgentOrb color={MARK.avatar.color} size={size} />
+        <AgentOrb color={MARK.avatar.color} shape={MARK.avatar.shape} size={size} />
       </Avatar.Fallback>
     </Avatar>
   );

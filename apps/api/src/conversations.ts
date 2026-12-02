@@ -15,6 +15,7 @@ export const agentDto = (a: AgentRow) => ({
   name: a.name,
   avatar: { shape: a.avatarShape, color: a.avatarColor },
   onboarding: a.onboarding,
+  master: a.master,
 });
 
 /** Agents an employee is allowed to use. */

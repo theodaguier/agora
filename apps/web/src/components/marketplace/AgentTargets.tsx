@@ -78,7 +78,7 @@ export function AgentTargets(props: {
               {i > 0 && <ItemSeparator className="my-0" />}
               <Item size="sm" className="rounded-none" data-disabled={locked || undefined} render={<label htmlFor={`target-${a.id}`} />}>
                 <ItemMedia>
-                  <AgentAvatar agent={{ avatar: { shape: a.avatarShape, color: a.avatarColor } }} className="size-6" />
+                  <AgentAvatar agent={{ id: a.id, avatar: { shape: a.avatarShape, color: a.avatarColor } }} className="size-6" />
                 </ItemMedia>
                 <ItemContent>
                   <ItemTitle>{a.name}</ItemTitle>

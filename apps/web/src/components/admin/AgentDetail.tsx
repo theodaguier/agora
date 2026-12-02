@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { IntegrationIcon, TrashIcon } from "@/components/icons";
 import { useState, type ReactNode } from "react";
 import { AgentAvatar } from "@/components/AgentAvatar";
-import { IdentityHeader, SettingsPage } from "@/components/settings/parts";
+import { IdentityHeader, SettingsCard, SettingsItem, SettingsPage, SettingsSection } from "@/components/settings/parts";
 import { Button } from "@/components/ui/button";
 import { ListCard, ListCardHeader, ListCardRows } from "@/components/list-card";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -13,8 +13,9 @@ import { Item, ItemActions, ItemContent, ItemDescription, ItemMedia, ItemTitle }
 import { guessIntegrationType, type IntegrationType } from "@agora/core";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Switch } from "@/components/ui/switch";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { api, type AdminAgent, type ModelOptions, type Skill, type Toolset } from "@/lib/api";
+import { api, type AdminAgent, type BotWebhook, type ModelOptions, type Skill, type Toolset } from "@/lib/api";
+import { useAgentMark } from "@/lib/agent-marks";
+import { shapeMessages } from "./AvatarPicker";
 import { AgentProfile } from "./AgentProfile";
 import { AgentMemory, AgentSoul } from "./AgentSoul";
 import { AgentWebhooks } from "./AgentWebhooks";
@@ -22,12 +23,8 @@ import { AgentMcpCredentials, type AgentMcp } from "./AgentMcpCredentials";
 import { toast } from "sonner";
 import { common, connectors } from "@agora/core/i18n";
 import { defineMessages, useT } from "@/i18n";
-import { agentSkillsQuery } from "@/lib/queries";
+import { adminAgentsQuery, agentMarksQuery, agentsQuery, agentSkillsQuery } from "@/lib/queries";
 import { LoadError, Loading, useAction } from "./ui";
-
-// Tab ids (not displayed: labels come from `messages.tabs`).
-const tabs = ["Profil", "Personnalité", "Modèle", "Outils", "Skills", "Déclencheurs", "Mémoire"] as const;
-export type Tab = (typeof tabs)[number];
 
 const messages = defineMessages<{
   tabs: Record<Tab, string>;
@@ -135,53 +132,210 @@ const messages = defineMessages<{
   },
 });
 
-/** Figma « Agora v3 · réglages »: the agent selected in Paramètres › Agents, in the right pane: who it is, then its settings. */
+const pageMessages = defineMessages({
+  en: {
+    back: (name: string) => `Back to ${name}`,
+    identity: "Identity",
+    name: "Name",
+    shape: "Shape",
+    color: "Color",
+    personality: "Personality",
+    role: "Role",
+    isDefault: "Default agent",
+    yes: "Yes",
+    no: "No",
+    makeDefaultTitle: (name: string) => `Make ${name} the default agent?`,
+    makeDefaultBody: (prev: string | null) =>
+      `It answers when nobody picked an agent: iMessage, a new chat.${prev ? ` ${prev} stops being the default.` : ""}`,
+    makeDefault: "Make default",
+    running: "How it works",
+    model: "Default model",
+    tools: "Tools",
+    toolsCount: (on: number, all: number) => `${on} of ${all}`,
+    mcp: "MCP servers",
+    skills: "Skills",
+    triggers: "Triggers",
+    on: "On",
+    off: "Off",
+    newTrigger: "New trigger",
+    memory: "Memory",
+    notes: "Agent notes",
+    users: "User profiles",
+    chars: (n: number) => `${n} chars`,
+    empty: "Empty",
+    masterLine: "Default agent: it answers when nobody picked an agent",
+    proactiveLine: "Proactive: a trigger wakes it without anybody writing to it",
+  },
+  fr: {
+    back: (name: string) => `Retour à ${name}`,
+    identity: "Identité",
+    name: "Nom",
+    shape: "Forme",
+    color: "Couleur",
+    personality: "Personnalité",
+    role: "Rôle",
+    isDefault: "Agent par défaut",
+    yes: "Oui",
+    no: "Non",
+    makeDefaultTitle: (name: string) => `Faire de ${name} l'agent par défaut ?`,
+    makeDefaultBody: (prev: string | null) =>
+      `Il répond quand personne n'a choisi d'agent : iMessage, une nouvelle discussion.${prev ? ` ${prev} ne le sera plus.` : ""}`,
+    makeDefault: "Définir par défaut",
+    running: "Fonctionnement",
+    model: "Modèle par défaut",
+    tools: "Outils",
+    toolsCount: (on: number, all: number) => `${on} sur ${all}`,
+    mcp: "Serveurs MCP",
+    skills: "Skills",
+    triggers: "Déclencheurs",
+    on: "Actif",
+    off: "Coupé",
+    newTrigger: "Nouveau déclencheur",
+    memory: "Mémoire",
+    notes: "Notes de l'agent",
+    users: "Profils des utilisateurs",
+    chars: (n: number) => `${n} car.`,
+    empty: "Vide",
+    masterLine: "Agent par défaut : il répond quand personne n'a choisi d'agent",
+    proactiveLine: "Proactif : un déclencheur le réveille sans qu'on lui écrive",
+  },
+});
+
+/** What used to be a tab: a row of the agent's page opens it, « Retour » comes back. */
+export type Tab = "Profil" | "Personnalité" | "Modèle" | "Outils" | "Skills" | "Déclencheurs" | "Mémoire";
+
+/**
+ * Figma « Agora v3 · réglages des agents »: the agent selected in Paramètres › Agents, in the right
+ * pane. Its head (figure, name, what it is), then cards of rows; each row opens what it sums up.
+ */
 export function AgentDetail({ agent }: { agent: AdminAgent }) {
   return (
     <SettingsPage>
-      <IdentityHeader media={<AgentAvatar agent={{ avatar: { shape: agent.avatarShape, color: agent.avatarColor } }} className="size-14" />} name={agent.name} />
-      <AgentEditor agent={agent} />
+      <AgentEditor key={agent.id} agent={agent} />
     </SettingsPage>
   );
 }
 
-/** All of an agent's settings, in tabs: in Paramètres › Agents and in the thread panel. */
-export function AgentEditor({ agent, initialTab = "Personnalité" }: { agent: AdminAgent; initialTab?: Tab }) {
-  const [tab, setTab] = useState<Tab>(initialTab);
-  const t = useT(messages);
+/** An agent's settings: in Paramètres › Agents and in the thread panel (`initialTab` opens one part). */
+export function AgentEditor({ agent, initialTab }: { agent: AdminAgent; initialTab?: Tab }) {
+  const [tab, setTab] = useState<Tab | null>(initialTab ?? null);
+  const t = useT(pageMessages);
+  const mark = useAgentMark(agent.id);
+  const head = (
+    <IdentityHeader
+      media={<AgentAvatar agent={{ id: agent.id, avatar: { shape: agent.avatarShape, color: agent.avatarColor } }} className="size-14" lively />}
+      name={agent.name}
+      line={mark === "master" ? t.masterLine : mark === "proactive" ? t.proactiveLine : undefined}
+    />
+  );
+  if (!tab)
+    return (
+      <>
+        {head}
+        <AgentOverview agent={agent} open={setTab} />
+      </>
+    );
   return (
     <>
-      <Tabs value={tab} onValueChange={(v) => setTab(v as Tab)} className="gap-4">
-        <TabsList>
-          {tabs.map((id) => (
-            <TabsTrigger key={id} value={id}>
-              {t.tabs[id]}
-            </TabsTrigger>
-          ))}
-        </TabsList>
-        <TabsContent value="Profil">
-          <AgentProfile key={agent.id} agent={agent} />
-        </TabsContent>
-        <TabsContent value="Personnalité">
-          <AgentSoul agentId={agent.id} agentName={agent.name} />
-        </TabsContent>
-        <TabsContent value="Modèle">
-          <ModelSection agentId={agent.id} />
-        </TabsContent>
-        <TabsContent value="Outils" className="flex flex-col gap-4">
+      <div>
+        <Button variant="ghost" size="sm" className="-ml-2" onClick={() => setTab(null)}>
+          {t.back(agent.name)}
+        </Button>
+      </div>
+      {head}
+      {tab === "Profil" && <AgentProfile key={agent.id} agent={agent} />}
+      {tab === "Personnalité" && <AgentSoul agentId={agent.id} agentName={agent.name} />}
+      {tab === "Modèle" && <ModelSection agentId={agent.id} />}
+      {tab === "Outils" && (
+        <div className="flex flex-col gap-4">
           <McpSection agentId={agent.id} botName={agent.name} isDefault={agent.hermesProfile === "default"} />
           <ToolsSection agentId={agent.id} />
-        </TabsContent>
-        <TabsContent value="Skills">
-          <SkillsSection agentId={agent.id} />
-        </TabsContent>
-        <TabsContent value="Déclencheurs">
-          <AgentWebhooks agentId={agent.id} />
-        </TabsContent>
-        <TabsContent value="Mémoire">
-          <AgentMemory agentId={agent.id} />
-        </TabsContent>
-      </Tabs>
+        </div>
+      )}
+      {tab === "Skills" && <SkillsSection agentId={agent.id} />}
+      {tab === "Déclencheurs" && <AgentWebhooks agentId={agent.id} />}
+      {tab === "Mémoire" && <AgentMemory agentId={agent.id} />}
+    </>
+  );
+}
+
+/** The cards of rows: each value read from the part it opens (same queries, so the cache is shared). */
+function AgentOverview({ agent, open }: { agent: AdminAgent; open: (tab: Tab) => void }) {
+  const t = useT(pageMessages);
+  const shapes = useT(shapeMessages);
+  const qc = useQueryClient();
+  const id = agent.id;
+  const model = useQuery({ queryKey: ["hermes", "model", id], queryFn: () => api<ModelOptions>(`/admin/hermes/agents/${id}/model`) });
+  const tools = useQuery({ queryKey: ["hermes", "toolsets", id], queryFn: () => api<Toolset[]>(`/admin/hermes/agents/${id}/toolsets`) });
+  const mcp = useQuery({ queryKey: ["hermes", "agent-mcp", id], queryFn: () => api<AgentMcp[]>(`/admin/hermes/agents/${id}/mcp`) });
+  const skills = useQuery(agentSkillsQuery(id));
+  const hooks = useQuery({ queryKey: ["agents", id, "webhooks"], queryFn: () => api<BotWebhook[]>(`/agents/${id}/webhooks`) });
+  const memory = useQuery({ queryKey: ["hermes", "agent-memory", id], queryFn: () => api<{ notes: string; users: string }>(`/admin/hermes/agents/${id}/memory`) });
+  const agents = useQuery(adminAgentsQuery);
+  const master = agents.data?.find((a) => a.master);
+  const isMaster = master?.id === id;
+  const makeDefault = useMutation({
+    mutationFn: () => api(`/admin/agents/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify({ master: true }) }),
+    onSuccess: () => Promise.all([adminAgentsQuery.queryKey, agentsQuery.queryKey, agentMarksQuery.queryKey].map((queryKey) => qc.invalidateQueries({ queryKey }))),
+  });
+  const chars = (text: string | undefined) => (text === undefined ? undefined : text.trim() ? t.chars(text.trim().length) : t.empty);
+  return (
+    <>
+      <SettingsSection title={t.identity}>
+        <SettingsCard>
+          <SettingsItem label={t.name} value={agent.name} onClick={() => open("Profil")} />
+          <SettingsItem label={t.shape} value={shapes.shapes[agent.avatarShape]} onClick={() => open("Profil")} />
+          {!isMaster && (
+            <SettingsItem label={t.color} onClick={() => open("Profil")}>
+              <AgentAvatar agent={{ avatar: { color: agent.avatarColor, shape: "circle" } }} className="size-4" />
+            </SettingsItem>
+          )}
+          <SettingsItem label={t.personality} onClick={() => open("Personnalité")} />
+        </SettingsCard>
+      </SettingsSection>
+      <SettingsSection title={t.role}>
+        <SettingsCard>
+          <SettingsItem
+            label={t.isDefault}
+            value={agents.data ? (isMaster ? t.yes : t.no) : undefined}
+            chevron={!isMaster}
+            disabled={makeDefault.isPending}
+            onClick={
+              isMaster || !agents.data
+                ? undefined
+                : async () =>
+                    (await confirmAction({ title: t.makeDefaultTitle(agent.name), description: t.makeDefaultBody(master?.name ?? null), action: t.makeDefault })) &&
+                    makeDefault.mutate()
+            }
+          />
+        </SettingsCard>
+      </SettingsSection>
+      <SettingsSection title={t.running}>
+        <SettingsCard>
+          <SettingsItem label={t.model} value={model.data?.defaultModel} onClick={() => open("Modèle")} />
+          <SettingsItem
+            label={t.tools}
+            value={tools.data ? t.toolsCount(tools.data.filter((x) => x.enabled).length, tools.data.length) : undefined}
+            onClick={() => open("Outils")}
+          />
+          <SettingsItem label={t.mcp} value={mcp.data ? String(mcp.data.filter((x) => x.enabled).length) : undefined} onClick={() => open("Outils")} />
+          <SettingsItem label={t.skills} value={skills.data ? String(skills.data.filter((x) => x.enabled).length) : undefined} onClick={() => open("Skills")} />
+        </SettingsCard>
+      </SettingsSection>
+      <SettingsSection title={t.triggers}>
+        <SettingsCard>
+          {hooks.data?.map((h) => (
+            <SettingsItem key={h.id} label={h.name} value={h.enabled ? t.on : t.off} valueTone={h.enabled ? "success" : undefined} onClick={() => open("Déclencheurs")} />
+          ))}
+          <SettingsItem label={<span className="text-muted-foreground">{t.newTrigger}</span>} onClick={() => open("Déclencheurs")} />
+        </SettingsCard>
+      </SettingsSection>
+      <SettingsSection title={t.memory}>
+        <SettingsCard>
+          <SettingsItem label={t.notes} value={chars(memory.data?.notes)} onClick={() => open("Mémoire")} />
+          <SettingsItem label={t.users} value={chars(memory.data?.users)} onClick={() => open("Mémoire")} />
+        </SettingsCard>
+      </SettingsSection>
     </>
   );
 }

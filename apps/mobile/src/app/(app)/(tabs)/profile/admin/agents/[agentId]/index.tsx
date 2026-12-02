@@ -1,4 +1,7 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { confirmAction } from "@/components/confirm-action";
+import { api } from "@/lib/api";
+import { agentMarksQuery, agentsQuery } from "@/lib/queries";
 import { Link, Stack, useLocalSearchParams } from "expo-router";
 import { modelName } from "@agora/core";
 import { ListGroup } from "heroui-native";
@@ -30,6 +33,13 @@ const t = defineMessages<{
   identity: string;
   capabilities: string;
   notFound: string;
+  role: string;
+  isDefault: string;
+  yes: string;
+  no: string;
+  makeDefaultTitle: (name: string) => string;
+  makeDefaultBody: (prev: string | null) => string;
+  makeDefault: string;
 }>({
   en: {
     sections: { profile: "Profile", soul: "Personality", model: "Model", tools: "Tools", skills: "Skills", triggers: "Triggers", memory: "Memory", access: "Access" },
@@ -48,6 +58,13 @@ const t = defineMessages<{
     identity: "Identity",
     capabilities: "Capabilities",
     notFound: "This agent no longer exists.",
+    role: "Role",
+    isDefault: "Default agent",
+    yes: "Yes",
+    no: "No",
+    makeDefaultTitle: (name) => `Make ${name} the default agent?`,
+    makeDefaultBody: (prev) => `It answers when nobody picked an agent: iMessage, a new chat.${prev ? ` ${prev} stops being the default.` : ""}`,
+    makeDefault: "Make default",
   },
   fr: {
     sections: { profile: "Profil", soul: "Personnalité", model: "Modèle", tools: "Outils", skills: "Skills", triggers: "Déclencheurs", memory: "Mémoire", access: "Accès" },
@@ -66,6 +83,13 @@ const t = defineMessages<{
     identity: "Identité",
     capabilities: "Capacités",
     notFound: "Cet agent n'existe plus.",
+    role: "Rôle",
+    isDefault: "Agent par défaut",
+    yes: "Oui",
+    no: "Non",
+    makeDefaultTitle: (name) => `Faire de ${name} l'agent par défaut ?`,
+    makeDefaultBody: (prev) => `Il répond quand personne n'a choisi d'agent : iMessage, une nouvelle discussion.${prev ? ` ${prev} ne le sera plus.` : ""}`,
+    makeDefault: "Définir par défaut",
   },
 });
 
@@ -103,6 +127,14 @@ export default function AgentScreen() {
 }
 
 function AgentDetail({ agent }: { agent: AdminAgent }) {
+  const qc = useQueryClient();
+  const agents = useQuery(adminAgentsQuery);
+  const master = agents.data?.find((a) => a.master);
+  const isMaster = master?.id === agent.id;
+  const makeDefault = useMutation({
+    mutationFn: () => api(`/admin/agents/${encodeURIComponent(agent.id)}`, { method: "PATCH", body: JSON.stringify({ master: true }) }),
+    onSuccess: () => Promise.all([adminAgentsQuery.queryKey, agentsQuery.queryKey, agentMarksQuery.queryKey].map((queryKey) => qc.invalidateQueries({ queryKey }))),
+  });
   const model = useQuery(agentModelQuery(agent.id));
   const toolsets = useQuery(toolsetsQuery(agent.id));
   const skills = useQuery(skillsQuery(agent.id));
@@ -138,9 +170,26 @@ function AgentDetail({ agent }: { agent: AdminAgent }) {
     <SettingsScroll onRefresh={() => Promise.all([model.refetch(), toolsets.refetch(), skills.refetch(), triggers.refetch(), users.refetch()])}>
       {/* Its avatar; its name is the header's. */}
       <View className="items-center pt-2">
-        <AgentAvatar agent={{ avatar: { shape: agent.avatarShape, color: agent.avatarColor } }} size={96} />
+        <AgentAvatar agent={{ id: agent.id, avatar: { shape: agent.avatarShape, color: agent.avatarColor } }} size={96} />
       </View>
       <Section title={t.identity}>{(["profile", "soul", "memory"] as const).map(row)}</Section>
+      {/* The default agent answers when nobody picked one; making this one the default takes it from the other. */}
+      <Section title={t.role}>
+        <PressableRow
+          isDisabled={isMaster || !agents.data || makeDefault.isPending}
+          onPress={async () =>
+            (await confirmAction({ title: t.makeDefaultTitle(agent.name), description: t.makeDefaultBody(master?.name ?? null), action: t.makeDefault, destructive: false })) &&
+            makeDefault.mutate()
+          }
+        >
+          <SettingTile icon={BotIcon} />
+          <ListGroup.ItemContent>
+            <ListGroup.ItemTitle>{t.isDefault}</ListGroup.ItemTitle>
+            {agents.data && <ListGroup.ItemDescription numberOfLines={1}>{isMaster ? t.yes : t.no}</ListGroup.ItemDescription>}
+          </ListGroup.ItemContent>
+          {!isMaster && <ListGroup.ItemSuffix />}
+        </PressableRow>
+      </Section>
       <Section title={t.capabilities}>{(["model", "tools", "skills", "triggers", "access"] as const).map(row)}</Section>
     </SettingsScroll>
   );
