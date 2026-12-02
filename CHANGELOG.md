@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.102.0 — 2026-12-02
+
+### Features
+- **auth**: v3 sign-in, first-run setup and new agent (#228)
+
 ## v0.101.2 — 2026-12-02
 
 ### Fixes
