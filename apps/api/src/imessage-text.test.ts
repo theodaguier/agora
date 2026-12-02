@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { CODE_LENGTH, MAX_IMESSAGE_TEXT, imessageReply, newLinkCode, normalizeHandle, plainText, readLinkCode } from "./imessage-text";
+import { CODE_LENGTH, MAX_IMESSAGE_TEXT, actualType, imessageReply, newLinkCode, normalizeHandle, plainText, readLinkCode } from "./imessage-text";
 
 describe("plainText", () => {
   test("drops markdown marks, keeps the words", () => {
@@ -63,5 +63,21 @@ describe("handles and codes", () => {
     expect(readLinkCode("Salut !")).toBeNull();
     expect(readLinkCode("bonjour")).toBeNull();
     expect(readLinkCode("ABC0O1")).toBeNull();
+  });
+});
+
+describe("actualType", () => {
+  const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 0x10, 0x4a, 0x46]);
+  test("an iPhone photo the bridge converted to JPEG but still calls HEIC", () => {
+    expect(actualType(jpeg, "IMG_1234.heic", "image/heic")).toEqual({ name: "IMG_1234.jpg", mime: "image/jpeg" });
+  });
+
+  test("a file that is what it says, or that isn't recognized, is left alone", () => {
+    expect(actualType(jpeg, "photo.jpg", "image/jpeg")).toEqual({ name: "photo.jpg", mime: "image/jpeg" });
+    expect(actualType(new Uint8Array([0x25, 0x50, 0x44, 0x46]), "doc.pdf", "application/pdf")).toEqual({ name: "doc.pdf", mime: "application/pdf" });
+  });
+
+  test("a name without extension gets one", () => {
+    expect(actualType(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), "piece-jointe", "application/octet-stream")).toEqual({ name: "piece-jointe.png", mime: "image/png" });
   });
 });
