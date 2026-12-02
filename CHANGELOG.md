@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.96.0 — 2026-12-02
+
+### Features
+- **marketplace**: sign OAuth connectors in from the app, built-in clients via the e-do relay; Marketplace back at the bottom of the sidebar (#217)
+
 ## v0.95.0 — 2026-12-02
 
 ### Features
