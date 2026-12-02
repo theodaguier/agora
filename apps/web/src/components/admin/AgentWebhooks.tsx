@@ -44,7 +44,6 @@ export function AgentWebhooks({ agentId }: { agentId: string }) {
   const remove = useMutation({
     mutationFn: (id: string) => api(`${path}/${id}`, { method: "DELETE" }),
     onSettled: refresh,
-    meta: { success: c.deleted },
   });
 
   return (
@@ -153,7 +152,7 @@ function WebhookForm({ path, hook, onDone }: { path: string; hook: BotWebhook | 
       return hook ? api(`${path}/${hook.id}`, { method: "PATCH", body }).then(() => undefined) : api<{ url: string }>(path, { method: "POST", body }).then((r) => r.url);
     },
     onSuccess: onDone,
-    meta: { success: hook ? c.saved : undefined, error: false },
+    meta: { error: false },
   });
   const submit = (e: FormEvent) => {
     e.preventDefault();

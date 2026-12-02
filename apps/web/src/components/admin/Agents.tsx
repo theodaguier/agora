@@ -1,15 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { BotIcon, ChevronRightIcon, CloseIcon } from "@/components/icons";
+import { BotIcon, CloseIcon, PlusIcon } from "@/components/icons";
 import { useState } from "react";
 import { AgentAvatar } from "@/components/AgentAvatar";
 import { type AvatarShape } from "@/lib/agent-avatar";
 import { Button } from "@/components/ui/button";
-import { ListCard, ListCardRows } from "@/components/list-card";
+import { PaneBody, PaneHeader, paneRow, RowText, TwoPane } from "@/components/TwoPane";
+import { SettingsPage, useSettingsSelection } from "@/components/settings/parts";
 import { Card, CardAction, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { Item, ItemActions, ItemContent, ItemMedia, ItemTitle } from "@/components/ui/item";
 import { api, type AdminAgent } from "@/lib/api";
 import { adminAgentsQuery, agentsQuery } from "@/lib/queries";
 import { AgentDetail } from "./AgentDetail";
@@ -17,7 +17,7 @@ import { AvatarPicker } from "./AvatarPicker";
 import { leastUsedAgentColor } from "@agora/core";
 import { common } from "@agora/core/i18n";
 import { defineMessages, useT } from "@/i18n";
-import { ErrorText, LoadFailed, Loading, SectionHeader } from "./ui";
+import { ErrorText, LoadFailed, Loading } from "./ui";
 
 const messages = defineMessages({
   en: {
@@ -52,70 +52,89 @@ const messages = defineMessages({
   },
 });
 
+/**
+ * Figma « Agora v3 · réglages », list pages: the agents on the left (« + » to create one), the
+ * selected agent's settings on the right.
+ */
 export function Agents() {
   const t = useT(messages);
   const { data, isPending, error, refetch } = useQuery(adminAgentsQuery);
   const agents = data ?? [];
-  const [selected, setSelected] = useState<string | null>(null);
-  const [open, setOpen] = useState(false);
+  // `?open=`: the agent's id, or `new` to create one; the first agent until another is picked.
+  const { open, selected, select } = useSettingsSelection(agents[0]?.id);
+  const creating = selected === "new";
   const current = agents.find((a) => a.id === selected);
 
-  if (current) return <AgentDetail agent={current} onBack={() => setSelected(null)} />;
+  const list = (
+    <>
+      <PaneHeader
+        title={t.title}
+        count={data ? agents.length : undefined}
+        action={
+          <Button variant="secondary" size="icon-sm" aria-label={t.newAgent} title={t.newAgent} aria-pressed={creating} onClick={() => select("new")}>
+            <PlusIcon />
+          </Button>
+        }
+      />
+      <PaneBody>
+        {isPending ? (
+          <Loading />
+        ) : (
+          <div role="list" className="flex flex-col gap-px">
+            {agents.map((a) => (
+              <button
+                key={a.id}
+                type="button"
+                role="listitem"
+                aria-current={current?.id === a.id || undefined}
+                className={paneRow(!creating && current?.id === a.id)}
+                onClick={() => select(a.id)}
+              >
+                <AgentAvatar agent={{ avatar: { shape: a.avatarShape, color: a.avatarColor } }} className="size-6" />
+                <RowText title={a.name} />
+              </button>
+            ))}
+          </div>
+        )}
+      </PaneBody>
+    </>
+  );
+
+  const detail = creating ? (
+    <SettingsPage>
+      <CreateAgent onClose={() => select(undefined)} onCreated={(id) => select(id)} />
+    </SettingsPage>
+  ) : current ? (
+    <AgentDetail key={current.id} agent={current} />
+  ) : isPending ? null : !data ? (
+    <SettingsPage>
+      <LoadFailed error={error} onRetry={() => void refetch()} />
+    </SettingsPage>
+  ) : !agents.length ? (
+    <SettingsPage>
+      <Empty>
+        <EmptyHeader>
+          <EmptyMedia variant="icon">
+            <BotIcon />
+          </EmptyMedia>
+          <EmptyTitle>{t.emptyTitle}</EmptyTitle>
+          <EmptyDescription>{t.emptyText}</EmptyDescription>
+        </EmptyHeader>
+        <EmptyContent>
+          <Button onClick={() => select("new")}>{t.newAgent}</Button>
+        </EmptyContent>
+      </Empty>
+    </SettingsPage>
+  ) : null;
 
   return (
-    <>
-      <SectionHeader
-        title={t.title}
-        text={t.text}
-        action={t.newAgent}
-        onAction={() => setOpen(true)}
-      />
-      {open && <CreateAgent onClose={() => setOpen(false)} />}
-      {isPending ? (
-        <Loading />
-      ) : !data ? (
-        <LoadFailed error={error} onRetry={() => void refetch()} />
-      ) : (
-        !agents.length &&
-        !open && (
-          <Empty>
-            <EmptyHeader>
-              <EmptyMedia variant="icon">
-                <BotIcon />
-              </EmptyMedia>
-              <EmptyTitle>{t.emptyTitle}</EmptyTitle>
-              <EmptyDescription>{t.emptyText}</EmptyDescription>
-            </EmptyHeader>
-            <EmptyContent>
-              <Button onClick={() => setOpen(true)}>{t.newAgent}</Button>
-            </EmptyContent>
-          </Empty>
-        )
-      )}
-      {agents.length > 0 && (
-        <ListCard>
-          <ListCardRows>
-            {agents.map((a) => (
-              <Item size="xs" key={a.id} className="hover:bg-muted/50" render={<button type="button" onClick={() => setSelected(a.id)} />}>
-                <ItemMedia>
-                  <AgentAvatar agent={{ avatar: { shape: a.avatarShape, color: a.avatarColor } }} className="size-6" />
-                </ItemMedia>
-                <ItemContent className="min-w-0">
-                  <ItemTitle>{a.name}</ItemTitle>
-                </ItemContent>
-                <ItemActions>
-                  <ChevronRightIcon className="size-4 text-muted-foreground" />
-                </ItemActions>
-              </Item>
-            ))}
-          </ListCardRows>
-        </ListCard>
-      )}
-    </>
+    <TwoPane list={list} detailOpen={!!open || (!isPending && !agents.length)} onBack={() => select(undefined)}>
+      {detail}
+    </TwoPane>
   );
 }
 
-function CreateAgent({ onClose }: { onClose: () => void }) {
+function CreateAgent({ onClose, onCreated }: { onClose: () => void; onCreated: (id: string) => void }) {
   const t = useT(messages);
   const c = useT(common);
   const qc = useQueryClient();
@@ -123,13 +142,14 @@ function CreateAgent({ onClose }: { onClose: () => void }) {
   const { data: agents = [] } = useQuery(adminAgentsQuery);
   const [color, setColor] = useState<string>(() => leastUsedAgentColor(agents.map((a) => a.avatarColor)));
   const create = useMutation({
-    mutationFn: (body: Omit<AdminAgent, "id">) => api("/admin/agents", { method: "POST", body: JSON.stringify(body) }),
-    onSuccess: () => {
-      onClose();
+    mutationFn: (body: Omit<AdminAgent, "id">) => api<{ id?: string }>("/admin/agents", { method: "POST", body: JSON.stringify(body) }),
+    onSuccess: (created) => {
+      if (created?.id) onCreated(created.id);
+      else onClose();
       qc.invalidateQueries({ queryKey: adminAgentsQuery.queryKey });
       qc.invalidateQueries({ queryKey: agentsQuery.queryKey });
     },
-    meta: { loading: t.creating, success: (_: unknown, body: Omit<AdminAgent, "id">) => t.created(body.name), error: false },
+    meta: { loading: t.creating, error: false },
   });
 
   return (

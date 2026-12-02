@@ -79,7 +79,6 @@ export function MobileApp() {
   const disconnect = useMutation({
     mutationFn: (id: string) => api(`/mobile/devices/${encodeURIComponent(id)}`, { method: "DELETE" }),
     onSettled: () => qc.invalidateQueries({ queryKey: devicesKey }),
-    meta: { success: t.disconnected },
   });
 
   return (

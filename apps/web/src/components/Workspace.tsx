@@ -13,7 +13,7 @@ import { codeSessionState, type CodeSession } from "@agora/core";
 import { CodeStateIcon } from "@/components/CodeSessionMarks";
 import { CodeEnginesLogo } from "@/components/ProviderLogo";
 import { useCodeSessionUnread } from "@/lib/code-seen";
-import { BrowserIcon, ChatIntegrationIcon, CloseIcon, FileCodeIcon, FolderIcon, InboxIcon, PlusIcon, SearchIcon, SplitIcon, TaskListIcon, TerminalIcon } from "@/components/icons";
+import { BotIcon, BrowserIcon, ChatIntegrationIcon, ChatsIcon, CloseIcon, FileCodeIcon, FolderIcon, InboxIcon, PlusIcon, SearchIcon, SplitIcon, TaskListIcon, TerminalIcon } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
@@ -33,6 +33,8 @@ import { useTurns } from "@/lib/realtime";
 import { cn } from "@/lib/utils";
 import { ConversationView } from "@/screens/Conversation";
 import { Inbox } from "@/screens/Inbox";
+import { Discussions } from "@/screens/Discussions";
+import { Agents } from "@/screens/Agents";
 import { NewChat } from "@/screens/NewChat";
 import { Sessions } from "@/screens/Sessions";
 import { ProjectView } from "@/screens/ProjectPage";
@@ -78,6 +80,8 @@ const messages = defineMessages({
     artifact: "Artifact",
     sessions: "Sessions",
     inbox: "Inbox",
+    discussions: "Discussions",
+    agents: "Agents",
     screen: "Screen",
     mockup: "Mockup",
     session: "Claude Code",
@@ -106,6 +110,8 @@ const messages = defineMessages({
     artifact: "Artefact",
     sessions: "Sessions",
     inbox: "Boîte de réception",
+    discussions: "Discussions",
+    agents: "Agents",
     screen: "Écran",
     mockup: "Maquette",
     session: "Claude Code",
@@ -299,6 +305,10 @@ function TabContent({ path, focus, projectTab }: { path: string; focus?: string;
       return <ProjectView projectId={target.projectId} tab={projectTab ?? "overview"} />;
     case "inbox":
       return <Inbox />;
+    case "discussions":
+      return <Discussions />;
+    case "agents":
+      return <Agents />;
     default:
       return null;
   }
@@ -446,6 +456,10 @@ function useTabInfo(path: string): { title: string; icon: ReactNode; unread?: bo
     }
     case "inbox":
       return { title: t.inbox, icon: <InboxIcon /> };
+    case "discussions":
+      return { title: t.discussions, icon: <ChatsIcon /> };
+    case "agents":
+      return { title: t.agents, icon: <BotIcon /> };
     default:
       return { title: path, icon: null };
   }

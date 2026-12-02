@@ -3,6 +3,7 @@ import { RedoIcon, WarningIcon } from "@/components/icons";
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
 import { ItemMedia } from "@/components/ui/item";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -46,12 +47,12 @@ export function SettingTile({ children }: { children: ReactNode }) {
   );
 }
 
-/** Figma « Réglages », as Linear's: a section's name, then its rows in one bordered group, split by hairlines. */
+/** Figma « Agora v3 · réglages »: a section's name, then its rows in one card, split by hairlines. */
 export function SettingsGroup({ title, children, footer }: { title?: string; children: ReactNode; footer?: ReactNode }) {
   return (
     <section className="flex flex-col gap-2.5">
-      {title && <h3 className="text-ui font-medium">{title}</h3>}
-      <div className="flex flex-col divide-y rounded-lg border">{children}</div>
+      {title && <h3 className="px-1 text-ui font-medium">{title}</h3>}
+      <Card className="gap-0 divide-y py-0">{children}</Card>
       {footer}
     </section>
   );
@@ -60,9 +61,9 @@ export function SettingsGroup({ title, children, footer }: { title?: string; chi
 /** One row of a SettingsGroup: what it is on the left (a hint under it), its value or control on the right. */
 export function SettingsRow({ label, hint, children }: { label: ReactNode; hint?: ReactNode; children?: ReactNode }) {
   return (
-    <div className="flex min-h-12 items-center justify-between gap-6 px-4 py-2.5 text-ui">
+    <div className="flex min-h-10.5 items-center justify-between gap-6 px-4 py-2 text-ui">
       <div className="flex min-w-0 flex-col gap-0.5">
-        <span className="font-medium">{label}</span>
+        <span>{label}</span>
         {hint && <span className="text-muted-foreground">{hint}</span>}
       </div>
       {children}
@@ -75,7 +76,7 @@ export function SectionHeader(props: { title: string; text?: ReactNode; action?:
   return (
     <div className="mb-2 flex items-start justify-between gap-4">
       <div className="flex flex-col gap-1">
-        <h2 className="text-title font-medium">{props.title}</h2>
+        <h2 className="text-title font-semibold">{props.title}</h2>
         {props.text && <p className="text-ui text-muted-foreground">{props.text}</p>}
       </div>
       {props.action && (

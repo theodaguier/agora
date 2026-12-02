@@ -220,6 +220,7 @@ export async function listConversations(userId: string) {
         kind: c.kind,
         title: c.title,
         description: c.description,
+        emoji: c.emoji,
         image: c.image,
         parentId: c.parentId,
         pinned: !!c.pinnedAt,

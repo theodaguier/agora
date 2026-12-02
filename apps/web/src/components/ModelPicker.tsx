@@ -46,7 +46,6 @@ export function ModelPicker({
     mutationFn: (next: Reasoning) => api(conversationPath(conversationId, "/reasoning"), { method: "PUT", body: JSON.stringify(next) }),
     onMutate: (next) => qc.setQueryData(modelsQuery(conversationId).queryKey, (d) => d && { ...d, ...next }),
     onSettled: () => qc.invalidateQueries({ queryKey: modelsQuery(conversationId).queryKey }),
-    meta: { success: tr.changed },
   });
   const select = useMutation({
     mutationFn: ({ model, provider }: { model: string | null; provider?: string }) =>

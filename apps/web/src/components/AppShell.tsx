@@ -5,7 +5,7 @@ import { cn } from "@/lib/utils";
 import { useEvents } from "@/lib/realtime";
 import { ConfirmHost } from "@/components/ConfirmDialog";
 import { ProfileSheet } from "@/components/ProfileSheet";
-import { useSettingsFromUrl, useSettingsRequested } from "@/lib/settings";
+import { useSettingsFromUrl, useSettingsRequested, useSettingsTab } from "@/lib/settings";
 import { Shortcuts } from "@/components/Shortcuts";
 import { AppSidebar, SIDEBAR_WIDTH } from "@/components/Sidebar";
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
@@ -17,6 +17,8 @@ import { SimpleShell } from "@/components/SimpleShell";
 import { isSimple } from "@agora/core";
 
 const Settings = lazy(() => import("@/components/Settings").then((m) => ({ default: m.Settings })));
+const SettingsSidebar = lazy(() => import("@/components/Settings").then((m) => ({ default: m.SettingsSidebar })));
+const SettingsMain = lazy(() => import("@/components/Settings").then((m) => ({ default: m.SettingsMain })));
 
 /**
  * Desktop (Figma « Conversation »): the grey sidebar (its width dragged) beside the workspace; a
@@ -28,13 +30,17 @@ export function AppShell() {
   const { user } = useRouteContext({ from: "/app" });
   const desktop = useDesktop();
   const settingsRequested = useSettingsRequested();
+  // Desktop, full interface: the settings take over the sidebar and the main panel (Linear's way).
+  const settingsTab = useSettingsTab();
+  const settingsTakeover = desktop && !isSimple(user) && settingsTab !== null;
   const [sidebarWidth, setSidebarWidth] = useState(() => readSize("sidebar", SIDEBAR_WIDTH));
   useEvents(user.id);
   useAccountLocale(user.locale);
   useSettingsFromUrl();
   const overlays = (
     <>
-      {settingsRequested && <Suspense fallback={null}><Settings /></Suspense>}
+      {/* On a phone, and in the simple interface (no sidebar to take over): a full-screen page. */}
+      {settingsRequested && (!desktop || isSimple(user)) && <Suspense fallback={null}><Settings /></Suspense>}
       <ProfileSheet />
       <ConfirmHost />
       <Shortcuts />
@@ -54,9 +60,23 @@ export function AppShell() {
       {desktop ? (
         // Figma « Boîte de réception · 1440 »: the sidebar on the app's ground, the work in a panel set 8 px in.
         <div className="flex min-w-0 flex-1 bg-sidebar">
-          <AppSidebar width={sidebarWidth} onWidthChange={setSidebarWidth} />
+          {settingsTakeover ? (
+            <Suspense fallback={<div className="w-60 shrink-0" />}>
+              <SettingsSidebar />
+            </Suspense>
+          ) : (
+            <AppSidebar width={sidebarWidth} onWidthChange={setSidebarWidth} />
+          )}
           <main className="my-2 mr-2 flex min-w-0 flex-1 overflow-hidden rounded-lg border bg-background">
-            <Workspace />
+            {/* The workspace stays mounted under the settings: its tabs, drafts and scroll are there on the way back. */}
+            <div className={cn("flex min-w-0 flex-1", settingsTakeover && "hidden")}>
+              <Workspace />
+            </div>
+            {settingsTakeover && (
+              <Suspense fallback={null}>
+                <SettingsMain />
+              </Suspense>
+            )}
           </main>
         </div>
       ) : (

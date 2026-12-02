@@ -328,6 +328,8 @@ export const conversation = pgTable("conversation", {
   title: text("title"),
   /** A group's (a project's) one-line description, shown in its settings. */
   description: text("description"),
+  /** A project's emoji, before its name in the sidebar and on its page; null = a folder. */
+  emoji: text("emoji"),
   /** A group's logo URL (`/api/conversations/<id>/avatar?v=…`); null = its participants' faces. */
   image: text("image"),
   /** Sorted pair of a direct conversation's participants (`a:<agent>|u:<user>`, `u:<a>|u:<b>`). */

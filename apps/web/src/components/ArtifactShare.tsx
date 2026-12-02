@@ -84,7 +84,6 @@ export function ArtifactShareMenu({ artifactId, trigger }: { artifactId: string;
       qc.setQueryData(artifactQuery(artifactId).queryKey, a);
       void qc.invalidateQueries({ queryKey: artifactsQuery.queryKey });
     },
-    meta: { success: (a: ArtifactDto) => t.changed[a.shareMode] },
   });
   return (
     <DropdownMenu>

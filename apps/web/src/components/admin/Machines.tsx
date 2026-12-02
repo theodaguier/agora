@@ -3,13 +3,12 @@ import { useState } from "react";
 import { SSH_NAME, type SshHostDto, type SshLogEntry, type SshProbe, type SshTestResult } from "@agora/core";
 import { common } from "@agora/core/i18n";
 import { FormLabel } from "@/components/FormLabel";
-import { CheckCircleIcon, MoreIcon, RefreshIcon, ServerIcon, TrashIcon } from "@/components/icons";
-import { ListCard, ListCardHeader, ListCardRows } from "@/components/list-card";
+import { PlusIcon, ServerIcon } from "@/components/icons";
+import { PaneBody, PaneHeader, paneRow, RowText, TwoPane } from "@/components/TwoPane";
+import { IdentityHeader, SettingsCard, SettingsItem, SettingsPage, useSettingsSelection } from "@/components/settings/parts";
 import { AgentTargets } from "@/components/marketplace/AgentTargets";
 import { Button } from "@/components/ui/button";
-import { CardAction, CardContent, CardTitle } from "@/components/ui/card";
-import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Card, CardContent, CardFooter } from "@/components/ui/card";
 import { Field, FieldDescription, FieldGroup, FieldLegend, FieldSet } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
@@ -23,7 +22,7 @@ import { copyText } from "@/lib/feedback";
 import { adminAgentsQuery } from "@/lib/queries";
 import { toneDot, toneText } from "@/components/views/tone";
 import { cn } from "@/lib/utils";
-import { ErrorText, LoadError, Loading, SectionHeader, SettingTile } from "./ui";
+import { ErrorText, LoadError, Loading } from "./ui";
 
 const hostsQuery = { queryKey: ["admin", "ssh"], queryFn: () => api<SshHostDto[]>("/admin/ssh") };
 // Probed again every 30 s while the page is open: the servers' status, not Agora's access to them.
@@ -152,128 +151,71 @@ const messages = defineMessages({
 
 const address = (h: Pick<SshHostDto, "username" | "host" | "port">) => `${h.username}@${h.host}${h.port !== 22 ? `:${h.port}` : ""}`;
 
-/** Settings › Machines: the SSH machines of the instance (apps/api ssh.ts). */
+/**
+ * Settings › Machines SSH (apps/api ssh.ts), Figma « Agora v3 · réglages » list pages: the machines on
+ * the left (« + » to add one), the selected machine on the right, its settings, key and use in cards.
+ */
 export function Machines() {
   const t = useT(messages);
-  const c = useT(common);
-  const qc = useQueryClient();
   const { data: hosts, isPending, error } = useQuery(hostsQuery);
-  // null: closed; "": new machine; otherwise the id of the machine being edited.
-  const [editing, setEditing] = useState<string | null>(null);
-  const invalidate = () => qc.invalidateQueries({ queryKey: hostsQuery.queryKey });
-  const remove = useMutation({
-    mutationFn: (id: string) => api(`/admin/ssh/${id}`, { method: "DELETE" }),
-    onSettled: invalidate,
-    meta: { success: c.deleted },
-  });
-  const forget = useMutation({
-    mutationFn: (id: string) => api(`/admin/ssh/${id}/forget-host-key`, { method: "POST" }),
-    onSettled: invalidate,
-    meta: { success: t.forgot },
-  });
-  const test = useTest();
+  // `?open=`: a machine's id, or `new` to add one; the first machine until another is picked.
+  const { open, selected, select } = useSettingsSelection(hosts?.[0]?.id);
   const { data: status } = useQuery({ ...statusQuery, enabled: !!hosts?.length });
+  const host = hosts?.find((h) => h.id === selected);
 
-  // Each fact on its own, spaced (never joined with « · »); only what differs from the default.
-  const facts = (h: SshHostDto) =>
-    [
-      address(h),
-      h.excludedAgentIds.length ? t.someBots(h.excludedAgentIds.length) : null,
-      h.lastUsedAt ? t.usedAgo(ageLabel(new Date(h.lastUsedAt))) : null,
-    ].filter((f): f is string => !!f);
-
-  return (
+  const list = (
     <>
-      <SectionHeader title={t.title} text={t.text} />
-      <ListCard>
-        <ListCardHeader>
-          <CardTitle>{t.listTitle}</CardTitle>
-          <CardAction>
-            <Button variant="outline" size="sm" onClick={() => setEditing("")}>
-              {t.add}
-            </Button>
-          </CardAction>
-        </ListCardHeader>
+      <PaneHeader
+        title={t.title}
+        count={hosts?.length}
+        action={
+          <Button variant="secondary" size="icon-sm" aria-label={t.newTitle} title={t.newTitle} aria-pressed={selected === NEW} onClick={() => select(NEW)}>
+            <PlusIcon />
+          </Button>
+        }
+      />
+      <PaneBody>
         {isPending ? (
-          <CardContent className="py-(--card-spacing)">
-            <Loading />
-          </CardContent>
+          <Loading />
         ) : error ? (
-          <CardContent className="py-(--card-spacing)">
-            <LoadError error={error} />
-          </CardContent>
-        ) : hosts?.length ? (
-          <ListCardRows>
-            {hosts.map((h) => (
-              <Item size="xs" key={h.id}>
-                <SettingTile>
-                  <ServerIcon />
-                </SettingTile>
-                <ItemContent className="min-w-0">
-                  <ItemTitle>{h.name}</ItemTitle>
-                  <ItemDescription className="flex min-w-0 items-center gap-3">
-                    {h.hostKeyFingerprint ? <ServerStatus probe={status?.[h.id]} /> : <span className={cn("shrink-0", toneText.warning)}>{t.untested}</span>}
-                    {facts(h).map((f) => (
-                      <span key={f} className="truncate">
-                        {f}
-                      </span>
-                    ))}
-                  </ItemDescription>
-                </ItemContent>
-                <ItemActions>
-                  <Button variant="outline" size="sm" onClick={() => setEditing(h.id)}>
-                    {t.edit}
-                  </Button>
-                  <DropdownMenu>
-                    <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label={t.more(h.name)} />}>
-                      <MoreIcon />
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end" className="w-52">
-                      <DropdownMenuItem onClick={() => test.mutate(h.id)}>
-                        <CheckCircleIcon />
-                        {t.test}
-                      </DropdownMenuItem>
-                      {h.hostKeyFingerprint && (
-                        <DropdownMenuItem
-                          onClick={async () => (await confirmAction({ title: t.forgetTitle(h.name), description: t.forgetText, action: t.forget })) && forget.mutate(h.id)}
-                        >
-                          <RefreshIcon />
-                          {t.forget}
-                        </DropdownMenuItem>
-                      )}
-                      <DropdownMenuSeparator />
-                      <DropdownMenuItem
-                        variant="destructive"
-                        onClick={async () => (await confirmAction({ title: t.removeTitle(h.name), description: t.removeText, action: c.delete })) && remove.mutate(h.id)}
-                      >
-                        <TrashIcon />
-                        {c.delete}
-                      </DropdownMenuItem>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                </ItemActions>
-              </Item>
-            ))}
-          </ListCardRows>
+          <LoadError error={error} />
+        ) : !hosts?.length ? (
+          <p className="px-2 text-ui text-muted-foreground">{t.empty}</p>
         ) : (
-          <CardContent className="py-(--card-spacing)">
-            <p className="text-sm text-muted-foreground">{t.empty}</p>
-          </CardContent>
+          <div role="list" className="flex flex-col gap-px">
+            {hosts.map((h) => (
+              <button key={h.id} type="button" role="listitem" aria-current={selected === h.id || undefined} className={paneRow(selected === h.id)} onClick={() => select(h.id)}>
+                <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground [&_svg]:size-3.5">
+                  <ServerIcon />
+                </span>
+                <RowText
+                  title={h.name}
+                  preview={address(h)}
+                  time={h.hostKeyFingerprint ? <ServerStatus probe={status?.[h.id]} /> : <span className={toneText.warning}>{t.untested}</span>}
+                />
+              </button>
+            ))}
+          </div>
         )}
-      </ListCard>
-      <Dialog open={editing !== null} onOpenChange={(open) => !open && setEditing(null)}>
-        {editing !== null && (
-          <MachineDialog
-            key={editing}
-            host={hosts?.find((h) => h.id === editing)}
-            onCreated={(h) => setEditing(h.id)}
-            onClose={() => setEditing(null)}
-          />
-        )}
-      </Dialog>
+      </PaneBody>
     </>
   );
+
+  const detail =
+    selected === NEW ? (
+      <MachinePane key={NEW} onSaved={(h) => select(h.id)} onRemoved={() => select(undefined)} />
+    ) : host ? (
+      <MachinePane key={host.id} host={host} onSaved={() => {}} onRemoved={() => select(undefined)} />
+    ) : null;
+
+  return (
+    <TwoPane list={list} detailOpen={!!open} onBack={() => select(undefined)}>
+      {detail}
+    </TwoPane>
+  );
 }
+
+const NEW = "new";
 
 /** Tests a machine; the toast says how it went (the first success pins its host key). */
 function useTest() {
@@ -290,22 +232,42 @@ function useTest() {
   });
 }
 
-function MachineDialog({ host, onCreated, onClose }: { host?: SshHostDto; onCreated: (h: SshHostDto) => void; onClose: () => void }) {
+/** A machine in the right pane: who it is, its key until it's reached, its settings, its actions, its recent use. */
+function MachinePane({ host, onSaved, onRemoved }: { host?: SshHostDto; onSaved: (h: SshHostDto) => void; onRemoved: () => void }) {
   const t = useT(messages);
   const c = useT(common);
   const qc = useQueryClient();
   const { data: agents = [] } = useQuery(adminAgentsQuery);
-  const [name, setName] = useState(host?.name ?? "");
-  const [hostname, setHostname] = useState(host?.host ?? "");
-  const [port, setPort] = useState(String(host?.port ?? 22));
-  const [username, setUsername] = useState(host?.username ?? "");
-  const [description, setDescription] = useState(host?.description ?? "");
+  const initial = {
+    name: host?.name ?? "",
+    host: host?.host ?? "",
+    port: String(host?.port ?? 22),
+    username: host?.username ?? "",
+    description: host?.description ?? "",
+    excluded: host?.excludedAgentIds ?? [],
+  };
+  const [name, setName] = useState(initial.name);
+  const [hostname, setHostname] = useState(initial.host);
+  const [port, setPort] = useState(initial.port);
+  const [username, setUsername] = useState(initial.username);
+  const [description, setDescription] = useState(initial.description);
   // Kept as the bots left out: every other bot, including one made later, reaches it.
-  const [excluded, setExcluded] = useState<string[]>(host?.excludedAgentIds ?? []);
+  const [excluded, setExcluded] = useState<string[]>(initial.excluded);
+  const invalidate = () => qc.invalidateQueries({ queryKey: hostsQuery.queryKey });
   // The test mode: probes the address as typed, saved or not.
   const probe = useMutation({
     mutationFn: () => api<SshProbe>("/admin/ssh/probe", { method: "POST", body: JSON.stringify({ host: hostname.trim(), port: Number(port) }) }),
     meta: { error: false },
+  });
+  const test = useTest();
+  const remove = useMutation({
+    mutationFn: () => api(`/admin/ssh/${host!.id}`, { method: "DELETE" }),
+    onSuccess: onRemoved,
+    onSettled: invalidate,
+  });
+  const forget = useMutation({
+    mutationFn: () => api(`/admin/ssh/${host!.id}/forget-host-key`, { method: "POST" }),
+    onSettled: invalidate,
   });
   const { data: status } = useQuery({ ...statusQuery, enabled: !!host });
   const shown = probe.isPending ? undefined : (probe.data ?? (host && hostname === host.host && Number(port) === host.port ? status?.[host.id] : undefined));
@@ -326,125 +288,175 @@ function MachineDialog({ host, onCreated, onClose }: { host?: SshHostDto; onCrea
         : api<SshHostDto>("/admin/ssh", { method: "POST", body: JSON.stringify(body) });
     },
     onSuccess: async (saved) => {
-      await qc.invalidateQueries({ queryKey: hostsQuery.queryKey });
-      // A new machine stays open on its key: it must be added to the machine before the test.
-      if (host) onClose();
-      else onCreated(saved);
+      await invalidate();
+      onSaved(saved);
     },
-    meta: { success: host ? c.saved : t.created, error: false },
+    // The pane stays open on the machine: the toast says it's saved; a new one opens on its key.
+    meta: { error: false, success: host ? c.saved : undefined },
   });
 
   const nameError = name && !SSH_NAME.test(name) ? t.nameInvalid : null;
   const portNumber = Number(port);
   const portValid = Number.isInteger(portNumber) && portNumber > 0 && portNumber < 65536;
   const valid = !!name && !nameError && !!hostname.trim() && !!username.trim() && portValid;
+  const dirty =
+    name !== initial.name ||
+    hostname !== initial.host ||
+    port !== initial.port ||
+    username !== initial.username ||
+    description !== initial.description ||
+    excluded.join() !== initial.excluded.join();
 
   return (
-    <DialogContent className="sm:max-w-lg">
-      <DialogHeader>
-        <DialogTitle>{host ? t.editTitle(host.name) : t.newTitle}</DialogTitle>
-        <DialogDescription>{t.dialogText}</DialogDescription>
-      </DialogHeader>
+    <SettingsPage>
+      <IdentityHeader
+        media={
+          <span className="flex size-14 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground [&_svg]:size-6">
+            <ServerIcon />
+          </span>
+        }
+        name={host?.name ?? t.newTitle}
+        line={host ? address(host) : t.dialogText}
+      />
+      {/* Not yet reached: putting its key on the machine is the next step, first. */}
+      {host && !host.hostKeyFingerprint && (
+        <Card>
+          <CardContent>
+            <PublicKey host={host} />
+          </CardContent>
+        </Card>
+      )}
       <form
-        id="ssh-machine"
-        className="max-h-[65vh] overflow-y-auto"
         onSubmit={(e) => {
           e.preventDefault();
           if (valid) save.mutate();
         }}
       >
-        <FieldGroup>
-          {/* Not yet reached: putting its key on the machine is the next step, first. */}
-          {host && !host.hostKeyFingerprint && <PublicKey host={host} />}
-          <Field data-invalid={!!nameError}>
-            <FormLabel htmlFor="ssh-name" required>
-              {t.name}
-            </FormLabel>
-            <Input
-              id="ssh-name"
-              autoComplete="off"
-              spellCheck={false}
-              autoFocus={!host}
-              aria-invalid={!!nameError}
-              value={name}
-              onChange={(e) => setName(e.target.value.toLowerCase())}
-            />
-            <FieldDescription>{nameError ?? t.nameHelp}</FieldDescription>
-          </Field>
-          <div className="grid grid-cols-[1fr_6rem] gap-3">
-            <Field>
-              <FormLabel htmlFor="ssh-host" required>
-                {t.host}
-              </FormLabel>
-              <Input
-                id="ssh-host"
-                autoComplete="off"
-                spellCheck={false}
-                value={hostname}
-                onChange={(e) => {
-                  setHostname(e.target.value);
-                  probe.reset();
-                }}
-              />
-              {probed && (
-                <FieldDescription>
-                  <ServerStatus probe={shown} detailed />
-                </FieldDescription>
+        <Card>
+          <CardContent>
+            <FieldGroup>
+              <Field data-invalid={!!nameError}>
+                <FormLabel htmlFor="ssh-name" required>
+                  {t.name}
+                </FormLabel>
+                <Input
+                  id="ssh-name"
+                  autoComplete="off"
+                  spellCheck={false}
+                  autoFocus={!host}
+                  aria-invalid={!!nameError}
+                  value={name}
+                  onChange={(e) => setName(e.target.value.toLowerCase())}
+                />
+                <FieldDescription>{nameError ?? t.nameHelp}</FieldDescription>
+              </Field>
+              <div className="grid grid-cols-[1fr_6rem] gap-3">
+                <Field>
+                  <FormLabel htmlFor="ssh-host" required>
+                    {t.host}
+                  </FormLabel>
+                  <Input
+                    id="ssh-host"
+                    autoComplete="off"
+                    spellCheck={false}
+                    value={hostname}
+                    onChange={(e) => {
+                      setHostname(e.target.value);
+                      probe.reset();
+                    }}
+                  />
+                  {probed && (
+                    <FieldDescription>
+                      <ServerStatus probe={shown} detailed />
+                    </FieldDescription>
+                  )}
+                </Field>
+                <Field>
+                  <FormLabel htmlFor="ssh-port" required>
+                    {t.port}
+                  </FormLabel>
+                  <Input
+                    id="ssh-port"
+                    inputMode="numeric"
+                    value={port}
+                    onChange={(e) => {
+                      setPort(e.target.value.replace(/\D/g, ""));
+                      probe.reset();
+                    }}
+                  />
+                </Field>
+              </div>
+              <Field>
+                <FormLabel htmlFor="ssh-user" required>
+                  {t.username}
+                </FormLabel>
+                <Input id="ssh-user" autoComplete="off" spellCheck={false} value={username} onChange={(e) => setUsername(e.target.value)} />
+              </Field>
+              <Field>
+                <FormLabel htmlFor="ssh-description">{t.description}</FormLabel>
+                <Textarea id="ssh-description" rows={2} value={description} onChange={(e) => setDescription(e.target.value)} />
+                <FieldDescription>{t.descriptionHelp}</FieldDescription>
+              </Field>
+              {agents.length > 0 && <AgentTargets legend={t.bots} hint={t.botsHelp} value={allowed} onChange={(ids) => setExcluded(agents.filter((a) => !ids.includes(a.id)).map((a) => a.id))} />}
+              <ErrorText error={probe.error} />
+              <ErrorText error={save.error} />
+            </FieldGroup>
+          </CardContent>
+          {(!host || dirty) && (
+            <CardFooter className="justify-end gap-2">
+              {/* Before it exists, check the address answers; once saved, its own test (with its key) does it. */}
+              {!host && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="mr-auto"
+                  title={t.probeHelp}
+                  disabled={!hostname.trim() || !portValid || probe.isPending}
+                  onClick={() => probe.mutate()}
+                >
+                  {probe.isPending ? t.testing : t.probe}
+                </Button>
               )}
-            </Field>
-            <Field>
-              <FormLabel htmlFor="ssh-port" required>
-                {t.port}
-              </FormLabel>
-              <Input
-                id="ssh-port"
-                inputMode="numeric"
-                value={port}
-                onChange={(e) => {
-                  setPort(e.target.value.replace(/\D/g, ""));
-                  probe.reset();
-                }}
-              />
-            </Field>
-          </div>
-          <Field>
-            <FormLabel htmlFor="ssh-user" required>
-              {t.username}
-            </FormLabel>
-            <Input id="ssh-user" autoComplete="off" spellCheck={false} value={username} onChange={(e) => setUsername(e.target.value)} />
-          </Field>
-          <Field>
-            <FormLabel htmlFor="ssh-description">{t.description}</FormLabel>
-            <Textarea id="ssh-description" rows={2} value={description} onChange={(e) => setDescription(e.target.value)} />
-            <FieldDescription>{t.descriptionHelp}</FieldDescription>
-          </Field>
-          {agents.length > 0 && <AgentTargets legend={t.bots} hint={t.botsHelp} value={allowed} onChange={(ids) => setExcluded(agents.filter((a) => !ids.includes(a.id)).map((a) => a.id))} />}
-          {host?.hostKeyFingerprint && <PublicKey host={host} />}
-          {host && <UsageLog host={host} />}
-          <ErrorText error={probe.error} />
-          <ErrorText error={save.error} />
-        </FieldGroup>
+              <Button type="submit" disabled={!valid || !dirty || save.isPending}>
+                {save.isPending ? c.saving : host ? c.save : c.create}
+              </Button>
+            </CardFooter>
+          )}
+        </Card>
       </form>
-      <DialogFooter>
-        {/* Before it exists, check the address answers; once saved, its own test (with its key) does it. */}
-        {!host && (
-          <Button
-            type="button"
-            variant="outline"
-            className="sm:mr-auto"
-            title={t.probeHelp}
-            disabled={!hostname.trim() || !portValid || probe.isPending}
-            onClick={() => probe.mutate()}
-          >
-            {probe.isPending ? t.testing : t.probe}
-          </Button>
-        )}
-        <DialogClose render={<Button variant="outline" />}>{c.cancel}</DialogClose>
-        <Button type="submit" form="ssh-machine" disabled={!valid || save.isPending}>
-          {save.isPending ? c.saving : host ? c.save : c.create}
-        </Button>
-      </DialogFooter>
-    </DialogContent>
+      {host?.hostKeyFingerprint && (
+        <Card>
+          <CardContent>
+            <PublicKey host={host} />
+          </CardContent>
+        </Card>
+      )}
+      {host && (
+        <SettingsCard>
+          {host.hostKeyFingerprint && (
+            <SettingsItem
+              label={t.forget}
+              chevron={false}
+              disabled={forget.isPending}
+              onClick={async () => (await confirmAction({ title: t.forgetTitle(host.name), description: t.forgetText, action: t.forget })) && forget.mutate()}
+            />
+          )}
+          <SettingsItem
+            label={c.delete}
+            tone="destructive"
+            disabled={remove.isPending}
+            onClick={async () => (await confirmAction({ title: t.removeTitle(host.name), description: t.removeText, action: c.delete })) && remove.mutate()}
+          />
+        </SettingsCard>
+      )}
+      {host && (
+        <Card>
+          <CardContent>
+            <UsageLog host={host} />
+          </CardContent>
+        </Card>
+      )}
+    </SettingsPage>
   );
 }
 

@@ -11,7 +11,6 @@ import {
   byCodePriority,
   codeSessionState,
   type CodeSessionState,
-  type CodeIssue,
   toolLabel,
   nextCodeMode,
   OTHER_ANSWER,
@@ -53,7 +52,6 @@ import {
   CloseCircleIcon,
   CodeIcon,
   DownloadIcon,
-  ExternalLinkIcon,
   FileEditIcon,
   FolderIcon,
   KeyIcon,
@@ -69,10 +67,14 @@ import {
   TrashIcon,
   WarningIcon,
   ChatQuestionIcon,
+  CopyIcon,
+  RebaseIcon,
 } from "@/components/icons";
 import { PendingFiles, SentAttachments } from "@/components/Attachments";
 import { BesideButton, besideMessages } from "@/components/BesideButton";
 import { PaneHeader } from "@/components/PaneHeader";
+import { DetailHeader } from "@/components/TwoPane";
+import { SessionLiveLine } from "@/components/sessions/SessionLiveLine";
 import { Shimmer } from "@/components/ai-elements/shimmer";
 import { TaskStatusIcon } from "@/components/Marks";
 import { CodePriorityIcon, CodeStateIcon, IssueIcon, STATE_TONE } from "@/components/CodeSessionMarks";
@@ -102,7 +104,6 @@ import {
   DropdownMenuContent,
   DropdownMenuGroup,
   DropdownMenuItem,
-  DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuSeparator,
@@ -126,6 +127,7 @@ import { Separator } from "@/components/ui/separator";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { Spinner } from "@/components/ui/spinner";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { SlashMenu, type SlashItem } from "@/components/SlashMenu";
 import { BrandLogo } from "@/components/BrandLogo";
@@ -163,6 +165,7 @@ import {
   writeCommitMessage,
 } from "@/lib/code-sessions";
 import { confirmAction } from "@/lib/confirm";
+import { copyText } from "@/lib/feedback";
 import { playSound } from "@/lib/sounds";
 import { dividerLabel, listTime } from "@/lib/dates";
 import { useDraft } from "@/lib/drafts";
@@ -399,7 +402,7 @@ export function CodeSessionsButton({
       dropCodeSession(qc, conversationId, id);
       onDeleted?.(id);
     },
-    meta: { loading: t.deleting, success: t.deleted },
+    meta: { loading: t.deleting },
   });
   const confirmDelete = async (s: CodeSession) => {
     if (await confirmAction({ title: t.deleteTitle(s.title), description: t.deleteHelp, action: t.deleteSession })) remove.mutate(s.id);
@@ -809,25 +812,32 @@ function useBack(conversationId: string) {
   return () => (canGoBack ? router.history.back() : router.navigate({ to: "/c/$conversationId", params: { conversationId } }));
 }
 
-/** A session as a workspace tab: the whole pane for its steps. A new one becomes the session its first instruction starts (`onStarted`). */
+/**
+ * A session as a workspace tab: the whole pane for its steps. A new one becomes the session its first
+ * instruction starts (`onStarted`). `embedded`: the right pane of the Sessions page (Figma « V3 · Sessions
+ * de code »), its list beside it: no way back, the page's own header; `onClose` then only follows a delete.
+ */
 export function CodeSessionPage({
   conversationId,
   sessionId,
   onClose,
   onStarted,
+  embedded,
 }: {
   conversationId: string;
   sessionId: string;
   onClose?: () => void;
   onStarted: (sessionId: string) => void;
+  embedded?: boolean;
 }) {
-  const onBack = useBack(conversationId);
+  const back = useBack(conversationId);
+  const onBack = embedded ? undefined : back;
   return (
     <section className="flex h-full min-w-0 flex-1 flex-col bg-background">
       {isNewCodeSession(sessionId) ? (
         <NewSessionView conversationId={conversationId} onStarted={onStarted} onClose={onClose} onBack={onBack} page />
       ) : (
-        <CodeSessionView conversationId={conversationId} sessionId={sessionId} onClose={onClose} onBack={onBack} page />
+        <CodeSessionView conversationId={conversationId} sessionId={sessionId} onClose={onClose} onBack={onBack} page embedded={embedded} />
       )}
     </section>
   );
@@ -1250,10 +1260,10 @@ function RepoCredentialsDialog({ conversationId, repo, open, onClose }: { conver
 }
 
 /**
- * A session, as wide as the conversation beside it: its header
- * (state, engine, issue, branch; its priority), then one stream: its pull request and files, its
- * tasks, what it said and did, and what waits for an answer at the end. The owner's field stays at the
- * bottom. `page`: a tab of its own, the close button closes it.
+ * Figma « V3 · Sessions de code » (749:927): a session, its header (its state, its title, its « … »),
+ * then what it did, in words: its text steps and the instructions it got, what waits for an answer at
+ * the end. « Modifications » only once it changed something. The owner's field stays at the bottom, its
+ * top line what it does now. `page`: a tab of its own; `embedded`: the Sessions page's right pane.
  */
 function CodeSessionView({
   conversationId,
@@ -1261,7 +1271,7 @@ function CodeSessionView({
   onClose,
   onBack,
   onDetach,
-  page,
+  embedded,
 }: {
   conversationId: string;
   sessionId: string;
@@ -1269,6 +1279,7 @@ function CodeSessionView({
   onBack?: () => void;
   onDetach?: () => void;
   page?: boolean;
+  embedded?: boolean;
 }) {
   const t = useT(messages);
   const c = useT(common);
@@ -1278,11 +1289,14 @@ function CodeSessionView({
   const scroller = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const [atBottom, setAtBottom] = useState(true);
+  const [tab, setTab] = useState<"progress" | "changes">("progress");
   const follow = useRef(true);
   const isAtBottom = (el: HTMLElement) => el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+  const changed = !!session && hasChanges(session);
+  const showChanges = changed && tab === "changes";
   // Avancement opens on its bottom, the latest exchanges, and follows the work while the reader stays there:
   // every time its content grows, and the "latest" button knows where the reader is without a scroll.
-  const loaded = !!session;
+  const loaded = !!session && !showChanges;
   useLayoutEffect(() => {
     const el = scroller.current;
     const inner = content.current;
@@ -1302,9 +1316,6 @@ function CodeSessionView({
   const approval = session?.approval;
   // What it waits for: at the end of its stream, right above the field where you answer.
   const pending = session && (approval || session.question) ? <SessionDecision conversationId={conversationId} session={session} canAnswer={owner} /> : null;
-  // A tab of its own on a large screen: its progress (tasks, branch and pull request) in a rail beside the stream.
-  const wide = useWide();
-  const rail = !!page && wide;
   // A new one comes into view: Avancement shows it, at the end of the stream.
   const waitingFor = approval?.id ?? session?.question?.text;
   useLayoutEffect(() => {
@@ -1319,8 +1330,12 @@ function CodeSessionView({
   const setPriority = useSetCodePriority({ id: sessionId, conversationId });
   const composer = useRef<{ addFiles: (files: FileList) => void }>(null);
   useGitRefresh(conversationId, sessionId, !!session?.git && !session.worktree?.removedAt);
-  const branch = session?.git?.branch ?? session?.worktree?.branch;
   const engineName = CODE_ENGINE_NAMES[session?.engine ?? "claude"];
+
+  const mark = session ? <CodeStateIcon state={codeSessionState(session)} /> : undefined;
+  const title = session?.title ?? t.codeSession;
+  // Figma's filled « … » on the Sessions page; a quiet one among the panel's other header buttons.
+  const menu = session && <SessionMenu conversationId={conversationId} session={session} owner={owner} onDeleted={onClose} quiet={!embedded} />;
 
   return (
     <FileDropPanel onFiles={owner ? (files) => composer.current?.addFiles(files) : undefined} label={t.drop(engineName)}>
@@ -1334,198 +1349,301 @@ function CodeSessionView({
           setPriority.mutate(p);
         }}
       >
-      <PaneHeader
-        onBack={onBack}
-        backLabel={c.back}
-        media={<EngineTile engine={session?.engine} />}
-        title={session?.title ?? t.codeSession}
-        // One line, who then where then what: the engine, its branch (opens on GitHub), its issue, then its state.
-        description={
-          session && (
-            <span className="flex min-w-0 items-center gap-3.5">
-              <span className="shrink-0">{engineName}</span>
-              {branch && (
-                <>
-                  {session.repo ? (
-                    <a
-                      href={`https://github.com/${session.repo}/tree/${encodeURI(branch)}`}
-                      target="_blank"
-                      rel="noreferrer"
-                      title={`${session.repo} · ${branch}`}
-                      className="flex min-w-0 items-center gap-1 rounded-sm outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
-                    >
-                      <BranchIcon className="size-3.5 shrink-0" />
-                      <span className="truncate">{branch}</span>
-                    </a>
-                  ) : (
-                    <span className="flex min-w-0 items-center gap-1">
-                      <BranchIcon className="size-3.5 shrink-0" />
-                      <span className="truncate">{branch}</span>
-                    </span>
-                  )}
-                </>
-              )}
-              {session.issue && (
-                <>
-                  <IssueMenu conversationId={conversationId} session={session} issue={session.issue} owner={owner} />
-                </>
-              )}
-              {owner ? (
-                <StatusMenu session={session} />
-              ) : (
-                <span className="flex shrink-0 items-center gap-1.5">
-                  <StatusIcon session={session} />
-                  <StatusText session={session} />
-                </span>
-              )}
-            </span>
-          )
-        }
-        actions={
-          <>
-            {session && <SessionDetails conversationId={conversationId} session={session} showModel={!owner} owner={owner} />}
-            {onDetach && <BesideButton onClick={onDetach} />}
-            {onClose && (
-              <Button variant="ghost" size="icon" aria-label={c.close} onClick={onClose}>
-                <CloseIcon />
-              </Button>
-            )}
-          </>
-        }
-      />
+        {/* One line: its state, its title, its « … ». Where it works and on what model are in the menu. */}
+        {embedded ? (
+          <DetailHeader mark={mark} title={title} actions={menu} />
+        ) : (
+          <PaneHeader
+            onBack={onBack}
+            backLabel={c.back}
+            media={mark}
+            title={title}
+            actions={
+              <>
+                {menu}
+                {onDetach && <BesideButton onClick={onDetach} />}
+                {onClose && (
+                  <Button variant="ghost" size="icon" aria-label={c.close} onClick={onClose}>
+                    <CloseIcon />
+                  </Button>
+                )}
+              </>
+            }
+          />
+        )}
 
-      {!session && error ? (
-        <div className="flex min-h-0 flex-1">
-          <Empty>
-            <EmptyHeader>
-              <EmptyMedia variant="icon">
-                <WarningIcon />
-              </EmptyMedia>
-              <EmptyTitle>{st.unreachableTitle}</EmptyTitle>
-              <EmptyDescription title={error.message}>{st.unreachable}</EmptyDescription>
-            </EmptyHeader>
-            <EmptyContent>
-              <Button variant="secondary" onClick={() => void refetch()}>
-                {c.retry}
-              </Button>
-            </EmptyContent>
-          </Empty>
-        </div>
-      ) : !session ? (
-        <div className="flex min-h-0 flex-1 flex-col gap-4 px-5 pt-2 pb-4">
-          <Skeleton className="h-16 w-full" />
-          {[0, 1, 2, 3].map((i) => (
-            <div key={i} className="flex items-start gap-2.5">
-              <Skeleton className="size-4 rounded-full" />
-              <div className="flex flex-1 flex-col gap-1.5">
+        {!session && error ? (
+          <div className="flex min-h-0 flex-1">
+            <Empty>
+              <EmptyHeader>
+                <EmptyMedia variant="icon">
+                  <WarningIcon />
+                </EmptyMedia>
+                <EmptyTitle>{st.unreachableTitle}</EmptyTitle>
+                <EmptyDescription title={error.message}>{st.unreachable}</EmptyDescription>
+              </EmptyHeader>
+              <EmptyContent>
+                <Button variant="secondary" onClick={() => void refetch()}>
+                  {c.retry}
+                </Button>
+              </EmptyContent>
+            </Empty>
+          </div>
+        ) : !session ? (
+          <div className="mx-auto flex min-h-0 w-full max-w-2xl flex-1 flex-col gap-4 px-5 pt-4 pb-4">
+            {[0, 1, 2, 3].map((i) => (
+              <div key={i} className="flex flex-col gap-1.5">
                 <Skeleton className="h-3.5 w-1/2" />
                 <Skeleton className="h-3 w-5/6" />
               </div>
-            </div>
-          ))}
-        </div>
-      ) : (
-        <>
-          {session.limit && <LimitAlert conversationId={conversationId} session={session} limit={session.limit} owner={owner} />}
+            ))}
+          </div>
+        ) : (
+          <>
+            {session.limit && <LimitAlert conversationId={conversationId} session={session} limit={session.limit} owner={owner} />}
 
-          <div className="flex min-h-0 flex-1">
-          <div className="flex min-w-0 flex-1 flex-col">
-          <div className="relative min-h-0 flex-1">
-            <div
-              ref={scroller}
-              onScroll={(e) => {
-                const bottom = isAtBottom(e.currentTarget);
-                follow.current = bottom;
-                setAtBottom(bottom);
-              }}
-              // Positioned, like the conversation's thread: its absolute elements stay within it.
-              className="relative h-full overflow-y-auto px-5 pt-2 pb-4"
-            >
-              <div ref={content} className="flex min-h-full flex-col">
-                <Overview conversationId={conversationId} session={session} owner={owner} decision={pending} rail={rail} />
-              </div>
-            </div>
-            {!atBottom && (
-              <Button
-                variant="secondary"
-                size="sm"
-                className="absolute bottom-3 left-1/2 -translate-x-1/2"
-                onClick={() => {
-                  follow.current = true;
-                  scroller.current?.scrollTo({ top: scroller.current.scrollHeight, behavior: "smooth" });
-                }}
-              >
-                {t.latest}
-              </Button>
+            {/* Its changes, once it made some: a tab beside its progress. */}
+            {changed && (
+              <Tabs value={tab} onValueChange={(v) => setTab(v as "progress" | "changes")} className="shrink-0 border-b px-4">
+                <TabsList variant="line">
+                  <TabsTrigger value="progress">{t.view.overview}</TabsTrigger>
+                  <TabsTrigger value="changes">{t.view.changes}</TabsTrigger>
+                </TabsList>
+              </Tabs>
             )}
-          </div>
 
-          <div className="flex shrink-0 flex-col gap-3 px-4 pt-2 pb-4">
-            {owner ? <SessionComposer ref={composer} conversationId={conversationId} session={session} /> : <p className="text-sm text-muted-foreground">{t.readOnly}</p>}
-          </div>
-          </div>
-          {rail && <ProgressRail conversationId={conversationId} session={session} owner={owner} />}
-          </div>
-        </>
-      )}
+            {showChanges ? (
+              <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+                <div className="mx-auto w-full max-w-2xl">
+                  <ChangesView conversationId={conversationId} session={session} owner={owner && !session.worktree?.removedAt} />
+                </div>
+              </div>
+            ) : (
+              <div className="relative min-h-0 flex-1">
+                <div
+                  ref={scroller}
+                  onScroll={(e) => {
+                    const bottom = isAtBottom(e.currentTarget);
+                    follow.current = bottom;
+                    setAtBottom(bottom);
+                  }}
+                  // Positioned, like the conversation's thread: its absolute elements stay within it.
+                  className="relative h-full overflow-y-auto px-5 pt-4 pb-4"
+                >
+                  <div ref={content} className="mx-auto flex min-h-full w-full max-w-2xl flex-col">
+                    <Overview conversationId={conversationId} session={session} owner={owner} decision={pending} />
+                  </div>
+                </div>
+                {!atBottom && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    className="absolute bottom-3 left-1/2 -translate-x-1/2"
+                    onClick={() => {
+                      follow.current = true;
+                      scroller.current?.scrollTo({ top: scroller.current.scrollHeight, behavior: "smooth" });
+                    }}
+                  >
+                    {t.latest}
+                  </Button>
+                )}
+              </div>
+            )}
+
+            <div className="mx-auto flex w-full max-w-2xl shrink-0 flex-col gap-3 px-4 pt-2 pb-4">
+              {owner ? (
+                <SessionComposer ref={composer} conversationId={conversationId} session={session} live={<SessionLiveLine session={session} steps={session.steps} />} />
+              ) : (
+                <>
+                  <SessionLiveLine session={session} steps={session.steps} />
+                  <p className="text-sm text-muted-foreground">{t.readOnly}</p>
+                </>
+              )}
+            </div>
+          </>
+        )}
       </div>
     </FileDropPanel>
   );
 }
 
-/** Its issue in a list's line: its mark and number, its title on hover. */
-function IssueRef({ issue }: { issue: CodeIssue }) {
-  return (
-    <span className="flex shrink-0 items-center gap-1" title={issue.title}>
-      <IssueIcon />#{issue.number}
-    </span>
-  );
-}
+/** It changed something worth a look: files, commits, a branch on GitHub or a pull request. */
+const hasChanges = (s: CodeSession) => !!s.git && (s.git.changes > 0 || s.git.ahead > 0 || s.git.pushed || !!s.git.pr);
 
-/** Its issue in the header: open it on GitHub; its owner detaches it when the session linked the wrong one. */
-function IssueMenu({ conversationId, session, issue, owner }: { conversationId: string; session: CodeSession; issue: CodeIssue; owner: boolean }) {
+/** What its « … » says that the header no longer does. */
+const menuMessages = defineMessages({
+  en: {
+    openPr: (n: number) => `Open pull request #${n}`,
+    openIssue: (n: number) => `Open issue #${n}`,
+    copyBranch: "Copy branch name",
+    openBranch: "Open the branch on GitHub",
+    reply: "Reply to the session..",
+  },
+  fr: {
+    openPr: (n: number) => `Ouvrir la pull request #${n}`,
+    openIssue: (n: number) => `Ouvrir l'issue #${n}`,
+    copyBranch: "Copier le nom de la branche",
+    openBranch: "Voir la branche sur GitHub",
+    reply: "Répondre à la session..",
+  },
+});
+
+/**
+ * The session's « … », the only action of its header: its owner's (priority, set aside or bring back,
+ * stop while it works), where its work is (its pull request, its issue, its branch), its details as plain
+ * lines (the model for those who cannot change it, the account, what it consumed), then the repository's
+ * secrets, detaching its issue and deleting it, each confirmed.
+ */
+function SessionMenu({ conversationId, session, owner, onDeleted, quiet }: { conversationId: string; session: CodeSession; owner: boolean; onDeleted?: () => void; quiet?: boolean }) {
   const t = useT(messages);
+  const m = useT(menuMessages);
+  const f = useFormat();
   const qc = useQueryClient();
+  const [credentials, setCredentials] = useState(false);
+  const park = useSetCodeParked();
+  const stop = useMutation({
+    mutationFn: () => stopCodeSession(conversationId, session.id),
+    onSuccess: (s) => applyCodeSession(qc, s),
+  });
   const detach = useMutation({
     mutationFn: () => detachCodeSessionIssue(conversationId, session.id),
     onSuccess: (s) => applyCodeSession(qc, s),
-    meta: { success: t.issue.detached },
   });
+  const remove = useMutation({
+    mutationFn: () => deleteCodeSession(conversationId, session.id),
+    onSuccess: () => {
+      dropCodeSession(qc, conversationId, session.id);
+      onDeleted?.();
+    },
+    meta: { loading: t.deleting },
+  });
+  const state = codeSessionState(session);
+  const working = state === "running" || state === "waiting";
+  const branch = session.git?.branch ?? session.worktree?.branch;
+  const repo = session.repo ?? session.git?.repo ?? null;
+  const pr = session.git?.pr;
+  const issue = session.issue;
+  const u = session.usage;
+  const lines = [
+    !owner && session.model ? { label: t.model, value: modelName(session.model) } : null,
+    owner && session.account?.email ? { label: t.account, value: session.account.email } : null,
+    u ? { label: t.usage, value: `${t.estimated(f.cost(u.costUsd))}, ${usageTime(u)}`, title: t.costNote } : null,
+  ].filter((x) => x !== null);
+  const links = !!pr || !!issue || !!branch;
+  const canSecrets = owner && !!session.repo;
+  if (!owner && !links && !lines.length) return null;
+  const confirmDelete = async () => {
+    if (await confirmAction({ title: t.deleteTitle(session.title), description: t.deleteHelp, action: t.deleteSession })) remove.mutate();
+  };
+  const confirmDetach = async () => {
+    if (issue && (await confirmAction({ title: t.issue.detachTitle(issue.number), description: t.issue.detachHelp, action: t.issue.detach }))) detach.mutate();
+  };
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger render={<Button variant="ghost" size="xs" title={issue.title} className="shrink-0" />}>
-        <IssueIcon data-icon="inline-start" />#{issue.number}
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="w-64">
-        <DropdownMenuGroup>
-          <DropdownMenuLabel className="truncate">{issue.title}</DropdownMenuLabel>
-          <DropdownMenuItem render={<a href={issue.url} target="_blank" rel="noreferrer" />}>
-            <ExternalLinkIcon />
-            {t.issue.open}
-          </DropdownMenuItem>
+    <>
+      <DropdownMenu>
+        <Tooltip>
+          <TooltipTrigger render={<DropdownMenuTrigger render={<Button variant={quiet ? "ghost" : "secondary"} size={quiet ? "icon" : "icon-sm"} aria-label={t.actions} />} />}>
+            <MoreIcon />
+          </TooltipTrigger>
+          <TooltipContent>{t.actions}</TooltipContent>
+        </Tooltip>
+        <DropdownMenuContent align="end" className="w-72">
           {owner && (
-            <DropdownMenuItem
-              variant="destructive"
-              onClick={async () => {
-                if (await confirmAction({ title: t.issue.detachTitle(issue.number), description: t.issue.detachHelp, action: t.issue.detach })) detach.mutate();
-              }}
-            >
-              <CloseIcon />
-              {t.issue.detach}
-            </DropdownMenuItem>
+            <DropdownMenuGroup>
+              <DropdownMenuSub>
+                <DropdownMenuSubTrigger>
+                  <CodePriorityIcon priority={session.priority} showNone />
+                  {t.priority}
+                  <span className="ml-auto text-muted-foreground">{t.priorities[session.priority]}</span>
+                </DropdownMenuSubTrigger>
+                <DropdownMenuSubContent className="w-56">
+                  <CodePriorityItems session={session} />
+                </DropdownMenuSubContent>
+              </DropdownMenuSub>
+              {working ? (
+                <DropdownMenuItem disabled={stop.isPending} onClick={() => stop.mutate()}>
+                  <CodeStateIcon state="stopped" />
+                  {stop.isPending ? t.stopping : t.stop}
+                </DropdownMenuItem>
+              ) : (
+                <DropdownMenuItem onClick={() => park.mutate({ conversationId, id: session.id, parked: !session.parked })}>
+                  <CodeStateIcon state={session.parked ? "idle" : "parked"} />
+                  {session.parked ? t.unpark : t.park}
+                </DropdownMenuItem>
+              )}
+            </DropdownMenuGroup>
           )}
-        </DropdownMenuGroup>
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
-}
-
-/** A session's tile: its engine's logo (Claude Code, Codex), as on its card in the thread; its name on hover. */
-function EngineTile({ engine, className }: { engine?: CodeEngine; className?: string }) {
-  return (
-    <span className={cn("flex size-6 shrink-0 items-center justify-center rounded-md bg-accent", className)} title={engine ? CODE_ENGINE_NAMES[engine] : undefined}>
-      {engine ? <ModelLogo provider={engine} className="size-3.5" /> : <TerminalIcon className="size-3.5 text-muted-foreground" />}
-    </span>
+          {links && (
+            <>
+              {owner && <DropdownMenuSeparator />}
+              <DropdownMenuGroup>
+                {pr && (
+                  <DropdownMenuItem render={<a href={pr.url} target="_blank" rel="noreferrer" />}>
+                    <RebaseIcon />
+                    {m.openPr(pr.number)}
+                  </DropdownMenuItem>
+                )}
+                {issue && (
+                  <DropdownMenuItem render={<a href={issue.url} target="_blank" rel="noreferrer" />}>
+                    <IssueIcon />
+                    {m.openIssue(issue.number)}
+                  </DropdownMenuItem>
+                )}
+                {branch && repo && (
+                  <DropdownMenuItem render={<a href={`https://github.com/${repo}/tree/${encodeURI(branch)}`} target="_blank" rel="noreferrer" />}>
+                    <BranchIcon />
+                    {m.openBranch}
+                  </DropdownMenuItem>
+                )}
+                {branch && (
+                  <DropdownMenuItem onClick={() => void copyText(branch)}>
+                    <CopyIcon />
+                    {m.copyBranch}
+                  </DropdownMenuItem>
+                )}
+              </DropdownMenuGroup>
+            </>
+          )}
+          {lines.length > 0 && (
+            <>
+              {(owner || links) && <DropdownMenuSeparator />}
+              <DropdownMenuGroup>
+                {lines.map((l) => (
+                  <div key={l.label} title={l.title} className="flex h-8 items-center justify-between gap-4 px-2 text-xs">
+                    <span className="shrink-0 text-muted-foreground">{l.label}</span>
+                    <span className="min-w-0 truncate tabular-nums">{l.value}</span>
+                  </div>
+                ))}
+              </DropdownMenuGroup>
+            </>
+          )}
+          {owner && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuGroup>
+                {canSecrets && (
+                  <DropdownMenuItem onClick={() => setCredentials(true)}>
+                    <KeyIcon />
+                    {t.credentials.open}
+                  </DropdownMenuItem>
+                )}
+                {issue && (
+                  <DropdownMenuItem variant="destructive" disabled={detach.isPending} onClick={() => void confirmDetach()}>
+                    <CloseIcon />
+                    {t.issue.detach}
+                  </DropdownMenuItem>
+                )}
+                <DropdownMenuItem variant="destructive" disabled={remove.isPending} onClick={() => void confirmDelete()}>
+                  <TrashIcon />
+                  {t.deleteSession}
+                </DropdownMenuItem>
+              </DropdownMenuGroup>
+            </>
+          )}
+        </DropdownMenuContent>
+      </DropdownMenu>
+      {canSecrets && <RepoCredentialsDialog conversationId={conversationId} repo={session.repo!} open={credentials} onClose={() => setCredentials(false)} />}
+    </>
   );
 }
 
@@ -1539,11 +1657,14 @@ function Section({ title, children }: { title: ReactNode; children: ReactNode })
   );
 }
 
-/** Aperçu: what waits for an answer, what it does now (or its answer, once it rests), its tasks, its exchanges. */
+/**
+ * Avancement: what it did, in words, as it does it (its text steps and the instructions it got; its
+ * actions stay out of the stream, the composer's top line says the one under way), its tasks first,
+ * what it waits for at the end. Short, it sits at the bottom, by the field, as a thread does.
+ */
 function Overview({
   session,
   owner,
-  rail,
   conversationId,
   decision,
 }: {
@@ -1552,21 +1673,14 @@ function Overview({
   owner: boolean;
   /** What it waits for an answer to: at the end of its stream, scrolled with it (never a card that scrolls inside). */
   decision: ReactNode;
-  /** Its progress is in the rail beside the stream: the stream holds its steps only. */
-  rail: boolean;
 }) {
   const t = useT(messages);
   const running = session.status === "running";
   const waiting = !!decision;
   // Its question to its bot is the decision below: its own step would say the same thing just above it.
   const steps = session.question ? session.steps.filter((s) => !(s.kind === "tool" && s.name === "mcp__agora__ask_bot" && s.status === "running")) : session.steps;
-  // What it does, as it does it: instructions, its words streaming, its actions; what it waits for at the end.
   return (
     <div className="flex flex-1 flex-col gap-6">
-      {!rail && <ChangesView conversationId={conversationId} session={session} owner={owner && !session.worktree?.removedAt} />}
-      {!rail && session.todos.length > 0 && (
-        <SessionTodos session={session} />
-      )}
       {session.steps.length === 0 && !waiting ? (
         <Empty className="flex-1">
           <EmptyHeader>
@@ -1577,36 +1691,16 @@ function Overview({
           </EmptyHeader>
         </Empty>
       ) : (
-        <div className="flex flex-col gap-4">
-          <Timeline steps={steps} running={running} />
-          {/* While it works and waits for nobody: what it does now, a light passing over the words. */}
-          {running && !waiting && (
-            <Shimmer as="p" className="text-ui">
-              {session.activity || t.status.running}
-            </Shimmer>
-          )}
-          {decision}
+        <div className="mt-auto flex flex-col gap-6">
+          {session.todos.length > 0 && <SessionTodos session={session} />}
+          <div className="flex flex-col gap-4">
+            <Timeline steps={steps} running={running} words />
+            {decision}
+          </div>
         </div>
       )}
       {owner && session.worktree && <WorktreeBanner conversationId={conversationId} session={session} worktree={session.worktree} />}
     </div>
-  );
-}
-
-/**
- * Figma « Session — panneau d'avancement »: beside the stream, what you check at a glance. Its tasks
- * (done over total), its branch and pull request with what to do next, its changed files.
- */
-function ProgressRail({ conversationId, session, owner }: { conversationId: string; session: CodeSessionDetail; owner: boolean }) {
-  const t = useT(messages);
-  const v = t.view;
-  return (
-    <aside aria-label={v.overview} className="flex w-80 shrink-0 flex-col gap-6 overflow-y-auto border-l bg-sidebar px-4 py-4">
-      {session.todos.length > 0 && (
-        <SessionTodos session={session} />
-      )}
-      <ChangesView conversationId={conversationId} session={session} owner={owner && !session.worktree?.removedAt} />
-    </aside>
   );
 }
 
@@ -1629,13 +1723,16 @@ function blocks(steps: CodeStep[]): Block[] {
   return out;
 }
 
-/** The steps of one level (the session's, or a subagent's), each subagent call holding its own. */
-function Timeline({ steps, running, parentId }: { steps: CodeStep[]; running: boolean; parentId?: string }) {
+/**
+ * The steps of one level (the session's, or a subagent's), each subagent call holding its own. `words`:
+ * the session's own stream, in plain language: its runs of actions are left out (noise lines).
+ */
+function Timeline({ steps, running, parentId, words }: { steps: CodeStep[]; running: boolean; parentId?: string; words?: boolean }) {
   const own = steps.filter((s) => parentOf(s) === parentId);
   const last = own.at(-1);
   return (
     <div className="flex flex-col gap-3">
-      {blocks(own).map((b) =>
+      {blocks(own).filter((b) => !(words && b.kind === "tools")).map((b) =>
         b.kind === "agents" ? (
           <SubagentBlock key={b.steps[0]!.id} steps={b.steps} all={steps} running={running} />
         ) : b.kind === "tools" ? (
@@ -1869,120 +1966,6 @@ const usageTime = (u: NonNullable<CodeSession["usage"]>) => {
 };
 
 /**
- * The session's « … » menu: its details as plain lines (the model for those who cannot change it, the
- * account, what it consumed), then its owner's actions (set it aside or bring it back, the repository's
- * secrets). Nothing to show: no button.
- */
-/**
- * The session's state under its title, changed right there (as its priority beside): set it aside or
- * bring it back, stop it while it works. Its owner only; others read it.
- */
-function StatusMenu({ session }: { session: CodeSession }) {
-  const tc = useT(codeSessions);
-  const qc = useQueryClient();
-  const park = useSetCodeParked();
-  const stop = useMutation({
-    mutationFn: () => stopCodeSession(session.conversationId, session.id),
-    onSuccess: (s) => applyCodeSession(qc, s),
-  });
-  const state = codeSessionState(session);
-  const working = state === "running" || state === "waiting";
-  const set = (parked: boolean) => park.mutate({ conversationId: session.conversationId, id: session.id, parked });
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger render={<Button variant="ghost" size="xs" className="-ml-2 text-muted-foreground" />}>
-        <StatusIcon session={session} />
-        <StatusText session={session} />
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="w-48">
-        <DropdownMenuGroup>
-          {session.parked ? (
-            <DropdownMenuItem onClick={() => set(false)}>
-              <CodeStateIcon state="idle" />
-              {tc.unpark}
-            </DropdownMenuItem>
-          ) : (
-            <DropdownMenuItem disabled={working} onClick={() => set(true)}>
-              <CodeStateIcon state="parked" />
-              {tc.park}
-            </DropdownMenuItem>
-          )}
-          {working && (
-            <DropdownMenuItem disabled={stop.isPending} onClick={() => stop.mutate()}>
-              <CodeStateIcon state="stopped" />
-              {stop.isPending ? tc.stopping : tc.stop}
-            </DropdownMenuItem>
-          )}
-        </DropdownMenuGroup>
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
-}
-
-function SessionDetails({ conversationId, session, showModel, owner }: { conversationId: string; session: CodeSession; showModel: boolean; owner: boolean }) {
-  const t = useT(messages);
-  const f = useFormat();
-  const [credentials, setCredentials] = useState(false);
-  const u = session.usage;
-  const lines = [
-    showModel && session.model ? { label: t.model, value: modelName(session.model) } : null,
-    owner && session.account?.email ? { label: t.account, value: session.account.email } : null,
-    u ? { label: t.usage, value: `${t.estimated(f.cost(u.costUsd))}, ${usageTime(u)}`, title: t.costNote } : null,
-  ].filter((x) => x !== null);
-  const canSecrets = owner && !!session.repo;
-  if (!lines.length && !canSecrets && !owner) return null;
-  return (
-    <>
-      <DropdownMenu>
-        <Tooltip>
-          <TooltipTrigger render={<DropdownMenuTrigger render={<Button variant="ghost" size="icon" aria-label={t.details} />} />}>
-            <MoreIcon />
-          </TooltipTrigger>
-          <TooltipContent>{t.details}</TooltipContent>
-        </Tooltip>
-        <DropdownMenuContent align="end" className="w-72">
-          {lines.length > 0 && (
-            <DropdownMenuGroup>
-              {lines.map((l) => (
-                <div key={l.label} title={l.title} className="flex h-8 items-center justify-between gap-4 px-2 text-xs">
-                  <span className="shrink-0 text-muted-foreground">{l.label}</span>
-                  <span className="min-w-0 truncate tabular-nums">{l.value}</span>
-                </div>
-              ))}
-            </DropdownMenuGroup>
-          )}
-          {owner && (
-            <>
-              {lines.length > 0 && <DropdownMenuSeparator />}
-              <DropdownMenuGroup>
-                <DropdownMenuSub>
-                  <DropdownMenuSubTrigger>
-                    <CodePriorityIcon priority={session.priority} showNone />
-                    {t.priority}
-                    <span className="ml-auto text-muted-foreground">{t.priorities[session.priority]}</span>
-                  </DropdownMenuSubTrigger>
-                  <DropdownMenuSubContent className="w-56">
-                    <CodePriorityItems session={session} />
-                  </DropdownMenuSubContent>
-                </DropdownMenuSub>
-              </DropdownMenuGroup>
-            </>
-          )}
-          {(lines.length > 0 || owner) && canSecrets && <DropdownMenuSeparator />}
-          {canSecrets && (
-            <DropdownMenuItem onClick={() => setCredentials(true)}>
-              <KeyIcon />
-              {t.credentials.open}
-            </DropdownMenuItem>
-          )}
-        </DropdownMenuContent>
-      </DropdownMenu>
-      {canSecrets && <RepoCredentialsDialog conversationId={conversationId} repo={session.repo!} open={credentials} onClose={() => setCredentials(false)} />}
-    </>
-  );
-}
-
-/**
  * Once its owner is done with a session started on a repository: the way to delete its worktree
  * (the branch stays in the clone). Deleted, what a new instruction does.
  */
@@ -1992,7 +1975,7 @@ function WorktreeBanner({ conversationId, session, worktree }: { conversationId:
   const remove = useMutation({
     mutationFn: () => removeCodeSessionWorktree(conversationId, session.id),
     onSuccess: (s) => applyCodeSession(qc, s),
-    meta: { loading: t.removing, success: t.removed },
+    meta: { loading: t.removing },
   });
   if (worktree.removedAt) return active(session.status) ? null : <p className="px-4 py-2 text-xs text-muted-foreground">{t.gone(worktree.branch)}</p>;
   // Its task is over: its PR merged, or closed without being merged.
@@ -2029,7 +2012,6 @@ function LimitAlert({ conversationId, session, limit, owner }: { conversationId:
       applyCodeSession(qc, s);
       void qc.invalidateQueries({ queryKey: codeAccountsQuery(conversationId).queryKey });
     },
-    meta: { success: t.switched },
   });
   const window = t.windows[limit.window] ?? limit.window;
   const at = limit.resetsAt ? new Date(limit.resetsAt).toLocaleString(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit" }) : "";
@@ -2455,7 +2437,6 @@ function BotQuestionBlock({ conversationId, session, question, canAnswer, inline
   const answer = useMutation({
     mutationFn: (text: string) => sendToCodeSession(conversationId, session.id, text),
     onSuccess: (s) => applyCodeSession(qc, s),
-    meta: { success: t.question.answered },
   });
   const options = question.options ?? [];
   const q = t.botQuestion;
@@ -2558,7 +2539,6 @@ function QuestionBlock({
         skip ? { choice: "deny" } : { choice: "once", answers: Object.fromEntries(questions.map((q) => [q.question, answerOf(choices[q.question])])) },
       ),
     onSuccess: (s) => applyCodeSession(qc, s),
-    meta: { success: (_: CodeSession, skip: boolean) => (skip ? undefined : t.question.answered) },
   });
   const set = (question: string, change: Partial<Choice>) =>
     setChoices((all) => ({ ...all, [question]: { ...(all[question] ?? { picked: [], other: "" }), ...change } }));
@@ -2660,7 +2640,6 @@ function PlanBlock({ conversationId, session, approval, canAnswer, inline }: { c
       applyCodeSession(qc, s);
       setFeedback("");
     },
-    meta: { success: (_: CodeSession, approve: boolean) => (approve ? t.plan.approved : t.plan.sentBack) },
   });
   return (
     <DecisionShell
@@ -2711,8 +2690,9 @@ function slashQuery(text: string, caret: number) {
  * Same field as the conversation's: the instruction, the session's mode and model, send. "/" at its
  * start lists Claude Code's skills and slash commands, as in its terminal; Shift+Tab switches the mode.
  */
-function SessionComposer({ conversationId, session, ref }: { conversationId: string; session: CodeSession; ref?: Ref<{ addFiles: (files: FileList) => void }> }) {
+function SessionComposer({ conversationId, session, live, ref }: { conversationId: string; session: CodeSession; live?: ReactNode; ref?: Ref<{ addFiles: (files: FileList) => void }> }) {
   const t = useT(messages);
+  const m = useT(menuMessages);
   const qc = useQueryClient();
   const area = useRef<HTMLTextAreaElement>(null);
   const { user } = useRouteContext({ from: "/app" });
@@ -2736,7 +2716,6 @@ function SessionComposer({ conversationId, session, ref }: { conversationId: str
   const mode = useMutation({
     mutationFn: (value: CodePermissionMode) => setCodeSessionMode(conversationId, session.id, value),
     onSuccess: (s) => applyCodeSession(qc, s),
-    meta: { success: (s: CodeSession) => t.modeChanged(t.modes[s.mode]) },
   });
   // While Claude Code works, the send button stops it; typing turns it back into send (an instruction mid-run).
   const canSend = !files.uploading && !send.isPending && (!!text.trim() || files.ids.length > 0);
@@ -2760,6 +2739,12 @@ function SessionComposer({ conversationId, session, ref }: { conversationId: str
       />
       {slash.menu}
       <ComposerBox>
+        {/* Figma « État de l'agent »: what it does now, on the field's top line (nothing while it rests). */}
+        {live && session.status === "running" && (
+          <InputGroupAddon align="block-start" className="border-b px-4 py-2.5">
+            {live}
+          </InputGroupAddon>
+        )}
         {files.files.length > 0 && (
           <InputGroupAddon align="block-start">
             <PendingFiles items={files.files} onRemove={files.remove} />
@@ -2772,17 +2757,7 @@ function SessionComposer({ conversationId, session, ref }: { conversationId: str
           autoFocus
           aria-expanded={slash.open}
           aria-autocomplete="list"
-          placeholder={
-            session.question
-              ? session.question.options?.length
-                ? t.placeholderAnswerOther
-                : t.placeholderAnswer
-              : active(session.status)
-                ? t.placeholderRunning
-                : slash.available
-                  ? t.placeholderIdleCommands
-                  : t.placeholderIdle
-          }
+          placeholder={session.question ? (session.question.options?.length ? t.placeholderAnswerOther : t.placeholderAnswer) : m.reply}
           onChange={(e) => {
             setText(e.target.value);
             slash.onChange(e.target.selectionStart);
@@ -3054,12 +3029,10 @@ const SessionModelPicker = memo(function SessionModelPicker({
   const change = useMutation({
     mutationFn: (next: string) => setCodeSessionModel(conversationId, sessionId, next),
     onSuccess: (s) => applyCodeSession(qc, s),
-    meta: { success: t.modelChanged },
   });
   const reason = useMutation({
     mutationFn: (next: Reasoning) => setCodeSessionReasoning(conversationId, sessionId, next),
     onSuccess: (s) => applyCodeSession(qc, s),
-    meta: { success: tr.changed },
   });
   const { data: models = [] } = useQuery(codeModelsQuery(conversationId, engine));
   const running = model ?? modelOf(models, null)?.id ?? null;

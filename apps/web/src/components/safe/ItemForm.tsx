@@ -4,7 +4,8 @@ import type { VaultItem, VaultItemInput, VaultItemKind, VaultItemSecret } from "
 import { ErrorText } from "@/components/admin/ui";
 import { FormLabel } from "@/components/FormLabel";
 import { Button } from "@/components/ui/button";
-import { DialogClose, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Card, CardContent, CardFooter } from "@/components/ui/card";
+import { IdentityHeader, SettingsPage } from "@/components/settings/parts";
 import { Field, FieldDescription, FieldGroup } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
@@ -13,7 +14,7 @@ import { api } from "@/lib/api";
 import { vaultSecretQuery } from "@/lib/queries";
 import { defineMessages, useT } from "@/i18n";
 import { common } from "@agora/core/i18n";
-import { generatePassword, safeMessages } from "./shared";
+import { generatePassword, ItemLogo, safeMessages } from "./shared";
 
 const messages = defineMessages({
   en: {
@@ -59,10 +60,22 @@ const initialValues = (item?: VaultItem): Values => ({
 });
 
 /**
- * Creates or edits an item of a vault, one form per kind. Secrets left empty on an edit keep
- * their value; the notes, kept with the secrets, are fetched to be edited.
+ * Creates or edits an item of a vault, one form per kind, in the Coffre-fort's right pane. Secrets
+ * left empty on an edit keep their value; the notes, kept with the secrets, are fetched to be edited.
  */
-export function ItemFormDialog({ vaultId, kind, item, onDone }: { vaultId: string; kind: VaultItemKind; item?: VaultItem; onDone: (item: VaultItem) => void }) {
+export function ItemForm({
+  vaultId,
+  kind,
+  item,
+  onDone,
+  onCancel,
+}: {
+  vaultId: string;
+  kind: VaultItemKind;
+  item?: VaultItem;
+  onDone: (item: VaultItem) => void;
+  onCancel: () => void;
+}) {
   const t = useT(messages);
   const s = useT(safeMessages);
   const c = useT(common);
@@ -116,7 +129,7 @@ export function ItemFormDialog({ vaultId, kind, item, onDone }: { vaultId: strin
       await Promise.all([qc.invalidateQueries({ queryKey: ["vaults", vaultId, "items"] }), qc.invalidateQueries({ queryKey: ["vaults"], exact: true })]);
       onDone(saved);
     },
-    meta: { success: item ? c.saved : t.added, error: false },
+    meta: { error: false },
   });
 
   const id = (key: string) => `vault-item-${key}`;
@@ -156,90 +169,97 @@ export function ItemFormDialog({ vaultId, kind, item, onDone }: { vaultId: strin
   );
 
   return (
-    <DialogContent className="max-h-dvh overflow-y-auto sm:max-w-md">
-      <DialogHeader>
-        <DialogTitle>{item ? s.editKind[kind] : s.newKind[kind]}</DialogTitle>
-      </DialogHeader>
+    <SettingsPage>
+      <IdentityHeader
+        media={<ItemLogo item={{ kind, website: v("website") || null, title: v("title") }} className="size-14 rounded-xl" />}
+        name={item ? s.editKind[kind] : s.newKind[kind]}
+        line={item?.title}
+      />
       <form
-        id="vault-item"
         onSubmit={(e) => {
           e.preventDefault();
           setTried(true);
           if (valid) save.mutate();
         }}
       >
-        <FieldGroup>
-          {text("title", { required: true, autoFocus: true })}
-          {kind === "login" && (
-            <>
-              {text("website", { inputMode: "url" })}
-              {text("username", { autoComplete: "off" })}
+        <Card>
+          <CardContent>
+            <FieldGroup>
+              {text("title", { required: true, autoFocus: true })}
+              {kind === "login" && (
+                <>
+                  {text("website", { inputMode: "url" })}
+                  {text("username", { autoComplete: "off" })}
+                  <Field>
+                    <FormLabel htmlFor={id("password")}>{s.field.password}</FormLabel>
+                    <InputGroup>
+                      <InputGroupInput
+                        id={id("password")}
+                        type={shown ? "text" : "password"}
+                        autoComplete="new-password"
+                        spellCheck={false}
+                        className="font-mono"
+                        value={v("password")}
+                        onChange={set("password")}
+                      />
+                      <InputGroupAddon align="inline-end">
+                        <InputGroupButton onClick={() => setShown((x) => !x)}>{shown ? t.hide : t.show}</InputGroupButton>
+                        <InputGroupButton
+                          onClick={() => {
+                            setValues((x) => ({ ...x, password: generatePassword() }));
+                            setShown(true);
+                          }}
+                        >
+                          {t.generate}
+                        </InputGroupButton>
+                      </InputGroupAddon>
+                    </InputGroup>
+                    {item && <FieldDescription>{t.keepPassword}</FieldDescription>}
+                  </Field>
+                </>
+              )}
+              {kind === "card" && (
+                <>
+                  {text("holder", { autoComplete: "off" })}
+                  {secretInput("number", item ? t.keepNumber : null, numberError)}
+                  <div className="grid grid-cols-2 gap-4">
+                    {text("expiry", { placeholder: t.expiryHint, inputMode: "numeric", error: expiryError })}
+                    {secretInput("cvc", item ? t.keepCvc : null, cvcError)}
+                  </div>
+                </>
+              )}
+              {kind === "contact" && (
+                <>
+                  {text("name")}
+                  {text("email", { type: "email", inputMode: "email" })}
+                  {text("phone", { type: "tel", inputMode: "tel" })}
+                  {text("address")}
+                  {text("company")}
+                </>
+              )}
               <Field>
-                <FormLabel htmlFor={id("password")}>{s.field.password}</FormLabel>
-                <InputGroup>
-                  <InputGroupInput
-                    id={id("password")}
-                    type={shown ? "text" : "password"}
-                    autoComplete="new-password"
-                    spellCheck={false}
-                    className="font-mono"
-                    value={v("password")}
-                    onChange={set("password")}
-                  />
-                  <InputGroupAddon align="inline-end">
-                    <InputGroupButton onClick={() => setShown((x) => !x)}>{shown ? t.hide : t.show}</InputGroupButton>
-                    <InputGroupButton
-                      onClick={() => {
-                        setValues((x) => ({ ...x, password: generatePassword() }));
-                        setShown(true);
-                      }}
-                    >
-                      {t.generate}
-                    </InputGroupButton>
-                  </InputGroupAddon>
-                </InputGroup>
-                {item && <FieldDescription>{t.keepPassword}</FieldDescription>}
+                <FormLabel htmlFor={id("notes")}>{s.field.notes}</FormLabel>
+                <Textarea
+                  id={id("notes")}
+                  rows={3}
+                  disabled={!!item && notes === null && stored.isPending}
+                  value={notes ?? stored.data?.notes ?? ""}
+                  onChange={(e) => setNotes(e.target.value)}
+                />
               </Field>
-            </>
-          )}
-          {kind === "card" && (
-            <>
-              {text("holder", { autoComplete: "off" })}
-              {secretInput("number", item ? t.keepNumber : null, numberError)}
-              <div className="grid grid-cols-2 gap-4">
-                {text("expiry", { placeholder: t.expiryHint, inputMode: "numeric", error: expiryError })}
-                {secretInput("cvc", item ? t.keepCvc : null, cvcError)}
-              </div>
-            </>
-          )}
-          {kind === "contact" && (
-            <>
-              {text("name")}
-              {text("email", { type: "email", inputMode: "email" })}
-              {text("phone", { type: "tel", inputMode: "tel" })}
-              {text("address")}
-              {text("company")}
-            </>
-          )}
-          <Field>
-            <FormLabel htmlFor={id("notes")}>{s.field.notes}</FormLabel>
-            <Textarea
-              id={id("notes")}
-              rows={3}
-              disabled={!!item && notes === null && stored.isPending}
-              value={notes ?? stored.data?.notes ?? ""}
-              onChange={(e) => setNotes(e.target.value)}
-            />
-          </Field>
-          <ErrorText error={save.error} />
-        </FieldGroup>
+              <ErrorText error={save.error} />
+            </FieldGroup>
+          </CardContent>
+          <CardFooter className="justify-end gap-2">
+            <Button type="button" variant="outline" onClick={onCancel}>
+              {c.cancel}
+            </Button>
+            <Button type="submit" disabled={save.isPending || (tried && !valid)}>
+              {save.isPending ? c.saving : item ? c.save : c.add}
+            </Button>
+          </CardFooter>
+        </Card>
       </form>
-      <DialogFooter>
-        <DialogClose render={<Button variant="outline" />}>{c.cancel}</DialogClose>
-        <Button type="submit" form="vault-item" disabled={save.isPending || (tried && !valid)}>
-          {save.isPending ? c.saving : item ? c.save : c.add}
-        </Button>
-      </DialogFooter>
-    </DialogContent>
+    </SettingsPage>
   );
 }

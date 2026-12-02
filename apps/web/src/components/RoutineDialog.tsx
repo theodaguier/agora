@@ -124,7 +124,7 @@ function RoutineForm({ conversationId, routine, onDone }: { conversationId: stri
       await refreshRoutines(qc, conversationId);
       onDone();
     },
-    meta: { success: c.saved, error: false },
+    meta: { error: false },
   });
 
   return (
@@ -232,7 +232,7 @@ export function DeleteRoutineDialog({
       await refreshRoutines(qc, conversationId);
       onOpenChange(false);
     },
-    meta: { success: c.deleted, error: false },
+    meta: { error: false },
   });
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -265,7 +265,6 @@ export function useToggleRoutine(conversationId: string, routine: Routine) {
     mutationFn: () =>
       api<Routine>(routinePath(conversationId, routine.id), { method: "PATCH", body: JSON.stringify({ enabled: !routine.enabled }) }),
     onSettled: () => refreshRoutines(qc, conversationId),
-    meta: { success: (r: Routine) => (r.enabled ? t.resumed : t.paused) },
   });
 }
 

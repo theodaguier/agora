@@ -9,7 +9,7 @@ import { Hole } from "./shapes";
  * Which drawings the app uses: the house ones (below), or Lucide's / Phosphor's / Hugeicons' under
  * the same names (lucide.tsx, phosphor.tsx, @agora/core/hugeicons). Switch back to "house" to return to the house style.
  */
-const ICON_SET: "house" | "lucide" | "phosphor" | "hugeicons" = "hugeicons";
+const ICON_SET: "house" | "lucide" | "phosphor" | "hugeicons" = "lucide";
 
 export type IconProps = Omit<SVGProps<SVGSVGElement>, "children"> & {
   /** Width and height, in px or any CSS length. A `size-*` class overrides it. */

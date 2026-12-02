@@ -199,7 +199,6 @@ export function useDeleteMessage(conversationId: string) {
   const remove = useMutation({
     mutationFn: (id: string) => deleteMessage(conversationId, id),
     onSuccess: (_, id) => qc.setQueryData<Message[]>(messagesQuery(conversationId).queryKey, (old) => old && removeMessage(old, id)),
-    meta: { success: t.deleted },
   });
   return async (id: string) => {
     if (await confirmAction({ title: t.deleteTitle, description: t.deleteBody, action: t.delete })) remove.mutate(id);

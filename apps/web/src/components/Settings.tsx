@@ -1,20 +1,45 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useRouteContext, useRouter } from "@tanstack/react-router";
-import { BotIcon, BuildingIcon, CodeIcon, CalendarClockIcon, FileTextIcon, CheckCircleIcon, LayersIcon, PaletteIcon, BrainIcon, ChartIcon, KeyIcon, LockIcon, MonitorIcon, RefreshIcon, PlugIcon, ServerIcon, SlidersIcon, ShieldCheckIcon, SmartphoneIcon, UsersIcon, CloseIcon, SearchIcon, type IconComponent, ChevronLeftIcon } from "@/components/icons";
-import { lazy, Suspense, useEffect, useState } from "react";
+import {
+  BotIcon,
+  BuildingIcon,
+  CalendarClockIcon,
+  ChartIcon,
+  CheckCircleIcon,
+  ArrowLeftIcon,
+  CloseIcon,
+  FileTextIcon,
+  KeyIcon,
+  LayersIcon,
+  LockIcon,
+  MonitorIcon,
+  PaletteIcon,
+  BrainIcon,
+  PlugIcon,
+  RefreshIcon,
+  SearchIcon,
+  ServerIcon,
+  ShieldCheckIcon,
+  SlidersIcon,
+  SmartphoneIcon,
+  UsersIcon,
+  type IconComponent,
+} from "@/components/icons";
+import { toast } from "sonner";
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
+import { isSimple } from "@agora/core";
+import { common, simple } from "@agora/core/i18n";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
-import { useDesktop } from "@/lib/workspace";
 import { Access } from "@/components/admin/Access";
 import { AppIntegrations } from "@/components/admin/AppIntegrations";
 import { Agents } from "@/components/admin/Agents";
 import { Models } from "@/components/admin/Models";
 import { OrgSettings } from "@/components/admin/OrgSettings";
-import { Loading, RestartProvider, SectionHeader, SettingsGroup, SettingsRow } from "@/components/admin/ui";
+import { Loading, RestartProvider, SectionHeader } from "@/components/admin/ui";
 import { NewBotsAllTools, RequireTwoFactor } from "@/components/admin/Security";
 import { Status } from "@/components/admin/Status";
 import { Updates } from "@/components/admin/Updates";
 import { Users } from "@/components/admin/Users";
-import { Vault } from "@/components/admin/Vault";
 import { Machines } from "@/components/admin/Machines";
 import { Safe } from "@/components/safe/Safe";
 import { Appearance } from "@/components/Appearance";
@@ -23,16 +48,33 @@ import { TwoFactor } from "@/components/TwoFactor";
 import { AvailabilityEditor } from "@/components/AvailabilityEditor";
 import { WikiMemory } from "@/components/admin/WikiMemory";
 import { DigestSettings } from "@/components/admin/DigestSettings";
-import { AvatarField, ProfileFields, type AvatarChange } from "@/components/ProfileFields";
-import { readProfile } from "@/lib/profile";
+import { PersonAvatar } from "@/components/ConversationAvatar";
+import { AvatarCropDialog } from "@/components/AvatarCropDialog";
+import { FormLabel } from "@/components/FormLabel";
+import { IdentityHeader, SettingsCard, SettingsItem, SettingsPage, SettingsSection } from "@/components/settings/parts";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import {
+  Sidebar,
+  SidebarContent,
+  SidebarGroup,
+  SidebarGroupContent,
+  SidebarGroupLabel,
+  SidebarHeader,
+  SidebarMenu,
+  SidebarMenuButton,
+  SidebarMenuItem,
+} from "@/components/ui/sidebar";
 import { api, uploadAvatar, type ProfileInput } from "@/lib/api";
 import { authClient } from "@/lib/auth";
+import { confirmAction } from "@/lib/confirm";
+import { cropAvatar, readImage } from "@/lib/avatar";
+import { useOrgName } from "@/lib/org";
+import { useOpenParam } from "@/lib/open-param";
 import { closeSettings, openSettings, type SettingsTab, useSettingsTab } from "@/lib/settings";
 import { defineMessages, useT } from "@/i18n";
-import { common } from "@agora/core/i18n";
-import { cn } from "@/lib/utils";
 
 // Recharts only loads with the usage and server tabs.
 const Usage = lazy(() => import("@/components/Usage").then((m) => ({ default: m.Usage })));
@@ -62,6 +104,8 @@ const tabs: { id: SettingsTab; icon: IconComponent; group: Group; admin?: true }
   { id: "updates", icon: RefreshIcon, group: "instance", admin: true },
 ];
 
+type ProfileField = "firstName" | "lastName" | "username" | "title" | "bio";
+
 const messages = defineMessages({
   en: {
     settings: "Settings",
@@ -88,7 +132,6 @@ const messages = defineMessages({
       updates: "Updates",
     } as Record<SettingsTab, string>,
     profile: "Profile",
-    generalHelp: "Your profile, as colleagues and bots see it.",
     account: "Account",
     email: "Email",
     orgRole: "Role in the organization",
@@ -99,8 +142,16 @@ const messages = defineMessages({
     noMatch: "No setting matches.",
     admin: "Admin",
     member: "Member",
-    signOut: "Sign out",
-    profileSaved: "Profile saved.",
+    roleIn: (admin: boolean, org: string) => `${admin ? "admin" : "member"} at ${org}`,
+    fields: { firstName: "First name", lastName: "Last name", username: "Username", title: "Role", bio: "Bio" } as Record<ProfileField, string>,
+    emptyField: { firstName: "Add a first name", lastName: "Add a last name", username: "Choose a username", title: "Add a role", bio: "Add a bio" } as Record<ProfileField, string>,
+    placeholders: { firstName: "", lastName: "", username: "first.last", title: "Developer, spouse…", bio: "A few words about you and what you do here." } as Record<ProfileField, string>,
+    changePhoto: "Change photo",
+    addPhoto: "Add a photo",
+    removePhoto: "Remove",
+    removePhotoTitle: "Remove your profile photo?",
+    removePhotoBody: "Your initials will show instead.",
+    unreadable: "This image couldn't be read.",
     availabilityHelp: "Colleagues and bots see when you're away or outside your working hours: they're told before writing to you, and bots avoid calling on you.",
   },
   fr: {
@@ -128,7 +179,6 @@ const messages = defineMessages({
       updates: "Mises à jour",
     },
     profile: "Profil",
-    generalHelp: "Ton profil, visible par tes collègues et les bots.",
     account: "Compte",
     email: "E-mail",
     orgRole: "Rôle dans l'organisation",
@@ -139,41 +189,116 @@ const messages = defineMessages({
     noMatch: "Aucun réglage ne correspond.",
     admin: "Admin",
     member: "Membre",
-    signOut: "Se déconnecter",
-    profileSaved: "Profil enregistré.",
+    // « admin d'E-Do Studio », « membre de Acme »: elided before a vowel.
+    roleIn: (admin: boolean, org: string) => `${admin ? "admin" : "membre"} ${/^[aeiouyhàâéèêëîïôûü]/i.test(org) ? "d'" : "de "}${org}`,
+    fields: { firstName: "Prénom", lastName: "Nom", username: "Nom d'utilisateur", title: "Rôle", bio: "Bio" },
+    emptyField: { firstName: "Ajouter un prénom", lastName: "Ajouter un nom", username: "Choisir un nom d'utilisateur", title: "Ajouter un rôle", bio: "Ajouter une bio" },
+    placeholders: { firstName: "", lastName: "", username: "prenom.nom", title: "Développeur, conjoint…", bio: "Quelques mots sur toi, ce que tu fais ici." },
+    changePhoto: "Changer la photo",
+    addPhoto: "Ajouter une photo",
+    removePhoto: "Retirer",
+    removePhotoTitle: "Retirer ta photo de profil ?",
+    removePhotoBody: "Tes initiales s'afficheront à la place.",
+    unreadable: "Cette image n'a pas pu être lue.",
     availabilityHelp: "Tes collègues et les bots voient quand tu es absent·e ou hors de tes horaires : ils sont prévenus avant de t'écrire, et les bots évitent de te solliciter.",
   },
 });
 
+/** The tabs this account sees: the admin ones only for admins. */
+function useVisibleTabs() {
+  const { user } = useRouteContext({ from: "/app" });
+  return tabs.filter((t) => !t.admin || user.role === "admin");
+}
+
+/** The open tab, once checked: the technical secrets live in the Coffre-fort, and a tab this account can't see falls back to General. */
+function useOpenTab(): SettingsTab {
+  const requested = useSettingsTab() ?? "general";
+  const visible = useVisibleTabs();
+  const wanted = requested === "vault" ? "safe" : requested;
+  return visible.some((t) => t.id === wanted) ? wanted : "general";
+}
+
 /**
- * The settings: a modal over the app, its navigation on the left (on top on a phone). Mounted once in AppShell; opened via openSettings().
+ * Desktop (Figma « Agora v3 · réglages », Linear's way): the settings take over the sidebar. Its
+ * column becomes their navigation; the tab renders in the main panel (SettingsMain). AppShell swaps
+ * them in while settings are open.
+ */
+export function SettingsSidebar() {
+  useSetAsideOpen(true);
+  // Escape leaves the settings, unless a dialog, menu or list above them takes it.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      if (document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]')) return;
+      closeSettings();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, []);
+  return (
+    <Sidebar collapsible="none" className="w-60 shrink-0">
+      <SettingsNav />
+    </Sidebar>
+  );
+}
+
+/**
+ * `?open=` belongs to the page under the settings while they show their own lists' selection in it:
+ * set aside when they open, put back when they close.
+ */
+function useSetAsideOpen(active: boolean) {
+  const [open, setOpen] = useOpenParam();
+  const aside = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!active) return;
+    aside.current = open;
+    if (open) setOpen(undefined);
+    return () => setOpen(aside.current);
+    // Only on opening and closing.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active]);
+}
+
+/** The open tab, in AppShell's main panel. */
+export function SettingsMain() {
+  const tab = useOpenTab();
+  return (
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <SettingsContent key={tab} tab={tab} />
+    </div>
+  );
+}
+
+/**
+ * Phone, and the simple interface (no sidebar to take over): the settings as a full-screen page,
+ * their navigation on top on a phone, on the left otherwise. Opened via openSettings().
  */
 export function Settings() {
-  const tab = useSettingsTab();
+  const requested = useSettingsTab();
+  const open = useOpenTab();
   const t = useT(messages);
   const c = useT(common);
-  // Content stays visible during the close animation; each opening starts from the requested tab.
-  const [prev, setPrev] = useState(tab);
-  const [opened, setOpened] = useState({ tab: tab ?? "general", n: 0 });
-  if (tab !== prev) {
-    setPrev(tab);
-    if (tab) setOpened((o) => ({ tab, n: o.n + 1 }));
-  }
+  useSetAsideOpen(requested !== null);
+  // The tab stays on screen during the close animation.
+  const [tab, setTab] = useState(open);
+  if (requested !== null && open !== tab) setTab(open);
 
   return (
-    <Dialog open={tab !== null} onOpenChange={(open) => !open && closeSettings()}>
+    <Dialog open={requested !== null} onOpenChange={(open) => !open && closeSettings()}>
       <DialogContent
         showCloseButton={false}
         // Opened with the mouse, nothing is focused: no ring around the search before you type.
         initialFocus={(type) => type === "keyboard"}
-        // Desktop: a page over the app, as Linear's: the navigation where the sidebar is, the tab in the same inset panel.
         className="flex h-dvh flex-col gap-0 overflow-hidden p-0 sm:top-0 sm:left-0 sm:h-dvh sm:max-h-none sm:w-full sm:max-w-none sm:translate-x-0 sm:translate-y-0 sm:flex-row sm:rounded-none sm:bg-sidebar sm:ring-0"
       >
         <DialogTitle className="sr-only">{t.settings}</DialogTitle>
-        <SettingsBody key={opened.n} initial={opened.tab} />
-        <DialogClose
-          render={<Button variant="ghost" size="icon-sm" className="absolute top-3 right-3 sm:hidden" />}
-        >
+        <Sidebar collapsible="none" className="max-h-60 w-full shrink-0 border-b pr-10 sm:max-h-none sm:w-60 sm:border-b-0 sm:pr-0">
+          <SettingsNav />
+        </Sidebar>
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background sm:my-2 sm:mr-2 sm:overflow-hidden sm:rounded-lg sm:border">
+          <SettingsContent key={tab} tab={tab} />
+        </div>
+        <DialogClose render={<Button variant="ghost" size="icon-sm" className="absolute top-3 right-3 sm:hidden" />}>
           <CloseIcon />
           <span className="sr-only">{c.close}</span>
         </DialogClose>
@@ -182,266 +307,365 @@ export function Settings() {
   );
 }
 
-function SettingsBody({ initial }: { initial: SettingsTab }) {
-  const { user } = useRouteContext({ from: "/app" });
-  const visible = tabs.filter((t) => !t.admin || user.role === "admin");
-  // The technical secrets live in the Coffre-fort now: a link to them opens it.
-  const wanted = initial === "vault" ? "safe" : initial;
-  const [tab, setTab] = useState<SettingsTab>(visible.some((t) => t.id === wanted) ? wanted : "general");
+/** « Retour à l'app », the search, then the tabs in their groups: the app sidebar's rows. */
+function SettingsNav() {
+  const m = useT(messages);
+  const visible = useVisibleTabs();
+  const tab = useOpenTab();
+  const [, setOpen] = useOpenParam();
+  const [q, setQ] = useState("");
+  const query = q.trim().toLowerCase();
+  const shown = visible.filter((x) => m.tabs[x.id].toLowerCase().includes(query));
+  const row = "h-7.5 gap-2.5 text-ui data-active:font-normal";
   return (
     <>
-      {/* Figma « Réglages »: the navigation on the sidebar's ground, a hairline, then the tab. */}
-      <nav className="flex max-h-60 shrink-0 flex-col border-b bg-sidebar px-3 pt-3.5 pb-3 pr-12 sm:max-h-none sm:w-60 sm:border-b-0 sm:pr-3">
-        <SettingsNav tabs={visible} tab={tab} onSelect={setTab} />
-      </nav>
-      <div className="flex min-h-0 min-w-0 flex-1 bg-background sm:my-2 sm:mr-2 sm:overflow-hidden sm:rounded-lg sm:border">
-        <SettingsContent tab={tab} />
-      </div>
-    </>
-  );
-}
-
-/** The settings' navigation: a search, then the tabs in their groups. */
-function SettingsNav({ tabs: visible, tab, onSelect }: { tabs: typeof tabs; tab: SettingsTab; onSelect: (tab: SettingsTab) => void }) {
-  const m = useT(messages);
-  const [q, setQ] = useState("");
-  const shown = visible.filter((x) => m.tabs[x.id].toLowerCase().includes(q.trim().toLowerCase()));
-  return (
-    <div className="flex min-h-0 flex-1 flex-col gap-3">
-      <DialogClose
-        render={<Button variant="ghost" className="hidden h-9 w-full justify-start gap-2 px-2 text-ui font-medium sm:flex" />}
-      >
-        <ChevronLeftIcon className="text-muted-foreground" />
-        {m.backToApp}
-      </DialogClose>
-      <InputGroup className="h-8 shrink-0 bg-transparent text-ui dark:bg-transparent">
-        <InputGroupAddon>
-          <SearchIcon />
-        </InputGroupAddon>
-        <InputGroupInput value={q} onChange={(e) => setQ(e.target.value)} placeholder={useT(common).search} aria-label={m.search} />
-      </InputGroup>
-      <div className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto">
-        {!shown.length && <p className="px-2 py-4 text-ui text-muted-foreground">{m.noMatch}</p>}
+      <SidebarHeader className="gap-px px-3 pt-3.5 pb-0">
+        <SidebarMenu className="gap-px">
+          <SidebarMenuItem>
+            <SidebarMenuButton className={row} onClick={closeSettings}>
+              <ArrowLeftIcon />
+              <span>{m.backToApp}</span>
+            </SidebarMenuButton>
+          </SidebarMenuItem>
+        </SidebarMenu>
+        <InputGroup className="mt-2">
+          <InputGroupAddon>
+            <SearchIcon />
+          </InputGroupAddon>
+          <InputGroupInput
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            onKeyDown={(e) => {
+              // Escape clears the search first, then leaves the settings.
+              if (e.key === "Escape" && q) {
+                e.preventDefault();
+                setQ("");
+              }
+            }}
+            placeholder={m.search}
+            aria-label={m.search}
+          />
+        </InputGroup>
+      </SidebarHeader>
+      <SidebarContent role="navigation" aria-label={m.settings} className="gap-0 px-1 pb-3">
+        {!shown.length && <p className="px-3 py-4 text-ui text-muted-foreground">{m.noMatch}</p>}
         {(["account", "organization", "instance"] as Group[]).map((group) => {
           const items = shown.filter((x) => x.group === group);
           if (!items.length) return null;
           return (
-            <div key={group} className="flex flex-col gap-px">
-              <p className="px-2 pb-1 text-xs leading-4.25 text-muted-foreground">{m.groups[group]}</p>
-              {items.map((x) => (
-                <Button
-                  key={x.id}
-                  variant={tab === x.id ? "secondary" : "ghost"}
-                  aria-current={tab === x.id ? "page" : undefined}
-                  onClick={() => onSelect(x.id)}
-                  className={cn("h-7.5 w-full justify-start gap-2.5 px-2 text-ui font-normal", tab !== x.id && "text-sidebar-foreground")}
-                >
-                  <x.icon />
-                  <span className="truncate">{m.tabs[x.id]}</span>
-                </Button>
-              ))}
-            </div>
+            <SidebarGroup key={group} className="pt-3.5">
+              <SidebarGroupLabel className="h-auto pb-1 leading-4.25 font-normal text-muted-foreground">{m.groups[group]}</SidebarGroupLabel>
+              <SidebarGroupContent>
+                <SidebarMenu className="gap-px">
+                  {items.map((x) => (
+                    <SidebarMenuItem key={x.id}>
+                      <SidebarMenuButton isActive={tab === x.id} aria-current={tab === x.id ? "page" : undefined} className={row}
+                        onClick={() => {
+                          // A new tab starts with nothing open in its list.
+                          if (x.id !== tab) setOpen(undefined);
+                          openSettings(x.id);
+                        }}
+                      >
+                        <x.icon />
+                        <span className="truncate">{m.tabs[x.id]}</span>
+                      </SidebarMenuButton>
+                    </SidebarMenuItem>
+                  ))}
+                </SidebarMenu>
+              </SidebarGroupContent>
+            </SidebarGroup>
           );
         })}
-      </div>
-    </div>
+      </SidebarContent>
+    </>
   );
 }
 
-/** The open tab, in a centred column; the memory graph fills the whole pane instead. */
+/**
+ * The open tab. List pages (users, agents, integrations, machines, vault) and the memory graph fill the panel; every other tab is
+ * a centred column of cards (SettingsPage).
+ */
 function SettingsContent({ tab }: { tab: SettingsTab }) {
   const { user } = useRouteContext({ from: "/app" });
   const isAdmin = user.role === "admin";
-  // The memory graph takes the whole pane, under its own header, outside the column and its padding.
-  if (tab === "memory")
+  const t = useT(messages);
+  let page: ReactNode;
+  if (tab === "memory" || tab === "users" || tab === "agents" || tab === "integrations" || tab === "machines" || tab === "safe")
     return (
-      <div className="flex h-full min-h-0 flex-1 flex-col">
-        <WikiMemory />
-      </div>
-    );
-  return (
-    <div className="h-full min-h-0 flex-1 overflow-y-auto">
-      <div className="mx-auto flex max-w-2xl flex-col gap-8 px-4 pt-6 pb-16 sm:px-10 sm:pt-16">
-        <RestartProvider>
-          {/* Each tab: its header, then its cards (shadcn Card), one gap between them. */}
-          {tab === "general" && <General />}
-          {tab === "security" && <Security />}
-          {tab === "availability" && <Availability />}
-          {tab === "appearance" && <Appearance />}
-          {tab === "mobile" && <Mobile />}
-          {tab === "organization" && <Organization />}
+      <RestartProvider>
+        <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
+          {tab === "memory" && <WikiMemory />}
           {tab === "users" && <Users />}
           {tab === "agents" && <Agents />}
-          {tab === "access" && <Access />}
+          {tab === "integrations" && <AppIntegrations />}
+          {tab === "machines" && <Machines />}
           {/* Everything secret in one place: yours, then (admins) the organization's technical secrets. */}
-          {tab === "safe" && (
+          {tab === "safe" && <Safe />}
+        </div>
+      </RestartProvider>
+    );
+  switch (tab) {
+    case "general":
+      page = <General />;
+      break;
+    case "security":
+      page = (
+        <>
+          <SectionHeader title={t.tabs.security} />
+          <TwoFactor />
+          {isAdmin && (
             <>
-              <Safe />
-              {isAdmin && <Vault embedded />}
+              <RequireTwoFactor />
+              <NewBotsAllTools />
             </>
           )}
-          {tab === "integrations" && <AppIntegrations />}
-          {tab === "models" && <Models />}
-          {tab === "usage" && (
-            <Suspense fallback={<Loading />}>
-              <Usage />
-            </Suspense>
-          )}
-          {tab === "status" && <Status />}
-          {tab === "server" && (
-            <Suspense fallback={<Loading />}>
-              <Server />
-            </Suspense>
-          )}
-          {tab === "updates" && <Updates />}
-          {tab === "machines" && <Machines />}
-          {tab === "digest" && <DigestSettings />}
-        </RestartProvider>
-      </div>
-    </div>
+        </>
+      );
+      break;
+    case "availability":
+      page = (
+        <>
+          <SectionHeader title={t.tabs.availability} text={t.availabilityHelp} />
+          <AvailabilityEditor userId={user.id} self />
+        </>
+      );
+      break;
+    case "appearance":
+      page = <Appearance />;
+      break;
+    case "mobile":
+      page = (
+        <>
+          <SectionHeader title={t.tabs.mobile} />
+          <MobileApp />
+        </>
+      );
+      break;
+    case "organization":
+      page = (
+        <>
+          <SectionHeader title={t.tabs.organization} />
+          <OrgSettings />
+        </>
+      );
+      break;
+    case "access":
+      page = <Access />;
+      break;
+    case "models":
+      page = <Models />;
+      break;
+    case "usage":
+      page = (
+        <Suspense fallback={<Loading />}>
+          <Usage />
+        </Suspense>
+      );
+      break;
+    case "status":
+      page = <Status />;
+      break;
+    case "server":
+      page = (
+        <Suspense fallback={<Loading />}>
+          <Server />
+        </Suspense>
+      );
+      break;
+    case "updates":
+      page = <Updates />;
+      break;
+    case "digest":
+      page = <DigestSettings />;
+      break;
+  }
+  return (
+    <SettingsPage wide={tab === "usage"}>
+      <RestartProvider>{page}</RestartProvider>
+    </SettingsPage>
   );
 }
 
-/** Figma « R1 · Réglages — Général », laid out as Linear's: the profile, then the account, each one group of rows. */
+/* ---------- Général ---------- */
+
+/** Figma 774:941: who you are (the photo, the name, the role), then the profile and the account, one row per field. */
 function General() {
   const { user } = useRouteContext({ from: "/app" });
   const navigate = useNavigate();
   const t = useT(messages);
+  const ts = useT(simple);
+  const isAdmin = user.role === "admin";
+  // One field edited at a time, in its row.
+  const [editing, setEditing] = useState<ProfileField | null>(null);
+  const fields: ProfileField[] = ["firstName", "lastName", "username", "title", "bio"];
 
   return (
     <>
-      <SectionHeader title={t.tabs.general} text={t.generalHelp} />
-      <ProfileEditor />
-      <SettingsGroup title={t.account}>
-        <SettingsRow label={t.email}>
-          <span className="truncate text-muted-foreground">{user.email}</span>
-        </SettingsRow>
-        <SettingsRow label={t.orgRole}>
-          <span className="text-muted-foreground">{user.role === "admin" ? t.admin : t.member}</span>
-        </SettingsRow>
-        <SettingsRow label={t.signOutHere}>
-          <Button
-            variant="outline"
-            size="sm"
+      <Identity />
+      <SettingsSection title={t.profile}>
+        <SettingsCard>
+          {fields.map((f) => (
+            <ProfileRow key={f} field={f} editing={editing === f} onEdit={() => setEditing(f)} onDone={() => setEditing(null)} />
+          ))}
+        </SettingsCard>
+      </SettingsSection>
+      <SettingsSection title={t.account}>
+        <SettingsCard>
+          <SettingsItem label={t.email} value={user.email} />
+          <SettingsItem label={t.orgRole} value={isAdmin ? t.admin : t.member} />
+          {/* Admins pick their own interface in Appearance; members get the one an admin set. */}
+          <SettingsItem label={ts.interface} value={ts.uiMode[isSimple(user) ? "simple" : "full"]} onClick={isAdmin ? () => openSettings("appearance") : undefined} />
+          <SettingsItem
+            label={t.signOutHere}
+            tone="destructive"
             onClick={async () => {
               await authClient.signOut();
               closeSettings();
               navigate({ to: "/login" });
             }}
-          >
-            {t.signOut}
-          </Button>
-        </SettingsRow>
-      </SettingsGroup>
+          />
+        </SettingsCard>
+      </SettingsSection>
     </>
   );
 }
 
-function Security() {
-  const { user } = useRouteContext({ from: "/app" });
-  const t = useT(messages);
-  return (
-    <>
-      <SectionHeader title={t.tabs.security} />
-      <TwoFactor />
-      {user.role === "admin" && (
-        <>
-          <RequireTwoFactor />
-          <NewBotsAllTools />
-        </>
-      )}
-    </>
-  );
-}
-
-function Mobile() {
-  const t = useT(messages);
-  return (
-    <>
-      <SectionHeader title={t.tabs.mobile} />
-      <MobileApp />
-    </>
-  );
-}
-
-function Organization() {
-  const t = useT(messages);
-  return (
-    <>
-      <SectionHeader title={t.tabs.organization} />
-      <OrgSettings />
-    </>
-  );
-}
-
-function Availability() {
-  const { user } = useRouteContext({ from: "/app" });
-  const t = useT(messages);
-  return (
-    <>
-      <SectionHeader title={t.tabs.availability} text={t.availabilityHelp} />
-      <AvailabilityEditor userId={user.id} self />
-    </>
-  );
-}
-
-function ProfileEditor() {
+/** The page's head: the photo (changed right away, through the crop dialog), the name, the role in the organization. */
+function Identity() {
   const { user } = useRouteContext({ from: "/app" });
   const router = useRouter();
   const qc = useQueryClient();
-  const [photo, setPhoto] = useState<AvatarChange>(undefined);
-  // Uncontrolled fields: any edit marks the form changed until it's saved.
-  const [edited, setEdited] = useState(false);
+  const t = useT(messages);
+  const org = useOrgName();
+  const input = useRef<HTMLInputElement>(null);
+  const [picked, setPicked] = useState<{ bitmap: ImageBitmap; url: string } | null>(null);
+  const refresh = async () => {
+    // The session (route context) carries the profile: refetch it.
+    await router.invalidate();
+    qc.invalidateQueries({ queryKey: ["users"] });
+    qc.invalidateQueries({ queryKey: ["conversations"] });
+  };
+  const upload = useMutation({ mutationFn: (photo: Blob) => uploadAvatar(photo), onSuccess: refresh });
+  const remove = useMutation({ mutationFn: () => api("/me/avatar", { method: "DELETE" }), onSuccess: refresh });
+  const close = () => {
+    if (!picked) return;
+    picked.bitmap.close();
+    URL.revokeObjectURL(picked.url);
+    setPicked(null);
+  };
+  const busy = upload.isPending || remove.isPending;
+
+  return (
+    <>
+      <IdentityHeader
+        media={<PersonAvatar person={{ id: user.id, name: user.name, image: user.image ?? null }} className="size-14" />}
+        name={user.name}
+        line={[user.title, t.roleIn(user.role === "admin", org)].filter(Boolean).join(", ")}
+        action={
+          <>
+            {user.image && (
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={busy}
+                className="text-muted-foreground"
+                onClick={async () => (await confirmAction({ title: t.removePhotoTitle, description: t.removePhotoBody, action: t.removePhoto })) && remove.mutate()}
+              >
+                {t.removePhoto}
+              </Button>
+            )}
+            <Button variant="secondary" size="sm" disabled={busy} onClick={() => input.current?.click()}>
+              {user.image ? t.changePhoto : t.addPhoto}
+            </Button>
+          </>
+        }
+      />
+      <input
+        ref={input}
+        type="file"
+        accept="image/jpeg,image/png,image/webp"
+        className="hidden"
+        onChange={async (e) => {
+          const file = e.target.files?.[0];
+          e.target.value = "";
+          if (!file) return;
+          try {
+            setPicked({ bitmap: await readImage(file), url: URL.createObjectURL(file) });
+          } catch {
+            toast.error(t.unreadable);
+          }
+        }}
+      />
+      <AvatarCropDialog
+        image={picked}
+        onCancel={close}
+        onApply={async (crop) => {
+          if (!picked) return;
+          try {
+            upload.mutate(await cropAvatar(picked.bitmap, crop));
+          } catch {
+            toast.error(t.unreadable);
+          }
+          close();
+        }}
+      />
+    </>
+  );
+}
+
+/** A profile field: its value in the row, edited in place (the whole profile is saved, as PATCH /me expects). */
+function ProfileRow({ field, editing, onEdit, onDone }: { field: ProfileField; editing: boolean; onEdit: () => void; onDone: () => void }) {
+  const { user } = useRouteContext({ from: "/app" });
+  const router = useRouter();
+  const qc = useQueryClient();
   const t = useT(messages);
   const c = useT(common);
+  const current: ProfileInput = { firstName: user.firstName ?? "", lastName: user.lastName ?? "", title: user.title ?? "", username: user.username ?? "", bio: user.bio ?? "" };
+  const value = current[field] ?? "";
   const save = useMutation({
-    mutationFn: async (profile: ProfileInput) => {
-      await api("/me", { method: "PATCH", body: JSON.stringify(profile) });
-      if (photo) await uploadAvatar(photo);
-      else if (photo === null) await api("/me/avatar", { method: "DELETE" });
-    },
+    mutationFn: (profile: ProfileInput) => api("/me", { method: "PATCH", body: JSON.stringify(profile) }),
     onSuccess: async () => {
-      setPhoto(undefined);
-      setEdited(false);
-      // The session (route context) carries the profile: refetch it.
+      onDone();
       await router.invalidate();
       qc.invalidateQueries({ queryKey: ["users"] });
       qc.invalidateQueries({ queryKey: ["conversations"] });
     },
-    meta: { success: t.profileSaved },
   });
-  const dirty = edited || photo !== undefined;
 
+  if (!editing) return <SettingsItem label={t.fields[field]} value={value || t.emptyField[field]} onClick={onEdit} />;
+
+  const id = `profile-${field}`;
+  const required = field !== "bio";
+  const props = { id, name: field, defaultValue: value, required, autoFocus: true, placeholder: t.placeholders[field] || undefined };
   return (
     <form
-      onChange={() => setEdited(true)}
+      className="flex items-start gap-3 px-4 py-2"
+      onKeyDown={(e) => e.key === "Escape" && (e.preventDefault(), onDone())}
       onSubmit={(e) => {
         e.preventDefault();
-        save.mutate(readProfile(new FormData(e.currentTarget)));
+        const next = String(new FormData(e.currentTarget).get(field) ?? "").trim();
+        if (next === value) return onDone();
+        save.mutate({ ...current, [field]: next });
       }}
     >
-      <SettingsGroup
-        title={t.profile}
-        footer={
-          // Saved on demand: the button only shows once something changed.
-          dirty && (
-            <div className="flex justify-end">
-              <Button type="submit" size="sm" disabled={save.isPending}>
-                {save.isPending ? c.saving : c.save}
-              </Button>
-            </div>
-          )
-        }
-      >
-        <div className="px-4 py-3">
-          <AvatarField id={user.id} name={user.name} current={user.image ?? null} value={photo} onChange={setPhoto} />
-        </div>
-        <ProfileFields
-          rows
-          idPrefix="profile"
-          defaults={{ firstName: user.firstName ?? "", lastName: user.lastName ?? "", title: user.title ?? "", username: user.username ?? "", bio: user.bio ?? "" }}
-        />
-      </SettingsGroup>
+      <FormLabel htmlFor={id} required={required} className="min-h-8 w-36 shrink-0 text-foreground">
+        {t.fields[field]}
+      </FormLabel>
+      <div className="min-w-0 flex-1">
+        {field === "bio" ? (
+          <Textarea {...props} maxLength={500} rows={3} />
+        ) : field === "username" ? (
+          <Input {...props} maxLength={30} pattern="[a-zA-Z0-9._]{2,30}" autoComplete="username" autoCapitalize="none" spellCheck={false} />
+        ) : (
+          <Input {...props} maxLength={60} autoComplete={field === "firstName" ? "given-name" : field === "lastName" ? "family-name" : undefined} />
+        )}
+      </div>
+      <Button type="button" variant="ghost" size="sm" className="mt-0.5" onClick={onDone}>
+        {c.cancel}
+      </Button>
+      <Button type="submit" size="sm" className="mt-0.5" disabled={save.isPending}>
+        {save.isPending ? c.saving : c.save}
+      </Button>
     </form>
   );
 }

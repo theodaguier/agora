@@ -122,7 +122,6 @@ export function usePins(conversationId: string) {
   const toggle = useMutation({
     mutationFn: ({ target, pin }: { target: PinTarget; pin: boolean }) => setPinned(conversationId, target, pin),
     onSettled: () => qc.invalidateQueries({ queryKey: pinsQuery(conversationId).queryKey }),
-    meta: { success: (_: unknown, { pin }: { pin: boolean }) => (pin ? t.pinned : t.unpinned) },
   });
   const isPinned = (target: PinTarget) => pinned.has(pinKey(target));
   return {

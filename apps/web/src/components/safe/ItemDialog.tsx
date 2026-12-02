@@ -1,10 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Fragment, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import type { VaultItem, VaultItemSecret } from "@agora/core";
 import { CopyIcon, ExternalLinkIcon } from "@/components/icons";
 import { Button } from "@/components/ui/button";
-import { DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemSeparator, ItemTitle } from "@/components/ui/item";
+import { IdentityHeader, SettingsCard, SettingsItem, SettingsPage } from "@/components/settings/parts";
+import { Item, ItemActions, ItemContent, ItemDescription, ItemTitle } from "@/components/ui/item";
 import { Skeleton } from "@/components/ui/skeleton";
 import { api } from "@/lib/api";
 import { confirmAction } from "@/lib/confirm";
@@ -24,7 +24,6 @@ const messages = defineMessages({
     noNotes: "No notes.",
     empty: "Nothing saved.",
     unreachable: "Can't show it for now.",
-    done: "Done",
     removeTitle: (title: string) => `Remove “${title}”?`,
     removeText: "It's deleted from the vault for every member, and bots can no longer use it. This can't be undone.",
   },
@@ -37,7 +36,6 @@ const messages = defineMessages({
     noNotes: "Aucune note.",
     empty: "Rien d'enregistré.",
     unreachable: "Affichage impossible pour le moment.",
-    done: "Terminé",
     removeTitle: (title: string) => `Retirer « ${title} » ?`,
     removeText: "Il est supprimé du coffre pour tous ses membres, et les bots ne peuvent plus s'en servir. C'est définitif.",
   },
@@ -45,8 +43,11 @@ const messages = defineMessages({
 
 type SecretKey = keyof VaultItemSecret;
 
-/** An item opened from the list: its details, its secrets shown or copied on demand, then edit or remove. */
-export function ItemDialog({ vaultId, item, onEdit, onRemoved }: { vaultId: string; item: VaultItem; onEdit: () => void; onRemoved: () => void }) {
+/**
+ * An item opened from the list, in the Coffre-fort's right pane: its details, its secrets shown or
+ * copied on demand, then edit or remove.
+ */
+export function ItemView({ vaultId, item, onEdit, onRemoved }: { vaultId: string; item: VaultItem; onEdit: () => void; onRemoved: () => void }) {
   const t = useT(messages);
   const s = useT(safeMessages);
   const c = useT(common);
@@ -61,7 +62,6 @@ export function ItemDialog({ vaultId, item, onEdit, onRemoved }: { vaultId: stri
       await Promise.all([qc.invalidateQueries({ queryKey: ["vaults", vaultId, "items"] }), qc.invalidateQueries({ queryKey: ["vaults"], exact: true })]);
       onRemoved();
     },
-    meta: { success: c.removed },
   });
 
   const toggle = (key: SecretKey) =>
@@ -160,43 +160,31 @@ export function ItemDialog({ vaultId, item, onEdit, onRemoved }: { vaultId: stri
   if (item.hasNotes) secretRow("notes", s.field.notes);
 
   return (
-    <DialogContent className="max-h-dvh overflow-y-auto sm:max-w-md">
-      <DialogHeader className="flex-row items-center gap-3">
-        <ItemLogo item={item} />
-        <div className="flex min-w-0 flex-col gap-0.5">
-          <DialogTitle className="truncate">{item.title}</DialogTitle>
-          <DialogDescription>{s.kinds[item.kind]}</DialogDescription>
-        </div>
-      </DialogHeader>
-      {/* One grey surface, a row per detail split by hairlines. */}
-      <ItemGroup className="gap-0 overflow-hidden rounded-xl bg-muted/50">
-        {rows.map((row, i) => (
-          <Fragment key={row.label}>
-            {i > 0 && <ItemSeparator className="my-0" />}
-            <Item size="sm" className="rounded-none">
+    <SettingsPage>
+      <IdentityHeader media={<ItemLogo item={item} className="size-14 rounded-xl" />} name={item.title} line={s.kinds[item.kind]} />
+      {rows.length > 0 && (
+        <SettingsCard>
+          {rows.map((row) => (
+            <Item size="xs" role="listitem" key={row.label} className="min-h-10.5 flex-nowrap">
               <ItemContent className="min-w-0">
-                <ItemDescription>{row.label}</ItemDescription>
-                <ItemTitle className="w-full min-w-0 break-words">{row.value}</ItemTitle>
+                <ItemDescription className="text-xs">{row.label}</ItemDescription>
+                <ItemTitle className="w-full min-w-0 text-ui font-normal break-words">{row.value}</ItemTitle>
               </ItemContent>
               {row.actions && <ItemActions>{row.actions}</ItemActions>}
             </Item>
-          </Fragment>
-        ))}
-      </ItemGroup>
-      <DialogFooter>
-        <Button
-          variant="destructive"
-          className="sm:mr-auto"
+          ))}
+        </SettingsCard>
+      )}
+      <SettingsCard>
+        <SettingsItem label={c.edit} onClick={onEdit} />
+        <SettingsItem
+          label={c.remove}
+          tone="destructive"
           disabled={remove.isPending}
           onClick={async () => (await confirmAction({ title: t.removeTitle(item.title), description: t.removeText, action: c.remove })) && remove.mutate()}
-        >
-          {c.remove}
-        </Button>
-        <Button variant="outline" onClick={onEdit}>
-          {c.edit}
-        </Button>
-        <DialogClose render={<Button />}>{t.done}</DialogClose>
-      </DialogFooter>
-    </DialogContent>
+        />
+      </SettingsCard>
+      {item.kind !== "contact" && <p className="px-1 text-xs text-muted-foreground">{s.botsNote}</p>}
+    </SettingsPage>
   );
 }

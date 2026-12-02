@@ -100,7 +100,6 @@ export function Installed() {
       qc.invalidateQueries({ queryKey: ["skill-requests"] });
       qc.invalidateQueries({ queryKey: ["skill-request"] });
     },
-    meta: { success: (_: unknown, { approve }: { approve: boolean }) => (approve ? t.approved : t.rejected) },
   });
   const decide = useMutation({
     mutationFn: ({ id, approve }: { id: string; approve: boolean }) => api(`/mcp-requests/${id}/${approve ? "approve" : "reject"}`, { method: "POST" }),
@@ -109,7 +108,6 @@ export function Installed() {
       qc.invalidateQueries({ queryKey: ["mcp-request"] });
       qc.invalidateQueries({ queryKey: ["hermes"] });
     },
-    meta: { success: (_: unknown, { approve }: { approve: boolean }) => (approve ? t.approved : t.rejected) },
   });
   const changed = () => {
     flagRestart();
@@ -123,13 +121,11 @@ export function Installed() {
   const removeMcp = useMutation({
     mutationFn: (name: string) => api(`/admin/hermes/mcp/servers/${name}`, { method: "DELETE" }),
     onSuccess: changed,
-    meta: { success: (_: unknown, name: string) => t.removed(name) },
   });
   const setType = useMutation({
     mutationFn: ({ name, type }: { name: string; type: IntegrationType }) =>
       api(`/admin/hermes/mcp/servers/${name}/type`, { method: "PUT", body: JSON.stringify({ type }) }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["hermes", "mcp"] }),
-    meta: { success: c.saved },
   });
   const togglePlugin = useMutation({
     mutationFn: ({ name, enable }: { name: string; enable: boolean }) =>

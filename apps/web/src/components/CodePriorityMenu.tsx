@@ -30,7 +30,6 @@ export function useSetCodePriorityOf() {
   return useMutation({
     mutationFn: (v: { conversationId: string; id: string; priority: CodePriority }) => setCodeSessionPriority(v.conversationId, v.id, v.priority),
     onSuccess: (s) => applyCodeSession(qc, s),
-    meta: { success: (s: CodeSession) => t.priorityChanged(t.priorities[s.priority]) },
   });
 }
 
@@ -41,7 +40,6 @@ export function useSetCodeParked() {
   return useMutation({
     mutationFn: (v: { conversationId: string; id: string; parked: boolean }) => setCodeSessionParked(v.conversationId, v.id, v.parked),
     onSuccess: (s) => applyCodeSession(qc, s),
-    meta: { success: (s: CodeSession) => (s.parked ? t.parkedNotice : t.unparkedNotice) },
   });
 }
 
@@ -129,7 +127,7 @@ export function CodeSessionActionsMenu({ session }: { session: CodeSession }) {
   const remove = useMutation({
     mutationFn: () => deleteCodeSession(session.conversationId, session.id),
     onSuccess: () => dropCodeSession(qc, session.conversationId, session.id),
-    meta: { loading: t.deleting, success: t.deleted },
+    meta: { loading: t.deleting },
   });
   const state = codeSessionState(session);
   const working = state === "running" || state === "waiting";
