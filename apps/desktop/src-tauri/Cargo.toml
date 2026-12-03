@@ -1,10 +1,15 @@
 [package]
 name = "agora-desktop"
-version = "0.105.0"
+version = "0.106.1"
 description = "Agora for the desktop"
 edition = "2021"
 license = "AGPL-3.0-only"
 publish = false
+
+[[bin]]
+# The app's name in the Dock and the menu bar, also while developing.
+name = "Agora"
+path = "src/main.rs"
 
 [lib]
 name = "agora_desktop_lib"
