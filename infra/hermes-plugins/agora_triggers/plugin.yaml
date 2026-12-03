@@ -1,0 +1,8 @@
+name: agora_triggers
+version: 0.1.0
+description: "Triggers (Agora) — lets an agent wake itself up: on a schedule, or when an outside service calls an address, without anybody setting it up by hand."
+provides_tools:
+  - trigger_list
+  - trigger_create
+  - trigger_update
+  - trigger_delete

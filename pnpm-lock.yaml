@@ -46,6 +46,9 @@ importers:
       better-auth:
         specifier: ^1.7.7
         version: 1.7.13(@prisma/client@5.22.0)(drizzle-kit@0.31.11)(drizzle-orm@0.45.3(@prisma/client@5.22.0)(@types/pg@8.23.1)(better-sqlite3@12.11.1)(bun-types@1.4.2)(kysely@0.29.6)(pg@8.23.0)(postgres@3.4.9))(pg@8.23.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
+      croner:
+        specifier: 9.1.0
+        version: 9.1.0
       drizzle-orm:
         specifier: ^0.45.3
         version: 0.45.3(@prisma/client@5.22.0)(@types/pg@8.23.1)(better-sqlite3@12.11.1)(bun-types@1.4.2)(kysely@0.29.6)(pg@8.23.0)(postgres@3.4.9)
@@ -4023,6 +4026,10 @@ packages:
     peerDependenciesMeta:
       typescript:
         optional: true
+
+  croner@9.1.0:
+    resolution: {integrity: sha512-p9nwwR4qyT5W996vBZhdvBCnMhicY5ytZkR4D1Xj0wuTDEiMnjwR57Q3RXYY/s0EpX6Ay3vgIcfaR+ewGHsi+g==}
+    engines: {node: '>=18.0'}
 
   cross-spawn@7.1.2:
     resolution: {integrity: sha512-8BPK2r+sKWC8sDinRwLwrFMq2lXTBBwzYYEB9LiCznfMurOi4FOvQflq3XOLGG+HPdMSVpe+k/s96+AtDEOgPg==}
@@ -11935,6 +11942,8 @@ snapshots:
       path-type: 4.0.0
     optionalDependencies:
       typescript: 7.0.2
+
+  croner@9.1.0: {}
 
   cross-spawn@7.1.2:
     dependencies:

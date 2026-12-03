@@ -271,11 +271,17 @@ export const botWebhook = pgTable(
     /** Its code sessions' pull requests merge without asking when nothing sensitive is touched (auto-merge.ts). */
     autoMerge: boolean("auto_merge").default(false).notNull(),
     enabled: boolean("enabled").default(true).notNull(),
+    /** Cron expression (5 fields): Agora starts it at these times itself (trigger-schedule.ts); null = only its address does. */
+    schedule: text("schedule"),
+    /** IANA time zone its schedule is read in. */
+    timezone: text("timezone"),
+    /** Its next scheduled start; null without a schedule. */
+    nextRunAt: timestamp("next_run_at"),
     lastReceivedAt: timestamp("last_received_at"),
     lastStatus: text("last_status").$type<BotWebhookStatus>(),
     ...timestamps,
   },
-  (t) => [index("bot_webhook_agent_idx").on(t.agentId)],
+  (t) => [index("bot_webhook_agent_idx").on(t.agentId), index("bot_webhook_next_run_idx").on(t.nextRunAt)],
 );
 
 export type AgentMailStatus = "pending" | "accepted" | "refused";

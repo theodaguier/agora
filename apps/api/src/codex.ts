@@ -168,7 +168,7 @@ export async function* codexChat(opts: {
   mcp?: EngineMcp;
   /** Its web browser (engine-browser.ts). */
   browser?: EngineBrowser | null;
-  /** Agora's own tools, the vault (engine-tools.ts). */
+  /** Agora's own tools: its triggers, the vault (engine-tools.ts). */
   tools?: { url: string; token: string } | null;
   signal?: AbortSignal;
 }): AsyncGenerator<HermesEvent> {

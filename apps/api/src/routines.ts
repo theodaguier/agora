@@ -60,6 +60,9 @@ async function readJobs(profile: string): Promise<HermesJob[]> {
   return Array.isArray(raw) ? raw : Array.isArray((raw as { jobs?: unknown })?.jobs) ? (raw as { jobs: HermesJob[] }).jobs : [];
 }
 
+/** The profile has a routine that will run: its agent wakes up on its own (its orb's proactive mark). */
+export const hasActiveRoutine = async (profile: string) => (await readJobs(profile)).some((j) => j.enabled !== false && j.state !== "paused");
+
 const toRoutine = (j: HermesJob): Routine => ({
   id: String(j.id),
   name: String(j.name || j.prompt || j.id).slice(0, 120),

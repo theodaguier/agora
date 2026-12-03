@@ -234,6 +234,8 @@ export async function createProfile(profile: string, description: string) {
   await (await import("./screen")).installScreenPlugin(profile).catch((err) => console.error("screen: plugin", err));
   // Coffre-fort: what it reads is decided per vault by its members (vault-plugin.ts).
   await (await import("./vault-plugin")).installVaultPlugin(profile).catch((err) => console.error("vault plugin", err));
+  // Its own triggers: it wakes itself up, on a schedule or when a service calls it (trigger-plugin.ts).
+  await (await import("./trigger-plugin")).installTriggerPlugin(profile).catch((err) => console.error("trigger plugin", err));
   // Machines SSH: which bots reach a machine is decided per machine (ssh-plugin.ts).
   await (await import("./ssh-plugin")).installSshPlugin(profile).catch((err) => console.error("ssh plugin", err));
   // Claude Code sessions, off until an admin turns them on for this agent (code-plugin.ts).

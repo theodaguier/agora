@@ -163,13 +163,16 @@ function WebhookForm({ path, hook, onDone }: { path: string; hook: BotWebhook | 
   const [name, setName] = useState(hook?.name ?? "");
   const [instructions, setInstructions] = useState(hook?.instructions ?? "");
   const [dedupeField, setDedupeField] = useState(hook?.dedupeField ?? "");
+  const [schedule, setSchedule] = useState(hook?.schedule ?? "");
+  // A new schedule is read in the viewer's own time zone, an existing one in its own.
+  const timezone = hook?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
   const [autoMerge, setAutoMerge] = useState(hook?.autoMerge ?? false);
   const [enabled, setEnabled] = useState(hook?.enabled ?? true);
   const remove = useMutation({ mutationFn: () => api(`${path}/${hook!.id}`, { method: "DELETE" }), onSuccess: () => onDone() });
   const save = useMutation({
     mutationFn: () => {
-      const body = JSON.stringify({ name, instructions, dedupeField, autoMerge, ...(hook && { enabled }) });
-      return hook ? api(`${path}/${hook.id}`, { method: "PATCH", body }).then(() => undefined) : api<{ url: string }>(path, { method: "POST", body }).then((r) => r.url);
+      const body = JSON.stringify({ name, instructions, dedupeField, autoMerge, schedule: schedule.trim() || null, timezone, ...(hook && { enabled }) });
+      return hook ? api(`${path}/${hook.id}`, { method: "PATCH", body }).then(() => undefined) : api<{ url: string }>(path, { method: "POST", body }).then((r) => (schedule.trim() ? undefined : r.url)); // a scheduled one needs no address
     },
     onSuccess: onDone,
     meta: { error: false },
@@ -203,6 +206,17 @@ function WebhookForm({ path, hook, onDone }: { path: string; hook: BotWebhook | 
             placeholder={t.instructionsPlaceholder}
             onChange={(e) => setInstructions(e.target.value)}
           />
+        </Field>
+        <Field>
+          <FormLabel htmlFor={`${id}-schedule`}>{t.schedule}</FormLabel>
+          <Input
+            id={`${id}-schedule`}
+            maxLength={200}
+            value={schedule}
+            placeholder={t.schedulePlaceholder}
+            onChange={(e) => setSchedule(e.target.value)}
+          />
+          <FieldDescription>{t.scheduleHelp(timezone)}</FieldDescription>
         </Field>
         <Field>
           <FormLabel htmlFor={`${id}-field`}>{t.field}</FormLabel>
