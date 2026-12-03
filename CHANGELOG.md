@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.104.0 — 2026-12-03
+
+### Features
+- **mail**: every agent gets a mail address colleagues forward mail to (#232)
+
 ## v0.103.1 — 2026-12-03
 
 ### Fixes
