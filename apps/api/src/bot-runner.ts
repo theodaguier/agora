@@ -634,6 +634,8 @@ async function runTurn(turn: Turn) {
       if (askedBots.length) text = `${text}\n\n---\n\n${relayAsk(requester.name, askedBots)}`;
     }
   }
+  // Its own mail address, next to its identity: at the end of a long prompt it was overlooked (mail-inbound.ts).
+  const mail = bot.onboarding ? "" : await mailPrompt(bot.mailbox).catch(() => "");
   // Outside initial setup, the bot may request a missing MCP connector.
   if (!bot.onboarding) {
     const [tasks, schedules, views, code, project] = await Promise.all([
@@ -661,7 +663,7 @@ async function runTurn(turn: Turn) {
     const delegation = (await codeToolsUsable(bot.hermesProfile, turn.requestedBy)) ? CODE_DELEGATION_PROMPT : "";
     const routines = group ? "" : routinesContext(await listRoutines(bot.hermesProfile, conversationId).catch(() => []));
     const onBehalf = isRelayKey(conv.directKey) ? await onBehalfPrompt(conv.directKey!).catch(() => "") : "";
-    system = [system, onBehalf, project, QUESTIONS_PROMPT, MCP_REQUEST_PROMPT, SKILL_REQUEST_PROMPT, SKILL_CREATE_PROMPT, BOT_CREATE_PROMPT, TASKS_PROMPT, tasks, group ? "" : LIST_PROMPT, group ? "" : routines, turn.requestedBy ? PERSON_MESSAGE_PROMPT : "", AVAILABILITY_BLOCK_PROMPT, schedules, views, PREVIEW_PROMPT, mediaPrompt(conversationId), delegation, code]
+    system = [system, mail, onBehalf, project, QUESTIONS_PROMPT, MCP_REQUEST_PROMPT, SKILL_REQUEST_PROMPT, SKILL_CREATE_PROMPT, BOT_CREATE_PROMPT, TASKS_PROMPT, tasks, group ? "" : LIST_PROMPT, group ? "" : routines, turn.requestedBy ? PERSON_MESSAGE_PROMPT : "", AVAILABILITY_BLOCK_PROMPT, schedules, views, PREVIEW_PROMPT, mediaPrompt(conversationId), delegation, code]
       .filter(Boolean)
       .join("\n\n");
   }
@@ -707,9 +709,6 @@ async function runTurn(turn: Turn) {
     if (vault) system = [system, VAULT_PROMPT].join("\n\n");
     // Their own iMessage chat: they can ask for a link that signs them in (on a computer, Safari).
     if (turn.requestedBy && (await isImessageChat(conversationId, turn.requestedBy).catch(() => false))) system = [system, IMESSAGE_SIGN_IN_PROMPT].join("\n\n");
-    // Its own mail address: it gives it when asked, and knows what arrives through it.
-    const mail = await mailPrompt(bot.mailbox).catch(() => "");
-    if (mail) system = [system, mail].join("\n\n");
     // Mail that waits: the person can accept or refuse it by telling the bot.
     const waiting = !group && turn.requestedBy && mail ? await pendingMailPrompt(agentId).catch(() => "") : "";
     if (waiting) system = [system, waiting].join("\n\n");

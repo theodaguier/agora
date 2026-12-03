@@ -88,14 +88,20 @@ export async function assignMissingMailboxes() {
   for (const r of rows) await assignMailbox(r.id, r.name);
 }
 
-/** What the bot knows of its address (bot-runner.ts): empty while receiving is off or it has none. */
+/**
+ * What the bot knows of its address (bot-runner.ts, right after its identity): empty while receiving is off or it has none.
+ * Stated as a fact, and as receiving only: asked « c'est quoi ton mail ? », a bot told less looked for a mailbox connector,
+ * found none and said it had no address.
+ */
 export async function mailPrompt(mailbox: string | null) {
   const cfg = mailbox ? await inboundMailConfig() : null;
   if (!cfg) return "";
+  const address = `${mailbox}@${cfg.domain}`;
   return [
     "# Your mail address",
-    `Your address is ${mailbox}@${cfg.domain}. Give it when someone asks how to send or forward you a mail (an invoice, a quote, a booking).`,
-    "A mail forwarded there by someone who can use you reaches you as their message in their conversation with you, marked as a mail, with its attachments. Mail from anyone else is not read.",
+    `You have your own mail address: ${address}. Whenever someone asks for your mail, your e-mail or your address, answer with it. It is your only address: one at another domain is not yours.`,
+    "It receives only. A mail sent or forwarded to it by someone who can use you reaches you as their message in their conversation with you, marked as a mail, with its attachments. Mail from anyone else waits until someone who can use you accepts it.",
+    "It is not a mailbox connector: there is no inbox to search and you cannot send from it. Never look for a mail connector to find it and never ask to connect it. If an earlier reply of yours said you had no address, it was wrong: give this one.",
   ].join("\n");
 }
 
