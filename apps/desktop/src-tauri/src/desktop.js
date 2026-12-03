@@ -15,7 +15,7 @@
 
   // The window has no title bar: its top band (down to the sidebar header's row) moves it, as one
   // would. Anything one can click, type in, drag or resize there keeps its own behaviour.
-  const BAND = 50;
+  const BAND = 52;
   const INTERACTIVE =
     "button, a, input, textarea, select, label, summary, [role=button], [role=tab], [role=menuitem], [role=option], [role=separator], [role=slider], [contenteditable=''], [contenteditable=true], [draggable=true], [data-no-drag]";
   const passive = (target) =>

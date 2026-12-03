@@ -71,6 +71,7 @@ import { setOverlay, shortcuts } from "@/lib/shortcuts";
 import { setWhatsNewOpen } from "@/lib/whats-new";
 import { ShortcutKeys, ShortcutTooltip } from "@/components/Shortcuts";
 import { openBeside, openHere, startTabDrag, tabPath, writeSize } from "@/lib/workspace";
+import { LIGHTS_WIDTH } from "@/lib/native";
 
 const messages = defineMessages({
   en: {
@@ -166,8 +167,8 @@ const messages = defineMessages({
 });
 
 /** The list's width until dragged, and how far it can be dragged (px). */
-export const SIDEBAR_WIDTH = 240;
-const SIDEBAR_MIN = 240;
+export const SIDEBAR_WIDTH = 240 + LIGHTS_WIDTH;
+const SIDEBAR_MIN = 240 + LIGHTS_WIDTH;
 const SIDEBAR_MAX = 480;
 const clampWidth = (px: number) => Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_MIN, Math.round(px)));
 
@@ -322,10 +323,10 @@ function DesktopSidebar() {
 
   return (
     <>
-      <SidebarHeader className="px-3 pt-3.5 pb-0 desktop-app:pl-22">
+      <SidebarHeader className="px-3 pt-3.5 pb-0 desktop-app:pt-2 desktop-app:pl-23">
         <div className="flex h-9 items-center gap-1">
           <DropdownMenu>
-            <DropdownMenuTrigger render={<Button variant="ghost" size="sm" className="-ml-1 min-w-0 gap-2 px-2 text-ui font-medium" />}>
+            <DropdownMenuTrigger render={<Button variant="ghost" size="sm" className="-ml-1 min-w-0 shrink gap-2 px-2 text-ui font-medium" />}>
               <OrgLogo className="size-4.5" />
               <span className="truncate">{org}</span>
               <ChevronDownIcon className="size-3 text-muted-foreground" />

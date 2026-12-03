@@ -85,7 +85,6 @@ fn main_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     .min_inner_size(900.0, 600.0)
     .title_bar_style(TitleBarStyle::Overlay)
     .hidden_title(true)
-    .traffic_light_position(tauri::LogicalPosition::new(traffic_lights::X, traffic_lights::Y))
     .initialization_script(INIT_SCRIPT)
     .on_navigation(move |url| {
       if stays_in_app(&nav, url) {
@@ -103,8 +102,8 @@ fn main_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     _ => tauri::window::Color(0xfa, 0xfa, 0xfa, 0xff),
   };
   let _ = window.set_background_color(Some(ground));
+  traffic_lights::install(&window);
   window.show()?;
-  traffic_lights::place(&window);
   Ok(window)
 }
 
@@ -133,13 +132,6 @@ pub fn run() {
       Ok(())
     })
     .on_window_event(|window, event| {
-      if window.label() == MAIN
-        && matches!(event, WindowEvent::Resized(_) | WindowEvent::Focused(_) | WindowEvent::ScaleFactorChanged { .. } | WindowEvent::ThemeChanged(_))
-      {
-        if let Some(webview) = window.app_handle().get_webview_window(MAIN) {
-          traffic_lights::place(&webview);
-        }
-      }
       // Closing the window keeps the app (and its notifications) running, as on any Mac app.
       if let WindowEvent::CloseRequested { api, .. } = event {
         if window.label() == MAIN && cfg!(target_os = "macos") {
