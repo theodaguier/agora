@@ -1392,7 +1392,7 @@ function CodeSessionView({
           </div>
         ) : (
           <>
-            {session.limit && <LimitAlert conversationId={conversationId} session={session} limit={session.limit} owner={owner} />}
+            {session.limit?.status === "rejected" && <LimitAlert conversationId={conversationId} session={session} limit={session.limit} owner={owner} />}
 
             {/* Its changes, once it made some: a tab beside its progress. */}
             {changed && (
@@ -2021,14 +2021,16 @@ function WorktreeBanner({ conversationId, session, worktree }: { conversationId:
   );
 }
 
-/** Usage warning; once the limit is hit, its owner can move the session to another of their Claude accounts. */
+/**
+ * The subscription hit its limit: the session is paused until it resets. Its owner can move it to another
+ * of their Claude accounts. (Nearing the limit says nothing to do: it stays in the usage, not here.)
+ */
 function LimitAlert({ conversationId, session, limit, owner }: { conversationId: string; session: CodeSession; limit: NonNullable<CodeSession["limit"]>; owner: boolean }) {
   const t = useT(messages);
   const c = useT(common);
   const qc = useQueryClient();
-  const rejected = limit.status === "rejected";
   // Only Claude Code's accounts are switched from here.
-  const { data: accounts = [] } = useQuery({ ...codeAccountsQuery(conversationId), enabled: owner && rejected && session.engine === "claude" });
+  const { data: accounts = [] } = useQuery({ ...codeAccountsQuery(conversationId), enabled: owner && session.engine === "claude" });
   const others = accounts.filter((a) => a.id !== (session.account?.id ?? null));
   const change = useMutation({
     mutationFn: (id: string | null) => switchCodeSessionAccount(conversationId, session.id, id),
@@ -2044,8 +2046,8 @@ function LimitAlert({ conversationId, session, limit, owner }: { conversationId:
       <Alert>
         <WarningIcon />
         <AlertDescription>
-          <p>{rejected ? t.limited(window, at) : t.limit(`${Math.round((limit.utilization ?? 0) * 100)} %`, window)}</p>
-          {rejected && owner && others.length > 0 && (
+          <p>{t.limited(window, at)}</p>
+          {owner && others.length > 0 && (
             <div className="mt-2 flex flex-wrap gap-2">
               {others.map((a) => (
                 <Button key={a.id ?? "server"} size="sm" variant="outline" disabled={change.isPending} onClick={() => change.mutate(a.id)}>
