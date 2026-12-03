@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.104.1 — 2026-12-03
+
+### Fixes
+- **mail**: read received mail with the receiving domain's own Resend account (#233)
+
 ## v0.104.0 — 2026-12-03
 
 ### Features
