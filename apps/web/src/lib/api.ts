@@ -304,6 +304,30 @@ export type SkillRequest = {
   canDecide: boolean;
 };
 
+export type MailRequest = {
+  id: string;
+  agentId: string;
+  agentName: string;
+  sender: string;
+  senderName: string | null;
+  subject: string;
+  attachments: string[];
+  /** The receiving server checked the sender's address. */
+  verified: boolean;
+  status: "pending" | "accepted" | "refused";
+  decidedBy: string | null;
+  decidedAt: string | null;
+  /** Its sender's mail now reaches the agent without waiting. */
+  alwaysAccepted: boolean;
+  createdAt: string;
+};
+
+/** Settings › the agent › Mails. */
+export type AgentMailState = {
+  senders: { address: string; addedBy: string | null; createdAt: string }[];
+  pending: { id: string; sender: string; senderName: string | null; subject: string; createdAt: string }[];
+};
+
 export type BotRequest = {
   id: string;
   /** `agentId` once the bot exists. */
@@ -336,6 +360,11 @@ export type Message = {
     skillRequest?: string;
     /** Bots the bot asked to create (request id). */
     botRequest?: string;
+    /** A mail from an unknown sender that waits for a decision (its id). */
+    mailRequest?: string;
+    /** "email": a mail sent to the agent's address; `email.from` when it's someone else's mail this person let in. */
+    via?: string;
+    email?: { subject: string; from?: string };
     replyTo?: ReplyTo;
     /** Forwarded message: its original author. */
     forwarded?: { authorName: string };
@@ -532,6 +561,8 @@ export type AdminAgent = {
   avatarColor: string;
   /** The default agent (one at most). */
   master?: boolean;
+  /** Its mail address before the instance's inbound domain; null until it has named itself. */
+  mailbox?: string | null;
 };
 
 export class ApiError extends Error {

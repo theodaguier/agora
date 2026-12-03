@@ -16,6 +16,7 @@ import { McpRequestCard } from "@/components/McpRequestCard";
 import { QuestionsCard } from "@/components/QuestionsCard";
 import { SkillRequestCard } from "@/components/SkillRequestCard";
 import { BotRequestCard } from "@/components/BotRequestCard";
+import { MailRequestCard } from "@/components/MailRequestCard";
 import { VaultRequestCard } from "@/components/VaultRequestCard";
 import { GitHubMergeCard } from "@/components/github/GitHubMergeCard";
 import { PullRequestLinks } from "@/components/github/PullRequestLinks";
@@ -133,6 +134,8 @@ const authorKey = (a: Author) => (a ? `${a.kind}:${a.id}` : "event");
 
 const strings = defineMessages({
   en: {
+    byMail: ", by mail",
+    mailFrom: (from: string) => `, mail from ${from}`,
     sendFailed: "Message not sent. Try again.",
     gone: "This conversation no longer exists or you're no longer part of it.",
     unavailable: "Conversation unavailable.",
@@ -162,6 +165,8 @@ const strings = defineMessages({
     openProfile: (name: string) => `See ${name}'s profile and tasks`,
   },
   fr: {
+    byMail: ", par mail",
+    mailFrom: (from: string) => `, mail de ${from}`,
     sendFailed: "Message non envoyé. Réessaie.",
     gone: "Cette conversation n'existe plus ou tu n'en fais plus partie.",
     unavailable: "Conversation indisponible.",
@@ -1144,7 +1149,12 @@ export function ConversationView({ conversationId, focus }: { conversationId: st
                     </MessageRow>
                       </Post>
                     ))}
-                  {lastOfMine && <p className="mt-1 text-right text-xs text-subtle-foreground tabular-nums">{clockTime(at)}</p>}
+                  {lastOfMine && (
+                    <p className="mt-1 text-right text-xs text-subtle-foreground tabular-nums">
+                      {clockTime(at)}
+                      {m.data?.via === "email" && (m.data.email?.from ? t.mailFrom(m.data.email.from) : t.byMail)}
+                    </p>
+                  )}
                   {m.kind === "user" && <PullRequestLinks text={m.text} shown={sessionPulls} align={fromMe ? "end" : "start"} className={cn("mt-1.5", fromMe && "pr-8")} />}
                   {m.kind === "bot" && (
                     <Post className={gap || undefined} head={postHead}>
@@ -1202,6 +1212,7 @@ export function ConversationView({ conversationId, focus }: { conversationId: st
                       {m.data?.mcpRequest && <McpRequestCard id={m.data.mcpRequest} />}
                       {m.data?.skillRequest && <SkillRequestCard id={m.data.skillRequest} />}
                       {m.data?.botRequest && <BotRequestCard id={m.data.botRequest} />}
+                      {m.data?.mailRequest && <MailRequestCard id={m.data.mailRequest} />}
                     </Post>
                   )}
                   {codeStarted && (

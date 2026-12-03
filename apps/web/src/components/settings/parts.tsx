@@ -64,7 +64,7 @@ export function SettingsItem({
   value?: ReactNode;
   media?: ReactNode;
   tone?: "destructive";
-  valueTone?: "success";
+  valueTone?: "success" | "warning";
   /** Defaults to whether the row opens something. */
   chevron?: boolean;
   /** A button even without onClick: the trigger of a menu or dialog renders it. */
@@ -90,7 +90,7 @@ export function SettingsItem({
       </ItemContent>
       {(value !== undefined || children || showChevron) && (
         <ItemActions className="min-w-0 text-ui">
-          {value !== undefined && <span className={cn("min-w-0 truncate", valueTone === "success" ? "text-success" : "text-muted-foreground")}>{value}</span>}
+          {value !== undefined && <span className={cn("min-w-0 truncate", valueTone === "success" ? "text-success" : valueTone === "warning" ? "text-warning-foreground" : "text-muted-foreground")}>{value}</span>}
           {children}
           {showChevron && <ChevronRightIcon className="size-4 shrink-0 text-muted-foreground" />}
         </ItemActions>

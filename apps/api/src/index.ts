@@ -30,6 +30,8 @@ import { mcpOAuthCallback, mcpRequests } from "./routes/mcp-requests";
 import { oauthRelay } from "./oauth-relay";
 import { agentWebhooks, publicHooks } from "./routes/webhooks";
 import { imessageBridge, imessageMe } from "./routes/imessage";
+import { agentMailSettings, mailInbound, mailRequests } from "./routes/mail";
+import { assignMissingMailboxes } from "./mail-inbound";
 import { presence } from "./routes/presence";
 import { availability } from "./routes/availability";
 import { skillRequests } from "./routes/skill-requests";
@@ -127,6 +129,9 @@ const app = new Hono()
   .route("/oauth-relay", oauthRelay)
   .route("/hooks", publicHooks)
   .route("/imessage", imessageBridge)
+  .route("/mail", mailInbound)
+  .route("/mail-requests", mailRequests)
+  .route("/agents/:agentId/mail", agentMailSettings)
   .route("/agents/:agentId/webhooks", agentWebhooks)
   .route("/usage", usage)
   .route("/users", users)
@@ -189,6 +194,7 @@ startPosthogAlertSync();
 startOffsiteWatch();
 startRoutineDelivery();
 startImessagePolling();
+assignMissingMailboxes().catch((err) => console.error("mail: addresses", err));
 warmTranscription();
 recoverTurns()
   .then(() => resumeQueues())

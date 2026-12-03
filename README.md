@@ -148,7 +148,7 @@ pnpm --filter @agora/web build
 | `POSTHOG_API_KEY`, `POSTHOG_HOST`, `POSTHOG_PROJECT_ID`, `POSTHOG_LOG_ALERTS_TRIGGER` | Optional: wire every PostHog log alert of a project to a bot trigger, new alerts included. |
 | `HERMES_HOME`, `WIKI_DIR` | Local development paths for Hermes state and the shared wiki. |
 
-Use [`infra/.env.example`](infra/.env.example) for the production template and [`apps/api/.env.example`](apps/api/.env.example) for local development. Keep filled `.env` files and backups out of version control. Optional personal Claude Code and Codex engines are documented in [`docs/claude-code.md`](docs/claude-code.md) and [`docs/codex.md`](docs/codex.md); they require local CLI sign-in and are separate from the default Docker setup.
+Use [`infra/.env.example`](infra/.env.example) for the production template and [`apps/api/.env.example`](apps/api/.env.example) for local development. Keep filled `.env` files and backups out of version control. Optional personal Claude Code and Codex engines are documented in [`docs/claude-code.md`](docs/claude-code.md) and [`docs/codex.md`](docs/codex.md); they require local CLI sign-in and are separate from the default Docker setup. Agent mail addresses (colleagues forward mail to an agent, received through Resend) are set up as described in [`docs/mail.md`](docs/mail.md).
 
 The updater checks Agora and Hermes releases, makes backups before changes, and validates a Hermes update against a canary copy before switching production. App patches and minors can update automatically; major versions require an admin action. A failed rollout restores the previous version. The [deployment guide](infra/DEPLOY.md) covers off-site encrypted backups and restore checks.
 

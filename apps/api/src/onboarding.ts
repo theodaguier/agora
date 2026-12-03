@@ -151,7 +151,11 @@ export function onboardingPrompt(opts: { userName: string; text: string; turn: n
 /** ```browser``` {"handoff": "…"}: the bot hands its browser to the person (sign in, solve a captcha) and waits for « C'est fait ». */
 const browserBlockSchema = z.object({ handoff: z.string().trim().min(1).max(300) });
 
-const BLOCK = /```(choices|bot-profile|bot-name|mcp-request|questions|skill-request|skill-create|bot-create|tasks|availability|view|discussion-title|project-context|message-person|task-list|routine-list|browser|sign-in)[ \t]*\n([\s\S]*?)```/g;
+const BLOCK = /```(choices|bot-profile|bot-name|mcp-request|questions|skill-request|skill-create|bot-create|tasks|availability|view|discussion-title|project-context|message-person|task-list|routine-list|browser|sign-in|mail-decision)[ \t]*\n([\s\S]*?)```/g;
+
+/** ```mail-decision```: the person accepts or refuses a mail that waits (mail-inbound.ts), as they told the bot. */
+const mailDecisionSchema = z.object({ id: z.string().trim().min(1).max(64), decision: z.enum(["accept", "refuse"]), always: z.boolean().optional() });
+export type MailDecisionBlock = z.infer<typeof mailDecisionSchema>;
 
 /** ```task-list``` / ```routine-list```: tasks or routines the bot shows as a card (ids from its context). */
 const listBlockSchema = z.object({ ids: z.array(z.string().trim().min(1).max(64)).min(1).max(20) });
@@ -191,6 +195,7 @@ export function parseReply(reply: string) {
   let routineList: string[] | undefined;
   let browserHandoff: string | undefined;
   let signIn = false;
+  const mailDecisions: MailDecisionBlock[] = [];
   const views: ViewBlock[] = [];
   // Before the other blocks: a page isn't JSON, and ends at the first ``` starting a line.
   const previews = readPreviews(reply);
@@ -232,6 +237,10 @@ export function parseReply(reply: string) {
     } else if (kind === "sign-in") {
       // No content of its own: the iMessage relay sends the link (imessage.ts), the bot never sees it.
       signIn = true;
+    } else if (kind === "mail-decision") {
+      const parsed = mailDecisionSchema.safeParse(json);
+      if (!parsed.success) return raw;
+      mailDecisions.push(parsed.data);
     } else if (kind === "browser") {
       const parsed = browserBlockSchema.safeParse(json);
       if (!parsed.success) return raw;
@@ -271,7 +280,7 @@ export function parseReply(reply: string) {
     }
     return "";
   });
-  return { text: text.replace(/\n{3,}/g, "\n\n").trim(), choices, profile, name: profile?.name ?? name, mcpRequest, questions, skillRequest, skillCreate, botCreate, tasks, availability, discussionTitle, projectContext, personMessages: personMessages.length ? personMessages : undefined, taskList, routineList, browserHandoff, signIn, views: views.length ? views : undefined, previews: previews.length ? previews : undefined };
+  return { text: text.replace(/\n{3,}/g, "\n\n").trim(), choices, profile, name: profile?.name ?? name, mcpRequest, questions, skillRequest, skillCreate, botCreate, tasks, availability, discussionTitle, projectContext, personMessages: personMessages.length ? personMessages : undefined, taskList, routineList, browserHandoff, signIn, mailDecisions: mailDecisions.length ? mailDecisions : undefined, views: views.length ? views : undefined, previews: previews.length ? previews : undefined };
 }
 
 /** Writes the bot's identity into the SOUL.md of its Hermes profile. */

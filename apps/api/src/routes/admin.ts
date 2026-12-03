@@ -24,6 +24,7 @@ import { requireAdmin, requireUser, type AppEnv } from "../middleware";
 import { forgetMembers, publishToUser } from "../events";
 import { errors } from "../errors.messages";
 import { defineMessages, tr } from "../i18n";
+import { assignMailbox, MAILBOX } from "../mail-inbound";
 
 const messages = defineMessages({
   en: {
@@ -33,6 +34,7 @@ const messages = defineMessages({
     ownAccount: "You can't delete your own account.",
     reservedProfile: "This profile name is reserved.",
     profileInUse: "An agent already uses this profile.",
+    mailboxInUse: "Another agent already has this address.",
     ownInterface: "Admins choose their own interface, in their settings.",
   },
   fr: {
@@ -42,6 +44,7 @@ const messages = defineMessages({
     ownAccount: "Tu ne peux pas supprimer ton propre compte.",
     reservedProfile: "Ce nom de profil est réservé.",
     profileInUse: "Un agent utilise déjà ce profil.",
+    mailboxInUse: "Un autre agent a déjà cette adresse.",
     ownInterface: "Les admins choisissent leur interface eux-mêmes, dans leurs réglages.",
   },
 });
@@ -418,14 +421,22 @@ export const admin = new Hono<AppEnv>()
       .insert(agent)
       .values({ id: crypto.randomUUID(), ...body.data })
       .returning();
+    await assignMailbox(row!.id, row!.name);
     return c.json(row, 201);
   })
 
   /** `master: true` makes it the default agent, in place of the previous one (one at most). */
   .patch("/agents/:id", async (c) => {
-    const body = agentInput.partial().extend({ master: z.literal(true).optional() }).safeParse(await c.req.json());
+    const body = agentInput
+      .partial()
+      .extend({ master: z.literal(true).optional(), mailbox: z.string().trim().toLowerCase().regex(MAILBOX).optional() })
+      .safeParse(await c.req.json());
     if (!body.success) return c.json({ error: "invalid_body" }, 400);
     const id = c.req.param("id");
+    if (body.data.mailbox) {
+      const [taken] = await db.select({ id: agent.id }).from(agent).where(and(eq(agent.mailbox, body.data.mailbox), sql`${agent.id} <> ${id}`));
+      if (taken) return c.json({ error: tr(messages).mailboxInUse }, 409);
+    }
     const row = await db.transaction(async (tx) => {
       const [exists] = await tx.select({ id: agent.id }).from(agent).where(eq(agent.id, id));
       if (!exists) return null;

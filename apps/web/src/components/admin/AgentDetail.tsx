@@ -10,19 +10,22 @@ import { Dialog, DialogClose, DialogContent, DialogFooter, DialogHeader, DialogT
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { FormLabel } from "@/components/FormLabel";
 import { Input } from "@/components/ui/input";
+import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from "@/components/ui/input-group";
 import { Item, ItemActions, ItemContent, ItemDescription, ItemMedia, ItemTitle } from "@/components/ui/item";
 import { AGENT_SHAPES, guessIntegrationType, shade, type IntegrationType } from "@agora/core";
 import { agentAccent, avatarColors, type AvatarShape } from "@/lib/agent-avatar";
 import { Switch } from "@/components/ui/switch";
-import { api, type AdminAgent, type BotWebhook, type ModelOptions, type Skill, type Toolset } from "@/lib/api";
+import { api, type AdminAgent, type AgentMailState, type BotWebhook, type ModelOptions, type Skill, type Toolset } from "@/lib/api";
 import { useAgentMark } from "@/lib/agent-marks";
 import { shapeMessages } from "./AvatarPicker";
 import { AgentMemory, AgentSoul } from "./AgentSoul";
 import { TriggerDialogs } from "./AgentWebhooks";
+import { integrationsQuery } from "./AppIntegrations";
 import { AgentMcpCredentials, type AgentMcp } from "./AgentMcpCredentials";
 import { toast } from "sonner";
 import { common, connectors } from "@agora/core/i18n";
 import { defineMessages, useT } from "@/i18n";
+import { cn } from "@/lib/utils";
 import { adminAgentsQuery, agentMarksQuery, agentsQuery, agentSkillsQuery, conversationsQuery } from "@/lib/queries";
 import { LoadError, Loading, useAction } from "./ui";
 
@@ -153,6 +156,23 @@ const pageMessages = defineMessages({
     shape: "Shape",
     color: "Color",
     personality: "Personality",
+    mail: "Mail address",
+    mailTitle: (name: string) => `${name}'s mail address`,
+    mailHint: (name: string) => `Forward it mail. Mail from people who can use ${name} arrives directly; mail from other senders waits until someone accepts it.`,
+    mailLabel: "Address",
+    copy: "Copy the address",
+    copied: "Copied",
+    mails: "Mails",
+    senders: "Accepted senders",
+    waiting: "Waiting",
+    sendersHint: (name: string) => `Their mail reaches ${name} directly, without waiting to be accepted. People who can use ${name} don't need to be here.`,
+    waitingHint: "Each person who can use the agent has the card in their conversation with it.",
+    remove: "Remove",
+    accept: "Accept",
+    refuse: "Refuse",
+    close: "Close",
+    noSenders: "No accepted senders yet.",
+    noWaiting: "Nothing waiting.",
     role: "Role",
     isDefault: "Default agent",
     yes: "Yes",
@@ -190,6 +210,23 @@ const pageMessages = defineMessages({
     shape: "Forme",
     color: "Couleur",
     personality: "Personnalité",
+    mail: "Adresse mail",
+    mailTitle: (name: string) => `Adresse mail de ${name}`,
+    mailHint: (name: string) => `Transfère-lui des mails. Ceux des personnes qui ont accès à ${name} arrivent directement ; ceux des autres expéditeurs attendent qu'on les accepte.`,
+    mailLabel: "Adresse",
+    copy: "Copier l'adresse",
+    copied: "Copiée",
+    mails: "Mails",
+    senders: "Expéditeurs acceptés",
+    waiting: "En attente",
+    sendersHint: (name: string) => `Leurs mails arrivent directement chez ${name}, sans attendre qu'on les accepte. Les personnes qui ont accès à ${name} n'ont pas besoin d'y être.`,
+    waitingHint: "Chaque personne qui a accès à l'agent a la carte dans sa discussion avec lui.",
+    remove: "Retirer",
+    accept: "Accepter",
+    refuse: "Refuser",
+    close: "Fermer",
+    noSenders: "Aucun expéditeur accepté pour l'instant.",
+    noWaiting: "Rien en attente.",
     role: "Rôle",
     isDefault: "Agent par défaut",
     yes: "Oui",
@@ -294,10 +331,15 @@ function AgentOverview({ agent, open }: { agent: AdminAgent; open: (tab: Tab) =>
   const master = agents.data?.find((a) => a.master);
   const isMaster = master?.id === id;
   const [renaming, setRenaming] = useState(false);
+  const [editingMail, setEditingMail] = useState(false);
+  const [mailList, setMailList] = useState<"senders" | "waiting" | null>(null);
+  const mail = useQuery({ ...agentMailQuery(id), enabled: !!agent.mailbox });
+  // The agents' mail domain (Settings › Integrations › Resend): without it, no address to show.
+  const mailDomain = useQuery(integrationsQuery).data?.find((i) => i.id === "resend")?.values.inboundDomain;
   const [trigger, setTrigger] = useState<BotWebhook | true | null>(null);
   // Name, shape and colour show everywhere: list, threads, headers.
   const patch = useMutation({
-    mutationFn: (body: Partial<Pick<AdminAgent, "name" | "avatarShape" | "avatarColor">> | { master: true }) =>
+    mutationFn: (body: Partial<Pick<AdminAgent, "name" | "avatarShape" | "avatarColor">> | { master: true } | { mailbox: string }) =>
       api(`/admin/agents/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(body) }),
     onSuccess: () =>
       Promise.all(
@@ -345,6 +387,7 @@ function AgentOverview({ agent, open }: { agent: AdminAgent; open: (tab: Tab) =>
               </DropdownMenuContent>
             </DropdownMenu>
           )}
+          {mailDomain && agent.mailbox && <SettingsItem label={t.mail} value={`${agent.mailbox}@${mailDomain}`} onClick={() => setEditingMail(true)} />}
           <SettingsItem label={t.personality} onClick={() => open("Personnalité")} />
         </SettingsCard>
       </SettingsSection>
@@ -396,6 +439,19 @@ function AgentOverview({ agent, open }: { agent: AdminAgent; open: (tab: Tab) =>
           <SettingsItem label={<span className="text-muted-foreground">{t.newTrigger}</span>} onClick={() => setTrigger(true)} />
         </SettingsCard>
       </SettingsSection>
+      {mailDomain && agent.mailbox && mail.data && (
+        <SettingsSection title={t.mails}>
+          <SettingsCard>
+            <SettingsItem label={t.senders} value={String(mail.data.senders.length)} onClick={() => setMailList("senders")} />
+            <SettingsItem
+              label={t.waiting}
+              value={String(mail.data.pending.length)}
+              valueTone={mail.data.pending.length ? "warning" : undefined}
+              onClick={() => setMailList("waiting")}
+            />
+          </SettingsCard>
+        </SettingsSection>
+      )}
       <SettingsSection title={t.memory}>
         <SettingsCard>
           <SettingsItem label={t.notes} value={chars(memory.data?.notes)} onClick={() => open("Mémoire")} />
@@ -403,6 +459,18 @@ function AgentOverview({ agent, open }: { agent: AdminAgent; open: (tab: Tab) =>
         </SettingsCard>
       </SettingsSection>
       <TriggerDialogs agentId={id} form={trigger} onForm={setTrigger} />
+      {mailDomain && agent.mailbox && (
+        <MailboxDialog
+          open={editingMail}
+          mailbox={agent.mailbox}
+          domain={mailDomain}
+          name={agent.name}
+          saving={patch.isPending}
+          onClose={() => setEditingMail(false)}
+          onSave={(mailbox) => patch.mutate({ mailbox }, { onSuccess: () => setEditingMail(false) })}
+        />
+      )}
+      {mail.data && <MailListDialog agentId={id} agentName={agent.name} list={mailList} state={mail.data} onClose={() => setMailList(null)} />}
       <RenameDialog
         open={renaming}
         name={agent.name}
@@ -416,6 +484,142 @@ function AgentOverview({ agent, open }: { agent: AdminAgent; open: (tab: Tab) =>
         onSave={(name) => patch.mutate({ name }, { onSuccess: () => setRenaming(false) })}
       />
     </>
+  );
+}
+
+const agentMailQuery = (agentId: string) => ({ queryKey: ["agents", agentId, "mail"], queryFn: () => api<AgentMailState>(`/agents/${agentId}/mail`) });
+
+/** Figma « Expéditeurs acceptés · dialogue »: who gets in without waiting, or what waits, one row each. */
+function MailListDialog({ agentId, agentName, list, state, onClose }: { agentId: string; agentName: string; list: "senders" | "waiting" | null; state: AgentMailState; onClose: () => void }) {
+  const t = useT(pageMessages);
+  const qc = useQueryClient();
+  const refresh = () => qc.invalidateQueries({ queryKey: agentMailQuery(agentId).queryKey });
+  const remove = useMutation({
+    mutationFn: (address: string) => api<AgentMailState>(`/agents/${agentId}/mail/senders/${encodeURIComponent(address)}`, { method: "DELETE" }),
+    onSuccess: (next) => qc.setQueryData(agentMailQuery(agentId).queryKey, next),
+  });
+  const decide = useMutation({
+    mutationFn: ({ id, decision }: { id: string; decision: "accept" | "refuse" }) => api(`/mail-requests/${encodeURIComponent(id)}`, { method: "POST", body: JSON.stringify({ decision }) }),
+    onSettled: (_r, _e, v) => Promise.all([refresh(), qc.invalidateQueries({ queryKey: ["mail-request", v.id] })]),
+  });
+  type Row = { key: string; title: string; sub?: string; actions: { label: string; danger: boolean; run: () => void }[] };
+  const rows: Row[] =
+    list === "senders"
+      ? state.senders.map((s) => ({ key: s.address, title: s.address, actions: [{ label: t.remove, danger: true, run: () => remove.mutate(s.address) }] }))
+      : state.pending.map((p) => ({
+          key: p.id,
+          title: p.senderName ? `${p.senderName} (${p.sender})` : p.sender,
+          sub: p.subject,
+          actions: [
+            { label: t.refuse, danger: true, run: () => decide.mutate({ id: p.id, decision: "refuse" }) },
+            { label: t.accept, danger: false, run: () => decide.mutate({ id: p.id, decision: "accept" }) },
+          ],
+        }));
+  const busy = remove.isPending || decide.isPending;
+  return (
+    <Dialog open={!!list} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>{list === "senders" ? t.senders : t.waiting}</DialogTitle>
+        </DialogHeader>
+        {rows.length ? (
+          <SettingsCard>
+            {rows.map((r) => (
+              <SettingsItem
+                key={r.key}
+                label={r.sub ? <span className="flex min-w-0 flex-col"><span className="truncate">{r.title}</span><span className="truncate text-muted-foreground">{r.sub}</span></span> : r.title}
+                chevron={false}
+                value={
+                  <span className="flex gap-3">
+                    {r.actions.map((a) => (
+                      <button key={a.label} type="button" disabled={busy} className={cn("outline-none disabled:opacity-50", a.danger ? "text-destructive" : "text-foreground")} onClick={a.run}>
+                        {a.label}
+                      </button>
+                    ))}
+                  </span>
+                }
+              />
+            ))}
+          </SettingsCard>
+        ) : (
+          <p className="text-ui text-muted-foreground">{list === "senders" ? t.noSenders : t.noWaiting}</p>
+        )}
+        <p className="text-ui text-muted-foreground">{list === "senders" ? t.sendersHint(agentName) : t.waitingHint}</p>
+        <DialogFooter>
+          <DialogClose render={<Button />}>{t.close}</DialogClose>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** The agent's mail address: what goes before the @ can change, the domain is the instance's. */
+function MailboxDialog(props: {
+  open: boolean;
+  mailbox: string;
+  domain: string;
+  name: string;
+  saving: boolean;
+  onClose: () => void;
+  onSave: (mailbox: string) => void;
+}) {
+  const t = useT(pageMessages);
+  const c = useT(common);
+  const [value, setValue] = useState(props.mailbox);
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (props.open) {
+      setValue(props.mailbox);
+      setCopied(false);
+    }
+  }, [props.open, props.mailbox]);
+  const next = value.trim().toLowerCase();
+  const valid = /^[a-z0-9](?:[a-z0-9.-]{0,38}[a-z0-9])?$/.test(next);
+  return (
+    <Dialog open={props.open} onOpenChange={(o) => !o && props.onClose()}>
+      <DialogContent className="sm:max-w-md">
+        <form
+          className="flex flex-col gap-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (valid && next !== props.mailbox) props.onSave(next);
+          }}
+        >
+          <DialogHeader>
+            <DialogTitle>{t.mailTitle(props.name)}</DialogTitle>
+          </DialogHeader>
+          <Field>
+            <FormLabel htmlFor="agent-mailbox" required>
+              {t.mailLabel}
+            </FormLabel>
+            <InputGroup>
+              <InputGroupInput id="agent-mailbox" autoFocus autoComplete="off" spellCheck={false} maxLength={40} value={value} onChange={(e) => setValue(e.target.value)} />
+              <InputGroupAddon align="inline-end">
+                <InputGroupText>@{props.domain}</InputGroupText>
+              </InputGroupAddon>
+            </InputGroup>
+            <FieldDescription>{t.mailHint(props.name)}</FieldDescription>
+          </Field>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              className="sm:mr-auto"
+              onClick={async () => {
+                await navigator.clipboard.writeText(`${props.mailbox}@${props.domain}`);
+                setCopied(true);
+              }}
+            >
+              {copied ? t.copied : t.copy}
+            </Button>
+            <DialogClose render={<Button type="button" variant="outline" />}>{c.cancel}</DialogClose>
+            <Button type="submit" disabled={!valid || next === props.mailbox || props.saving}>
+              {props.saving ? c.saving : c.save}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
   );
 }
 

@@ -239,6 +239,8 @@ export const agent = pgTable("agent", {
   revision: integer("revision").default(0).notNull(),
   /** The default agent: it answers when nobody picked one (iMessage, a new chat). One at most. */
   master: boolean("master").default(false).notNull(),
+  /** Its mail address before the instance's inbound domain (`compta` for compta@agents.example.com, mail-inbound.ts). */
+  mailbox: text("mailbox").unique(),
   ...timestamps,
 }, (t) => [uniqueIndex("agent_master_unique").on(t.master).where(sql`${t.master}`)]);
 
@@ -274,6 +276,49 @@ export const botWebhook = pgTable(
     ...timestamps,
   },
   (t) => [index("bot_webhook_agent_idx").on(t.agentId)],
+);
+
+export type AgentMailStatus = "pending" | "accepted" | "refused";
+
+/**
+ * A mail an agent received from someone it doesn't know (mail-inbound.ts): it waits until a person who
+ * can use the agent accepts or refuses it. Its content stays at the mail service until then.
+ */
+export const agentMail = pgTable(
+  "agent_mail",
+  {
+    id: text("id").primaryKey(),
+    agentId: text("agent_id")
+      .notNull()
+      .references(() => agent.id, { onDelete: "cascade" }),
+    /** The mail at the receiving service, fetched again once accepted. */
+    emailId: text("email_id").notNull(),
+    sender: text("sender").notNull(),
+    senderName: text("sender_name"),
+    subject: text("subject").notNull(),
+    attachments: jsonb("attachments").$type<string[]>().default([]).notNull(),
+    /** The receiving server checked the sender's address (DMARC). */
+    verified: boolean("verified").notNull(),
+    status: text("status").$type<AgentMailStatus>().default("pending").notNull(),
+    decidedBy: text("decided_by").references(() => user.id, { onDelete: "set null" }),
+    decidedAt: timestamp("decided_at"),
+    ...timestamps,
+  },
+  (t) => [uniqueIndex("agent_mail_email_unique").on(t.agentId, t.emailId), index("agent_mail_agent_idx").on(t.agentId, t.status)],
+);
+
+/** Senders whose mail reaches the agent without waiting, on behalf of the person who accepted them. */
+export const agentMailSender = pgTable(
+  "agent_mail_sender",
+  {
+    agentId: text("agent_id")
+      .notNull()
+      .references(() => agent.id, { onDelete: "cascade" }),
+    address: text("address").notNull(),
+    addedBy: text("added_by").references(() => user.id, { onDelete: "set null" }),
+    ...timestamps,
+  },
+  (t) => [primaryKey({ columns: [t.agentId, t.address] })],
 );
 
 /** What a webhook received: one row per distinct event, its payload read by the bot's turn. */
