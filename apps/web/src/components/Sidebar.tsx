@@ -4,7 +4,7 @@ import { auth, common, conversations } from "@agora/core/i18n";
 import { useEventText } from "@/i18n/events";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useNavigate, useParams, useRouteContext } from "@tanstack/react-router";
-import { BotIcon, BrainIcon, CalendarClockIcon, ChartIcon, ChatsIcon, PlugIcon, TerminalIcon, ChevronDownIcon, ClockIcon, CloseIcon, SplitIcon, FileCodeIcon, FileTextIcon, KeyboardIcon, InboxIcon, LoaderIcon, TaskListIcon, LogOutIcon, MoonIcon, PlusIcon, SearchIcon, SettingsIcon, SparklesIcon, UserIcon } from "@/components/icons";
+import { BotIcon, BrainIcon, CalendarClockIcon, ChartIcon, ChatsIcon, PlugIcon, TerminalIcon, ChevronDownIcon, ClockIcon, CloseIcon, SplitIcon, FileCodeIcon, FileTextIcon, KeyboardIcon, InboxIcon, TaskListIcon, LogOutIcon, MoonIcon, PlusIcon, SearchIcon, SettingsIcon, SparklesIcon, UserIcon } from "@/components/icons";
 import { useState, type CSSProperties, type DragEvent, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
 import { OrgLogo } from "@/components/OrgLogo";
 import { BrandLogo } from "@/components/BrandLogo";
@@ -322,7 +322,7 @@ function DesktopSidebar() {
 
   return (
     <>
-      <SidebarHeader className="px-3 pt-3.5 pb-0">
+      <SidebarHeader className="px-3 pt-3.5 pb-0 desktop-app:pl-22">
         <div className="flex h-9 items-center gap-1">
           <DropdownMenu>
             <DropdownMenuTrigger render={<Button variant="ghost" size="sm" className="-ml-1 min-w-0 gap-2 px-2 text-ui font-medium" />}>

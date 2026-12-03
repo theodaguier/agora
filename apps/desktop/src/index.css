@@ -1,0 +1,3 @@
+/* The web app's styles, and its sources scanned for the classes its components use. */
+@import "../../web/src/index.css";
+@source "../../web/src";

@@ -16,6 +16,7 @@ import { readSize, useDesktop } from "@/lib/workspace";
 import { MorningDigest } from "@/components/MorningDigest";
 import { SimpleShell } from "@/components/SimpleShell";
 import { isSimple } from "@agora/core";
+import { useAppBadge } from "@/lib/native";
 
 const Settings = lazy(() => import("@/components/Settings").then((m) => ({ default: m.Settings })));
 const SettingsSidebar = lazy(() => import("@/components/Settings").then((m) => ({ default: m.SettingsSidebar })));
@@ -36,6 +37,7 @@ export function AppShell() {
   const settingsTakeover = desktop && !isSimple(user) && settingsTab !== null;
   const [sidebarWidth, setSidebarWidth] = useState(() => readSize("sidebar", SIDEBAR_WIDTH));
   useEvents(user.id);
+  useAppBadge();
   useAccountLocale(user.locale);
   useSettingsFromUrl();
   const overlays = (
@@ -69,7 +71,8 @@ export function AppShell() {
           ) : (
             <AppSidebar width={sidebarWidth} onWidthChange={setSidebarWidth} />
           )}
-          <main className="my-2 mr-2 flex min-w-0 flex-1 overflow-hidden rounded-lg border bg-background">
+          {/* first: the sidebar folded away, the panel moves down out from under the traffic lights. */}
+          <main className="my-2 mr-2 flex min-w-0 flex-1 overflow-hidden rounded-lg border bg-background desktop-app:first:mt-12">
             {/* The workspace stays mounted under the settings: its tabs, drafts and scroll are there on the way back. */}
             <div className={cn("flex min-w-0 flex-1", settingsTakeover && "hidden")}>
               <Workspace />

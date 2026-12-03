@@ -325,7 +325,7 @@ function SettingsNav() {
   const row = "h-7.5 gap-2.5 text-ui data-active:font-normal";
   return (
     <>
-      <SidebarHeader className="gap-px px-3 pt-3.5 pb-0">
+      <SidebarHeader className="gap-px px-3 pt-3.5 pb-0 desktop-app:pt-4 desktop-app:pl-22">
         <SidebarMenu className="gap-px">
           <SidebarMenuItem>
             <SidebarMenuButton className={row} onClick={closeSettings}>

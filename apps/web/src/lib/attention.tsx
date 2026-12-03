@@ -6,6 +6,7 @@ import { CodeStateIcon } from "@/components/CodeSessionMarks";
 import { tr } from "@/i18n";
 import type { Author, Message } from "./api";
 import { sideOf, updateSide } from "./conversation-side";
+import { notifySystem } from "./native";
 
 /**
  * Figma « Toast » (Desktop 11): what happens away from your eyes comes to you. A code session of yours
@@ -33,12 +34,15 @@ const TOLD: CodeSessionState[] = ["waiting", "finished", "merged", "failed"];
 /** A session of yours reached a state worth telling (from another one): its toast, unless it is on screen. */
 export function notifyCodeSession(session: CodeSession, before: CodeSessionState | undefined) {
   const state = codeSessionState(session);
-  if (!before || state === before || !TOLD.includes(state) || sessionOnScreen(session)) return;
+  if (!before || state === before || !TOLD.includes(state)) return;
   const t = tr(codeSessions);
   // Figma « Agora v3 · toasts »: the session's name as the title, its state then what it says underneath.
   const said = state === "waiting" ? (session.question?.text ?? session.approval?.title) : (session.result?.split("\n", 1)[0] ?? undefined);
   const head = t.notify.state[state as "waiting" | "finished" | "merged" | "failed"];
   const description = said ? t.notify.said(head, said) : head;
+  // Away from the window (the desktop app behind another one), the system says it.
+  notifySystem(session.title, description, `code:${session.id}`);
+  if (sessionOnScreen(session)) return;
   toast(session.title, {
     id: `code:${session.id}`,
     description: description.length > 140 ? `${description.slice(0, 139)}…` : description,
@@ -58,12 +62,15 @@ const unseen = new Map<string, number>();
  */
 export function notifyBotMessage(conversationId: string, message: Message, where: string | null) {
   const author = message.author as Author;
-  if (author?.kind !== "agent" || message.kind !== "bot" || !message.text.trim() || conversationOnScreen(conversationId)) return;
+  if (author?.kind !== "agent" || message.kind !== "bot" || !message.text.trim()) return;
   const t = tr(codeSessions).notify;
-  const count = (unseen.get(conversationId) ?? 0) + 1;
-  unseen.set(conversationId, count);
   const flat = message.text.replace(/\s+/g, " ").trim();
   const text = where ? t.said(author.name, flat) : flat;
+  // Away from the window, even on this conversation: the system says it.
+  notifySystem(where ?? author.name, text, `chat:${conversationId}`);
+  if (conversationOnScreen(conversationId)) return;
+  const count = (unseen.get(conversationId) ?? 0) + 1;
+  unseen.set(conversationId, count);
   const title = count === 1 ? (where ?? author.name) : where ? t.messagesIn(count, where) : t.messagesFrom(count, author.name);
   const forget = () => unseen.delete(conversationId);
   toast(title, {
