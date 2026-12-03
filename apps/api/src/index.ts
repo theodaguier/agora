@@ -19,6 +19,7 @@ import { internalAgoraMcp } from "./engine-tools";
 import { digest } from "./routes/digest";
 import { events } from "./routes/events";
 import { hermesAdmin } from "./routes/hermes-admin";
+import { secrets } from "./routes/secrets";
 import { inbox } from "./routes/inbox";
 import { integrations } from "./routes/integrations";
 import { host } from "./routes/host";
@@ -130,6 +131,7 @@ const app = new Hono()
   .route("/usage", usage)
   .route("/users", users)
   .route("/vaults", vaults)
+  .route("/secrets", secrets)
   .route("/github", github)
   .route("/admin/hermes", hermesAdmin)
   .route("/admin/host", host)

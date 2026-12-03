@@ -393,10 +393,10 @@ export const hermesAdmin = new Hono<AppEnv>()
     return c.json(await saveRaw(c.get("user"), text));
   })
 
-  /** Creates or updates a credential; without `value`, only changes which agents get it. */
+  /** Creates or updates a credential; without `value`, only changes which agents get it. `sharedWith`: people, by id. Same as /secrets (kept for the mobile app). */
   .put("/vault/:key", async (c) => {
     const key = z.string().regex(KEY).parse(c.req.param("key"));
-    const body = await json(c, z.object({ value: z.string().min(1).max(8000).refine((v) => !/[\r\n]/.test(v)).optional(), agentIds: z.array(z.string()).max(500), shared: z.boolean().optional() }));
+    const body = await json(c, z.object({ value: z.string().min(1).max(8000).refine((v) => !/[\r\n]/.test(v)).optional(), agentIds: z.array(z.string()).max(500), shared: z.boolean().optional(), sharedWith: z.array(z.string().min(1).max(100)).max(200).optional() }));
     await saveSecret(c.get("user"), key, body);
     return c.body(null, 204);
   })

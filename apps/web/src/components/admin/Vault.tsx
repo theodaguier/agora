@@ -2,27 +2,55 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { confirmAction } from "@/lib/confirm";
 import { FormLabel } from "@/components/FormLabel";
-import { KeyIcon, TerminalIcon } from "@/components/icons";
+import { BuildingIcon, KeyIcon, LockIcon, TerminalIcon, UsersIcon } from "@/components/icons";
+import { PersonAvatar } from "@/components/ConversationAvatar";
+import { PeoplePicker } from "@/components/NewProjectDialog";
 import { Button } from "@/components/ui/button";
 import { PaneGroup, paneRow, RowText } from "@/components/TwoPane";
 import { IdentityHeader, SettingsCard, SettingsItem, SettingsPage } from "@/components/settings/parts";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { AgentTargets } from "@/components/marketplace/AgentTargets";
-import { Field, FieldContent, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { Field, FieldDescription, FieldGroup } from "@/components/ui/field";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
 import { Input } from "@/components/ui/input";
-import { Switch } from "@/components/ui/switch";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { api, type AdminAgent } from "@/lib/api";
-import { adminAgentsQuery } from "@/lib/queries";
+import { usersQuery } from "@/lib/queries";
+import { useRouteContext } from "@tanstack/react-router";
 import { defineMessages, useT } from "@/i18n";
 import { common } from "@agora/core/i18n";
 import { ErrorText, LoadError, Loading, useRestartNeeded } from "./ui";
 
-/** `mine`: the viewer's own; otherwise a colleague's shared secret (`owner`), its value never sent. */
-type Secret = { key: string; preview: string | null; description: string; instance: boolean; agents: string[]; mine: boolean; shared: boolean; owner?: { id: string; name: string } };
+/**
+ * Anyone's, admin or not. `mine`: the viewer's own, shared with everyone (`shared`), with some people
+ * by name (`sharedWith`) or with nobody; otherwise a colleague's secret shared with the viewer
+ * (`owner`), its value never sent. `instance`: an admin's, which every new agent also gets.
+ */
+type Secret = {
+  key: string;
+  preview: string | null;
+  description: string;
+  instance: boolean;
+  agents: string[];
+  mine: boolean;
+  shared: boolean;
+  sharedWith: string[];
+  owner?: { id: string; name: string };
+};
 
-const vaultQuery = { queryKey: ["hermes", "vault"], queryFn: () => api<Secret[]>("/admin/hermes/vault") };
+/**
+ * An agent the viewer can give a secret to (every agent for an admin, the ones they use otherwise).
+ * `main`: the instance's own agent, which only gets admins' secrets.
+ */
+type SecretAgent = Pick<AdminAgent, "id" | "name" | "avatarShape" | "avatarColor"> & { main: boolean };
+
+/** Who a secret is shared with: nobody, chosen colleagues, or the whole organization. */
+type ShareMode = "private" | "people" | "org";
+const SHARE_ICONS: Record<ShareMode, typeof LockIcon> = { private: LockIcon, people: UsersIcon, org: BuildingIcon };
+const shareModeOf = (s?: Secret): ShareMode => (s?.shared ? "org" : s?.sharedWith.length ? "people" : "private");
+
+const vaultQuery = { queryKey: ["secrets"], queryFn: () => api<{ secrets: Secret[]; agents: SecretAgent[] }>("/secrets") };
 
 /** Same rule as the api: a shell variable name. */
 const KEY = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -30,10 +58,10 @@ const KEY = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const messages = defineMessages({
   en: {
     title: "Technical secrets",
-    text: "The bots' secrets: API keys, tokens, passwords. The list masks values; the developer view shows them.",
+    text: "The API keys and tokens your agents use. Their values stay hidden.",
     add: "Add",
     listTitle: "Secrets",
-    emptyTitle: "No credentials",
+    emptyTitle: "No secrets",
     emptyText: "Add an API key or a token so agents can use it.",
     all: "All agents",
     none: "No agents",
@@ -41,10 +69,11 @@ const messages = defineMessages({
     edit: "Edit",
     more: (key: string) => `More actions for ${key}`,
     removeTitle: (key: string) => `Delete ${key}?`,
-    removeText: "It's removed from the .env of the instance and of every agent. Agents that use it will stop working until it's added back.",
-    newTitle: "New credential",
+    removeText: "It's removed from every agent. Those that use it will stop working until it's added back.",
+    newTitle: "New secret",
     editTitle: (key: string) => `Edit ${key}`,
-    dialogText: "Written to the Hermes .env files. New agents also get it.",
+    dialogText: "New agents also get it.",
+    dialogMine: "Only the agents you tick get it.",
     name: "Name",
     nameHelp: "Uppercase, digits and _. Paste a KEY=value line to fill both fields.",
     nameInvalid: "Letters, digits and _ only, not starting with a digit.",
@@ -62,11 +91,16 @@ const messages = defineMessages({
     list: "List",
     developer: "Developer",
     devHelp: "Your secrets as plain text, values in clear. New names go to every agent, a line you delete is removed everywhere. Colleagues' secrets aren't here.",
-    share: "Share with the organization",
-    shareHint: "The other admins see it exists and give it to their bots, never seeing its value.",
+    share: "Sharing",
+    shareModes: { private: "Only me", people: "Some colleagues", org: "The whole organization" } as Record<ShareMode, string>,
+    privateHint: "Nobody else sees it.",
+    shareHint: "They see it and can give it to the agents they use, never seeing its value.",
+    colleagues: "Colleagues",
+    colleaguesPlaceholder: "Add colleagues",
+    nobody: "Nobody else to add.",
     shared: "shared",
     sharedBy: (name: string) => `Shared by ${name}`,
-    theirsText: (name: string) => `Only ${name} sees its value and can change or delete it. You choose which agents get it.`,
+    theirsText: (name: string) => `Only ${name} sees its value and can change or delete it. You choose which of your agents get it.`,
     devLabel: "Instance .env",
     reset: "Reset",
     unchanged: "No changes.",
@@ -77,10 +111,10 @@ const messages = defineMessages({
   },
   fr: {
     title: "Secrets techniques",
-    text: "Les secrets des bots : clés d'API, jetons, mots de passe. La liste masque les valeurs, la vue développeur les affiche.",
+    text: "Les clés d'API et jetons dont tes agents se servent. Leur valeur reste masquée.",
     add: "Ajouter",
     listTitle: "Secrets",
-    emptyTitle: "Aucun credential",
+    emptyTitle: "Aucun secret",
     emptyText: "Ajoute une clé d'API ou un jeton pour que les agents puissent s'en servir.",
     all: "Tous les agents",
     none: "Aucun agent",
@@ -88,10 +122,11 @@ const messages = defineMessages({
     edit: "Modifier",
     more: (key: string) => `Plus d'actions pour ${key}`,
     removeTitle: (key: string) => `Supprimer ${key} ?`,
-    removeText: "Il est retiré du .env de l'instance et de tous les agents. Ceux qui s'en servent ne fonctionneront plus tant qu'il n'est pas rajouté.",
-    newTitle: "Nouveau credential",
+    removeText: "Il est retiré de tous les agents. Ceux qui s'en servent ne fonctionneront plus tant qu'il n'est pas rajouté.",
+    newTitle: "Nouveau secret",
     editTitle: (key: string) => `Modifier ${key}`,
-    dialogText: "Écrit dans les .env de Hermes. Les nouveaux agents le reçoivent aussi.",
+    dialogText: "Les nouveaux agents le reçoivent aussi.",
+    dialogMine: "Seuls les agents que tu coches le reçoivent.",
     name: "Nom",
     nameHelp: "Majuscules, chiffres et _. Colle une ligne CLE=valeur pour remplir les deux champs.",
     nameInvalid: "Lettres, chiffres et _ uniquement, sans chiffre au début.",
@@ -109,11 +144,16 @@ const messages = defineMessages({
     list: "Liste",
     developer: "Développeur",
     devHelp: "Tes secrets en texte brut, valeurs en clair. Un nouveau nom va à tous les agents, une ligne supprimée est retirée partout. Ceux de tes collègues n'y sont pas.",
-    share: "Partager avec l'organisation",
-    shareHint: "Les autres admins voient qu'il existe et le donnent à leurs bots, sans jamais voir sa valeur.",
+    share: "Partage",
+    shareModes: { private: "Moi seulement", people: "Des collègues", org: "Toute l'organisation" },
+    privateHint: "Personne d'autre ne le voit.",
+    shareHint: "Ils le voient et peuvent le donner aux agents qu'ils utilisent, sans jamais voir sa valeur.",
+    colleagues: "Collègues",
+    colleaguesPlaceholder: "Ajouter des collègues",
+    nobody: "Personne d'autre à ajouter.",
     shared: "partagé",
     sharedBy: (name: string) => `Partagé par ${name}`,
-    theirsText: (name: string) => `Seul·e ${name} voit sa valeur, la modifie ou le supprime. Tu choisis les agents qui le reçoivent.`,
+    theirsText: (name: string) => `Seul·e ${name} voit sa valeur, la modifie ou le supprime. Tu choisis lesquels de tes agents le reçoivent.`,
     devLabel: ".env de l'instance",
     reset: "Réinitialiser",
     unchanged: "Aucun changement.",
@@ -124,8 +164,6 @@ const messages = defineMessages({
   },
 });
 
-const isMain = (a: AdminAgent) => a.hermesProfile === "default";
-
 export const technicalSecrets = messages;
 
 /** What the Coffre-fort's `?open=` holds for the technical secrets: `secret:<KEY>`, `secret:new`, `secret:env` (the developer view). */
@@ -134,13 +172,15 @@ export const SECRET_ENV = "secret:env";
 export const secretId = (key: string) => `secret:${key}`;
 
 /**
- * The organization's technical secrets, a group of the Coffre-fort's list (admins): one row per
- * secret, its masked value and who may read it, then the instance's .env as text.
+ * The technical secrets, a group of the Coffre-fort's list: one row per secret, its masked value and
+ * who may read it, then, for an admin, the instance's .env as text.
  */
 export function TechnicalSecretsGroup({ selected, onSelect }: { selected: string | undefined; onSelect: (id: string) => void }) {
   const t = useT(messages);
-  const { data: secrets, isPending, error } = useQuery(vaultQuery);
-  const summary = useSecretSummary();
+  const { data, isPending, error } = useQuery(vaultQuery);
+  const secrets = data?.secrets;
+  const summary = secretSummary(t, data?.agents ?? []);
+  const isAdmin = useRouteContext({ from: "/app" }).user.role === "admin";
   return (
     <PaneGroup label={t.title} count={secrets?.length}>
       {isPending ? (
@@ -155,16 +195,18 @@ export function TechnicalSecretsGroup({ selected, onSelect }: { selected: string
             <RowIcon>
               <KeyIcon />
             </RowIcon>
-            <RowText title={<span className="font-mono text-xs">{s.key}</span>} preview={[s.mine ? s.preview : s.owner?.name, s.mine && s.shared && t.shared, summary(s)].filter(Boolean).join(", ")} />
+            <RowText title={<span className="font-mono text-xs">{s.key}</span>} preview={[s.mine ? s.preview : s.owner?.name, s.mine && (s.shared || s.sharedWith.length > 0) && t.shared, summary(s)].filter(Boolean).join(", ")} />
           </button>
         ))
       )}
-      <button type="button" aria-current={selected === SECRET_ENV || undefined} className={paneRow(selected === SECRET_ENV)} onClick={() => onSelect(SECRET_ENV)}>
-        <RowIcon>
-          <TerminalIcon />
-        </RowIcon>
-        <RowText title={t.devLabel} preview={t.developer} />
-      </button>
+      {isAdmin && (
+        <button type="button" aria-current={selected === SECRET_ENV || undefined} className={paneRow(selected === SECRET_ENV)} onClick={() => onSelect(SECRET_ENV)}>
+          <RowIcon>
+            <TerminalIcon />
+          </RowIcon>
+          <RowText title={t.devLabel} preview={t.developer} />
+        </button>
+      )}
     </PaneGroup>
   );
 }
@@ -174,26 +216,29 @@ function RowIcon({ children }: { children: ReactNode }) {
   return <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground [&_svg]:size-3.5">{children}</span>;
 }
 
-/** Who may read a secret: all agents, none, or some of them. */
-function useSecretSummary() {
-  const t = useT(messages);
-  const { data: agents = [] } = useQuery(adminAgentsQuery);
+/** Which of the viewer's agents may read a secret: all, none, or some of them. */
+function secretSummary(t: (typeof messages)["en"], agents: SecretAgent[]) {
   return (s: Secret) => {
     const granted = new Set(s.agents);
-    const n = agents.filter((a) => granted.has(a.id) || (isMain(a) && s.instance)).length;
-    return n === 0 ? t.none : n === agents.length ? t.all : t.some(n, agents.length);
+    // The main agent only ever gets an admin's secrets (in the instance .env).
+    const choosable = agents.filter((a) => s.instance || !a.main);
+    const n = choosable.filter((a) => granted.has(a.id) || (a.main && s.instance)).length;
+    return n === 0 ? t.none : n === choosable.length ? t.all : t.some(n, choosable.length);
   };
 }
 
 /**
  * The right pane for a technical secret (`id` from the list): a new one, one to edit, or the
- * instance's .env as text. Saving flags the gateway restart.
+ * instance's .env as text (admins). An admin's save flags the gateway restart; a member's restarts it
+ * on its own (api).
  */
 export function TechnicalSecretPane({ id, onSelect }: { id: string; onSelect: (id: string | undefined) => void }) {
-  const { data: secrets, isPending } = useQuery(vaultQuery);
-  const { data: agents = [], isPending: agentsPending } = useQuery(adminAgentsQuery);
-  if (id === SECRET_ENV) return <DeveloperView />;
-  if (isPending || agentsPending) return null;
+  const { data, isPending } = useQuery(vaultQuery);
+  const isAdmin = useRouteContext({ from: "/app" }).user.role === "admin";
+  if (id === SECRET_ENV) return isAdmin ? <DeveloperView /> : null;
+  if (isPending) return null;
+  const secrets = data?.secrets;
+  const agents = data?.agents ?? [];
   const secret = id === SECRET_NEW ? undefined : secrets?.find((s) => secretId(s.key) === id);
   if (id !== SECRET_NEW && !secret) return null;
   return (
@@ -219,7 +264,7 @@ function SecretPane({
 }: {
   secret?: Secret;
   taken: (key: string) => boolean;
-  agents: AdminAgent[];
+  agents: SecretAgent[];
   onSaved: (key: string) => void;
   onRemoved: () => void;
   onCancel: () => void;
@@ -227,22 +272,37 @@ function SecretPane({
   const t = useT(messages);
   const c = useT(common);
   const qc = useQueryClient();
-  const flagRestart = useRestartNeeded();
+  const { user } = useRouteContext({ from: "/app" });
+  const isAdmin = user.role === "admin";
+  const flagAdminRestart = useRestartNeeded();
+  // Only an admin restarts the gateway from the banner; a member's change restarts it on its own.
+  const flagRestart = () => isAdmin && flagAdminRestart();
   const [key, setKey] = useState(secret?.key ?? "");
   const [value, setValue] = useState("");
   const [shown, setShown] = useState(false);
+  // An admin's secret also goes in the instance .env, which the main agent reads: it always has it.
+  // A member's never does: the main agent can't get it.
+  const instance = secret ? secret.instance : isAdmin;
   const initialPicked = () => {
     const granted = secret && new Set(secret.agents);
-    return agents.filter((a) => !isMain(a) && (granted ? granted.has(a.id) : true)).map((a) => a.id);
+    return agents.filter((a) => !a.main && (granted ? granted.has(a.id) : true)).map((a) => a.id);
   };
   const [picked, setPicked] = useState(initialPicked);
   const theirs = secret && !secret.mine ? secret.owner : undefined;
-  const [shared, setShared] = useState(secret?.shared ?? false);
+  const [mode, setMode] = useState<ShareMode>(() => shareModeOf(secret));
+  const [sharedWith, setSharedWith] = useState<string[]>(secret?.sharedWith ?? []);
+  const { data: people = [] } = useQuery({ ...usersQuery, enabled: !theirs });
+  const colleagues = people.filter((p) => p.id !== user.id);
+  const targets = agents.filter((a) => instance || !a.main).map((a) => ({ ...a, hermesProfile: a.main ? "default" : "" }));
   const save = useMutation({
     mutationFn: () =>
-      api(`/admin/hermes/vault/${encodeURIComponent(key)}`, {
+      api(`/secrets/${encodeURIComponent(key)}`, {
         method: "PUT",
-        body: JSON.stringify({ ...(value && { value }), agentIds: picked, ...(!theirs && { shared }) }),
+        body: JSON.stringify({
+          ...(value && { value }),
+          agentIds: picked,
+          ...(!theirs && { shared: mode === "org", sharedWith: mode === "people" ? sharedWith : [] }),
+        }),
       }),
     onSuccess: async () => {
       flagRestart();
@@ -254,7 +314,7 @@ function SecretPane({
     meta: { error: false, success: secret ? c.saved : undefined },
   });
   const remove = useMutation({
-    mutationFn: () => api(`/admin/hermes/vault/${encodeURIComponent(secret!.key)}`, { method: "DELETE" }),
+    mutationFn: () => api(`/secrets/${encodeURIComponent(secret!.key)}`, { method: "DELETE" }),
     onSuccess: () => {
       flagRestart();
       onRemoved();
@@ -263,8 +323,13 @@ function SecretPane({
   });
 
   const nameError = key && !KEY.test(key) ? t.nameInvalid : !secret && taken(key) ? t.nameTaken : null;
-  const valid = !!key && !nameError && (secret ? true : !!value);
-  const dirty = !secret || !!value || picked.join() !== initialPicked().join() || shared !== secret.shared;
+  const valid = !!key && !nameError && (secret ? true : !!value) && !(mode === "people" && !sharedWith.length);
+  const dirty =
+    !secret ||
+    !!value ||
+    picked.join() !== initialPicked().join() ||
+    mode !== shareModeOf(secret) ||
+    (mode === "people" && [...sharedWith].sort().join() !== [...secret.sharedWith].sort().join());
 
   return (
     <SettingsPage>
@@ -275,7 +340,7 @@ function SecretPane({
           </span>
         }
         name={secret ? <span className="font-mono">{secret.key}</span> : t.newTitle}
-        line={theirs ? t.sharedBy(theirs.name) : t.dialogText}
+        line={theirs ? t.sharedBy(theirs.name) : instance ? t.dialogText : t.dialogMine}
       />
       <form
         onSubmit={(e) => {
@@ -336,24 +401,63 @@ function SecretPane({
                   {secret?.preview && <FieldDescription>{t.keepValue(secret.preview)}</FieldDescription>}
                 </Field>
               )}
-              {agents.length > 0 && (
+              {targets.length > 0 && (
                 <AgentTargets
                   legend={t.agents}
                   hint={t.agentsHelp}
                   value={picked}
                   onChange={setPicked}
-                  locked={agents.filter(isMain).map((a) => a.id)}
+                  agents={targets}
+                  locked={targets.filter((a) => a.main).map((a) => a.id)}
                   lockedLabel={t.main}
                 />
               )}
               {!theirs && (
-                <Field orientation="horizontal">
-                  <FieldContent>
-                    <FieldLabel htmlFor="vault-shared">{t.share}</FieldLabel>
-                    <FieldDescription>{t.shareHint}</FieldDescription>
-                  </FieldContent>
-                  <Switch id="vault-shared" checked={shared} onCheckedChange={setShared} />
+                <Field>
+                  <FormLabel htmlFor="vault-shared">{t.share}</FormLabel>
+                  <Select
+                    items={(Object.keys(SHARE_ICONS) as ShareMode[]).map((m) => ({ value: m, label: t.shareModes[m] }))}
+                    value={mode}
+                    onValueChange={(m) => m && setMode(m as ShareMode)}
+                  >
+                    <SelectTrigger id="vault-shared" className="w-full">
+                      <SelectValue>
+                        {(m: ShareMode) => {
+                          const Icon = SHARE_ICONS[m];
+                          return (
+                            <>
+                              <Icon />
+                              {t.shareModes[m]}
+                            </>
+                          );
+                        }}
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectContent alignItemWithTrigger={false} align="start">
+                      {(Object.keys(SHARE_ICONS) as ShareMode[]).map((m) => {
+                        const Icon = SHARE_ICONS[m];
+                        return (
+                          <SelectItem key={m} value={m}>
+                            <Icon />
+                            {t.shareModes[m]}
+                          </SelectItem>
+                        );
+                      })}
+                    </SelectContent>
+                  </Select>
+                  <FieldDescription>{mode === "private" ? t.privateHint : t.shareHint}</FieldDescription>
                 </Field>
+              )}
+              {!theirs && mode === "people" && (
+                <PeoplePicker
+                  id="vault-shared-with"
+                  label={t.colleagues}
+                  placeholder={t.colleaguesPlaceholder}
+                  empty={t.nobody}
+                  items={colleagues.map((p) => ({ id: p.id, name: p.name, mark: <PersonAvatar person={p} className="size-4" /> }))}
+                  value={sharedWith}
+                  onChange={setSharedWith}
+                />
               )}
               <ErrorText error={save.error} />
             </FieldGroup>
