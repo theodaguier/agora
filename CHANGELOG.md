@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.107.0 — 2026-12-03
+
+### Features
+- **desktop**: a native macOS app for Agora, built on Tauri (#238)
+
+### Fixes
+- **web**: people avatars are the stock shadcn Avatar (#240)
+
 ## v0.106.1 — 2026-12-03
 
 ### Fixes
