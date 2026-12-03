@@ -38,6 +38,7 @@ import { useOrgName, useOrgTitle } from "@/lib/org";
 import { conversationTitle } from "@/lib/participants";
 import { conversationsQuery } from "@/lib/queries";
 import { defaultAssistant, useAssistants, useNewChat } from "@/lib/simple";
+import { LIGHTS_WIDTH } from "@/lib/native";
 
 /*
  * Figma « Mode simple », 5 · Simple interface — web: the same shell as the full app, emptied. The sidebar
@@ -46,7 +47,7 @@ import { defaultAssistant, useAssistants, useNewChat } from "@/lib/simple";
  */
 
 const ORDER: HistoryBucket[] = ["today", "yesterday", "week", "month", "older"];
-const WIDTH = 260;
+const WIDTH = 260 + LIGHTS_WIDTH;
 
 export function SimpleShell({ overlays }: { overlays: React.ReactNode }) {
   return (
@@ -94,7 +95,7 @@ function History() {
 
   return (
     <>
-      <SidebarHeader className="px-3 pt-3.5 pb-0 desktop-app:pl-22">
+      <SidebarHeader className="px-3 pt-3.5 pb-0 desktop-app:pt-2 desktop-app:pl-23">
         <div className="flex h-9 items-center gap-1">
           <span className="flex min-w-0 items-center gap-2 px-1 text-ui font-medium">
             <OrgLogo className="size-4.5" />

@@ -6,7 +6,7 @@
 @import "@fontsource-variable/geist-mono";
 
 @custom-variant dark (&:is(.dark *));
-/* In the desktop app (apps/desktop): no title bar, the traffic lights sit at the start of the sidebar header's row. */
+/* In the desktop app (apps/desktop): the traffic lights sit at the start of the sidebar header's row, centred 26 px from the top. */
 @custom-variant desktop-app (&:where(.desktop-app *));
 @source "../node_modules/streamdown/dist/*.js";
 

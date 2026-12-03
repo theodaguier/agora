@@ -8,6 +8,12 @@ import { inboxQuery } from "./queries";
  * gets them too. Nothing here asks for a permission: a tab that never granted one stays as it is.
  */
 
+/**
+ * In the desktop app the sidebar header's row starts after the traffic lights (`desktop-app:` in
+ * index.css): the sidebars are this much wider, so the organization's name keeps its room.
+ */
+export const LIGHTS_WIDTH = document.documentElement.classList.contains("desktop-app") ? 40 : 0;
+
 /** The unread inbox count on the app's icon (the Dock, for the desktop app). */
 export function useAppBadge() {
   const unread = useQuery(inboxQuery()).data?.unread ?? 0;

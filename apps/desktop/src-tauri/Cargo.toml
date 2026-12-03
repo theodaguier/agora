@@ -30,8 +30,8 @@ sys-locale = "0.3"
 ureq = { version = "3", features = ["json"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFCGTypes"] }
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "NSButton", "NSControl", "NSResponder", "NSView", "NSWindow"] }
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "NSResponder", "NSToolbar", "NSWindow"] }
 
 [profile.release]
 codegen-units = 1
@@ -39,3 +39,8 @@ lto = true
 opt-level = 3
 panic = "abort"
 strip = true
+
+# Proc macros and build scripts unstripped: on recent macOS toolchains a stripped proc-macro dylib
+# has a misaligned LINKEDIT string pool, dyld refuses it and rustc reports « can't find crate ».
+[profile.release.build-override]
+strip = false
