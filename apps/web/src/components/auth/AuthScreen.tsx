@@ -8,7 +8,7 @@ import { cn } from "@/lib/utils";
  */
 export function AuthScreen({ children }: { children: ReactNode }) {
   return (
-    <div className="flex min-h-svh bg-sidebar p-2">
+    <div className="flex min-h-svh bg-sidebar p-2 desktop-app:pt-12">
       <main className="flex min-w-0 flex-1 justify-center rounded-lg border bg-background px-4 py-16 md:pt-36">
         <div className="flex w-full max-w-100 flex-col gap-7">{children}</div>
       </main>

@@ -325,8 +325,9 @@ function SettingsNav() {
   const row = "h-7.5 gap-2.5 text-ui data-active:font-normal";
   return (
     <>
-      <SidebarHeader className="gap-px px-3 pt-3.5 pb-0">
-        <SidebarMenu className="gap-px">
+      <SidebarHeader className="gap-px px-3 pt-3.5 pb-0 desktop-app:pt-4">
+        {/* Only the first row makes room for the traffic lights; the search under it keeps the full width. */}
+        <SidebarMenu className="gap-px desktop-app:pl-18">
           <SidebarMenuItem>
             <SidebarMenuButton className={row} onClick={closeSettings}>
               <ArrowLeftIcon />

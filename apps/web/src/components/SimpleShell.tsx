@@ -94,7 +94,7 @@ function History() {
 
   return (
     <>
-      <SidebarHeader className="px-3 pt-3.5 pb-0">
+      <SidebarHeader className="px-3 pt-3.5 pb-0 desktop-app:pl-22">
         <div className="flex h-9 items-center gap-1">
           <span className="flex min-w-0 items-center gap-2 px-1 text-ui font-medium">
             <OrgLogo className="size-4.5" />

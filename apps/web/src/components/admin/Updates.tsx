@@ -1,6 +1,7 @@
 import { confirmAction } from "@/lib/confirm";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { WarningIcon, CheckCircleIcon, ChevronDownIcon, ClockIcon, LoaderIcon, UndoIcon, CloseCircleIcon } from "@/components/icons";
+import { WarningIcon, CheckCircleIcon, ChevronDownIcon, ClockIcon, UndoIcon, CloseCircleIcon } from "@/components/icons";
+import { Spinner } from "@/components/ui/spinner";
 import { useState } from "react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -273,7 +274,7 @@ function HourSelect({ label, value, onChange }: { label: string; value: number; 
 
 /** Colour only where it means something: a rollback is orange, a failure red. */
 const statusMeta = {
-  running: { icon: LoaderIcon, cls: "text-muted-foreground animate-spin" },
+  running: { icon: Spinner, cls: "text-muted-foreground" },
   succeeded: { icon: CheckCircleIcon, cls: "text-muted-foreground" },
   rolled_back: { icon: UndoIcon, cls: "text-warning" },
   failed: { icon: CloseCircleIcon, cls: "text-destructive" },

@@ -1,0 +1,30 @@
+{
+  "name": "@agora/desktop",
+  "version": "0.106.1",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "app": "tauri dev",
+    "app:build": "tauri build",
+    "typecheck": "tsc -p .",
+    "connect:dev": "vite",
+    "connect:build": "tsc -p . && vite build",
+    "icons": "python3 scripts/icons.py && tauri icon src-tauri/icons/source.png -o src-tauri/icons && rm -rf src-tauri/icons/android src-tauri/icons/ios src-tauri/icons/Square* src-tauri/icons/StoreLogo.png src-tauri/icons/64x64.png"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2.13.0",
+    "react": "^19.3.0",
+    "react-dom": "^19.3.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.3",
+    "@tauri-apps/cli": "^2.13.0",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.1.1",
+    "tailwindcss": "^4.3.3",
+    "typescript": "^7.0.2",
+    "vite": "^8.3.5"
+  },
+  "license": "AGPL-3.0-only"
+}

@@ -18,7 +18,7 @@ import { appendFileSync } from "node:fs";
 
 const ROOT = new URL("..", import.meta.url).pathname;
 const ENV_EXAMPLE = "infra/.env.example";
-const PACKAGES = ["package.json", "apps/api/package.json", "apps/web/package.json", "apps/updater/package.json", "packages/core/package.json"];
+const PACKAGES = ["package.json", "apps/api/package.json", "apps/web/package.json", "apps/updater/package.json", "apps/desktop/package.json", "packages/core/package.json"];
 const args = process.argv.slice(2);
 const dry = args.includes("--dry-run");
 const forced = args.find((a) => ["patch", "minor", "major"].includes(a)) as "patch" | "minor" | "major" | undefined;
