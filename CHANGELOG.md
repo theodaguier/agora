@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.104.3 — 2026-12-03
+
+### Fixes
+- **mail**: an agent asked for its mail gives its address (#235)
+
 ## v0.104.2 — 2026-12-03
 
 ### Fixes
