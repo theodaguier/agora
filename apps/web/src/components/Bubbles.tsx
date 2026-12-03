@@ -3,6 +3,7 @@ import { connectorName } from "@agora/core";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Fragment } from "react";
+import { AvatarGroup } from "@/components/ui/avatar";
 import { BrandLogo } from "@/components/BrandLogo";
 import { toolServer } from "@/lib/tools";
 import { Separator } from "@/components/ui/separator";
@@ -115,7 +116,7 @@ export function TypingLine({ entries, className }: { entries: { key: string; nam
   const writers = entries.filter((e) => !e.tool);
   const users = entries.filter((e) => e.tool);
   const avatars = (list: typeof entries) =>
-    list.some((e) => e.avatar) && <span className="flex *:not-first:-ml-1">{list.map((e) => e.avatar && <Fragment key={e.key}>{e.avatar}</Fragment>)}</span>;
+    list.some((e) => e.avatar) && <AvatarGroup className="-space-x-1">{list.map((e) => e.avatar && <Fragment key={e.key}>{e.avatar}</Fragment>)}</AvatarGroup>;
   if (!entries.length) return null;
   return (
     <p className={cn("mt-2 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-muted-foreground", className)} aria-live="polite">
