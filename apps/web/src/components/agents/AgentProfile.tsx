@@ -213,7 +213,7 @@ export function AgentProfile({
         </div>
       </div>
       <div className="shrink-0 px-6 pb-4">
-        <AgentComposer key={agent.id} agent={agent} projects={projects} className="mx-auto w-full max-w-165" />
+        <AgentComposer key={agent.id} to={{ kind: "agent", agent }} projects={projects} className="mx-auto w-full max-w-165" />
       </div>
     </div>
   );
