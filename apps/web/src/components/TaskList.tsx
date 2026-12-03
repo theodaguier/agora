@@ -8,6 +8,7 @@ import { PriorityIcon, TaskStatusIcon } from "@/components/Marks";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { useState, type ReactNode } from "react";
 import { PersonAvatar } from "@/components/ConversationAvatar";
+import { AvatarGroup, AvatarGroupCount } from "@/components/ui/avatar";
 import { TaskDialog } from "@/components/TaskDialog";
 import { useWorkingOn } from "@/components/WorkingOn";
 import { Badge } from "@/components/ui/badge";
@@ -666,13 +667,14 @@ function Participants({ task, small }: { task: Task; small?: boolean }) {
   };
   const names = task.assignees.map((a) => a.name).join(", ");
   const faces = (
-    <span className="flex items-center">
-      {task.assignees.slice(0, FACES).map((a, i) => (
-        <span key={a.id} className={cn("relative flex", i > 0 && (small ? "-ml-1" : "-ml-2"))} style={{ zIndex: FACES - i }}>
-          <PersonAvatar person={a} className={small ? "size-4.5 ring-2 ring-background" : "size-6 ring-2 ring-background"} />
-        </span>
-      ))}
-      {task.assignees.length > FACES && <span className="pl-1 text-xs tabular-nums text-muted-foreground">+{task.assignees.length - FACES}</span>}
+    <span className="flex items-center gap-1">
+      <AvatarGroup className={cn(small && "-space-x-1")}>
+        {task.assignees.slice(0, FACES).map((a) => (
+          <PersonAvatar key={a.id} person={a} className={small ? "size-4.5" : undefined} size={small ? undefined : "sm"} />
+        ))}
+        {!small && task.assignees.length > FACES && <AvatarGroupCount className="text-xs tabular-nums">+{task.assignees.length - FACES}</AvatarGroupCount>}
+      </AvatarGroup>
+      {small && task.assignees.length > FACES && <span className="text-xs tabular-nums text-muted-foreground">+{task.assignees.length - FACES}</span>}
     </span>
   );
   if (!task.canEdit)

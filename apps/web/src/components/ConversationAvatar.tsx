@@ -1,13 +1,13 @@
 import type { AgentSummary, Person } from "../lib/api";
 import { cn } from "@/lib/utils";
 import { AgentAvatar } from "./AgentAvatar";
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { Avatar, AvatarBadge, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { initials, othersOf, type Participant } from "@/lib/participants";
 import { FolderIcon } from "@/components/icons";
 import { defineMessages, useT } from "@/i18n";
 import { conversations } from "@agora/core/i18n";
 import { useQuery } from "@tanstack/react-query";
-import { personTint } from "@agora/core";
+import type { ReactNode } from "react";
 import { presenceLabel } from "@/lib/dates";
 import { availabilityLabel, availabilityTitle, isAway, useAvailability } from "@/lib/availability";
 import { presenceQuery, useAgentWorking, useMinuteTick, usePresence } from "@/lib/presence";
@@ -17,10 +17,6 @@ const messages = defineMessages({
   fr: { justYou: conversations.fr.justYou, online: "En ligne", working: "Au travail", workingNow: "Au travail…" },
 });
 
-/**
- * Colleague: photo if there is one, otherwise their initials (never a coloured gradient).
- * `size` picks a stock Avatar size; `className` carries a `size-*` the stock sizes don't cover.
- */
 /** The stock Avatar size matching a `size-*` layout class, so the initials keep the right text size. */
 function avatarSize(className?: string): "sm" | "default" | "lg" {
   const px = Number(/\bsize-(\d+(?:\.\d+)?)\b/.exec(className ?? "")?.[1] ?? 10);
@@ -30,13 +26,19 @@ function avatarSize(className?: string): "sm" | "default" | "lg" {
 /** Below 24 px the initials shrink with the face (Figma: 8 px in a 16 to 20 px avatar). */
 const tiny = (className?: string) => Number(/\bsize-(\d+(?:\.\d+)?)\b/.exec(className ?? "")?.[1] ?? 10) < 6;
 
-export function PersonAvatar({ person, className, size }: { person: Person; className?: string; size?: "sm" | "default" | "lg" }) {
+/**
+ * Colleague: the stock shadcn Avatar, their photo or else their initials on its own fallback.
+ * `size` picks a stock Avatar size; `className` carries a `size-*` the stock sizes don't cover.
+ * `children`: an AvatarBadge (their status).
+ */
+export function PersonAvatar({ person, className, size, children }: { person: Person; className?: string; size?: "sm" | "default" | "lg"; children?: ReactNode }) {
   return (
-    <Avatar aria-hidden size={size ?? avatarSize(className)} className={cn(!size && !className && "size-10", className)}>
+    <Avatar size={size ?? avatarSize(className)} className={cn(!size && !className && "size-10", className)}>
       {person.image && <AvatarImage src={person.image} alt="" />}
-      <AvatarFallback className={cn("font-semibold text-white/90", tiny(className) && "text-2xs")} style={{ backgroundColor: personTint(person.id) }}>
+      <AvatarFallback aria-hidden className={cn(tiny(className) && "text-2xs")}>
         {initials(person.name)}
       </AvatarFallback>
+      {children}
     </Avatar>
   );
 }
@@ -46,29 +48,26 @@ export function ParticipantAvatar({ p, className }: { p: Participant; className?
 }
 
 /**
- * Dot at the bottom right of an avatar: green when a colleague has the app open,
- * red with a bar while they're absent or in "do not disturb", pulsing when a bot is working on a reply. The ring takes the background color
- * of the place (`ring` class, e.g. `ring-sidebar`).
+ * A colleague's status as the Avatar's own badge: green when they have the app open, red with a bar
+ * while they're absent or in "do not disturb". The ring takes the background colour of the place
+ * (`ring` class, e.g. `ring-popover`).
  */
-export function StatusDot({ p, ring = "ring-background" }: { p: Participant; ring?: string }) {
-  return p.kind === "agent" ? <AgentDot id={p.agent.id} ring={ring} /> : <PersonDot id={p.person.id} ring={ring} />;
-}
-
-const dot = "absolute bottom-0 right-0 size-2.5 rounded-full ring-2";
-
-function PersonDot({ id, ring }: { id: string; ring: string }) {
+function PersonBadge({ id, ring }: { id: string; ring: string }) {
   const t = useT(messages);
   const away = useAvailability(id);
   const online = usePresence(id).online;
   if (isAway(away))
     return (
-      <span role="img" aria-label={availabilityTitle(away)!} className={cn(dot, ring, "flex items-center justify-center bg-destructive")}>
+      <AvatarBadge role="img" aria-label={availabilityTitle(away)!} className={cn(ring, "bg-destructive")}>
         <span className="h-0.5 w-1/2 rounded-full bg-background" />
-      </span>
+      </AvatarBadge>
     );
   if (!online) return null;
-  return <span role="img" aria-label={t.online} className={cn(dot, ring, "bg-success")} />;
+  return <AvatarBadge role="img" aria-label={t.online} className={cn(ring, "bg-success")} />;
 }
+
+/** A bot's figure is not an Avatar (no badge slot): its dot, pulsing while it works on a reply. */
+const dot = "absolute bottom-0 right-0 size-2.5 rounded-full ring-2";
 
 function AgentDot({ id, ring }: { id: string; ring: string }) {
   const t = useT(messages);
@@ -96,12 +95,18 @@ export function useStatus(p: Participant): { label: string; tone: StatusTone } |
 
 export const useStatusLabel = (p: Participant) => useStatus(p)?.label ?? null;
 
-/** Avatar with its status dot. */
-export function StatusAvatar({ p, className, ring }: { p: Participant; className?: string; ring?: string }) {
+/** Avatar with its status: a colleague's AvatarBadge, a bot's working dot. */
+export function StatusAvatar({ p, className, ring = "ring-background" }: { p: Participant; className?: string; ring?: string }) {
+  if (p.kind === "user")
+    return (
+      <PersonAvatar person={p.person} className={className}>
+        <PersonBadge id={p.person.id} ring={ring} />
+      </PersonAvatar>
+    );
   return (
     <span className="relative inline-flex shrink-0">
-      <ParticipantAvatar p={p} className={className} />
-      <StatusDot p={p} ring={ring} />
+      <AgentAvatar agent={p.agent} className={className} />
+      <AgentDot id={p.agent.id} ring={ring} />
     </span>
   );
 }
@@ -121,43 +126,39 @@ export function ConversationAvatar({
   // A project with its own logo: the logo, not the faces of who is in it.
   if (conversation.kind === "group" && conversation.image) {
     return (
-      <span className={cn("relative shrink-0", className ?? "size-10")}>
-        <Avatar aria-hidden className="size-full">
-          <AvatarImage src={conversation.image} alt="" />
-          <AvatarFallback />
-        </Avatar>
-        {status && <GroupWorkingDot agentIds={conversation.agents.map((a) => a.id)} ring={status} />}
-      </span>
+      <Avatar size={avatarSize(className)} className={className ?? "size-10"}>
+        <AvatarImage src={conversation.image} alt="" />
+        <AvatarFallback />
+        {status && <GroupWorkingBadge agentIds={conversation.agents.map((a) => a.id)} ring={status} />}
+      </Avatar>
     );
   }
   // A project without a logo: a folder (it holds the project's discussions), not the faces of who is in it.
   if (conversation.kind === "group") {
     return (
-      <span className={cn("relative shrink-0", className ?? "size-10")}>
-        <Avatar aria-hidden className="size-full">
-          <AvatarFallback>
-            <FolderIcon className="size-1/2" />
-          </AvatarFallback>
-        </Avatar>
-        {status && <GroupWorkingDot agentIds={conversation.agents.map((a) => a.id)} ring={status} />}
-      </span>
+      <Avatar size={avatarSize(className)} className={className ?? "size-10"}>
+        <AvatarFallback aria-hidden>
+          <FolderIcon className="size-1/2" />
+        </AvatarFallback>
+        {status && <GroupWorkingBadge agentIds={conversation.agents.map((a) => a.id)} ring={status} />}
+      </Avatar>
     );
   }
   const first = othersOf(conversation, me)[0];
   if (!first)
     return (
-      <Avatar aria-hidden className={className ?? "size-10"}>
+      <Avatar size={avatarSize(className)} className={className ?? "size-10"}>
         <AvatarFallback />
       </Avatar>
     );
   return status ? <StatusAvatar p={first} className={className} ring={status} /> : <ParticipantAvatar p={first} className={className} />;
 }
 
-/** In a group, the dot only says that one of its bots is working. */
-function GroupWorkingDot({ agentIds, ring }: { agentIds: string[]; ring: string }) {
+/** In a group, the badge only says that one of its bots is working. */
+function GroupWorkingBadge({ agentIds, ring }: { agentIds: string[]; ring: string }) {
   const t = useT(messages);
   const ids = new Set(agentIds);
   const working = useQuery({ ...presenceQuery, select: (s) => s.workingAgents.some((id) => ids.has(id)) }).data;
   if (!working) return null;
-  return <span role="img" aria-label={t.working} className={cn(dot, ring, "bg-brand motion-safe:animate-pulse")} />;
+  return <AvatarBadge role="img" aria-label={t.working} className={cn(ring, "bg-brand motion-safe:animate-pulse")} />;
 }

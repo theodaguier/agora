@@ -12,10 +12,11 @@ import {
   type ProjectStatus,
 } from "@agora/core";
 import { common } from "@agora/core/i18n";
-import { useState, type ReactNode } from "react";
+import { Fragment, useState, type ReactNode } from "react";
 import { AgentAvatar } from "@/components/AgentAvatar";
 import { BrandLogo } from "@/components/BrandLogo";
 import { PersonAvatar } from "@/components/ConversationAvatar";
+import { AvatarGroup } from "@/components/ui/avatar";
 import { EmojiPicker } from "@/components/EmojiPicker";
 import { FormLabel } from "@/components/FormLabel";
 import { MessageText } from "@/components/MessageText";
@@ -701,13 +702,11 @@ function ParticipantsRow({ detail, kind }: { detail: ConversationDetail; kind: "
         render={
           <SettingsItem interactive label={kind === "agent" ? t.bots : t.people}>
             {current.length > 0 && (
-              <span className="flex shrink-0 -space-x-1">
+              <AvatarGroup className="shrink-0 -space-x-1">
                 {current.slice(0, 3).map((m) => (
-                  <span key={m.id} className="flex rounded-full ring-2 ring-background [&>*]:size-4!">
-                    {m.mark}
-                  </span>
+                  <Fragment key={m.id}>{m.mark}</Fragment>
                 ))}
-              </span>
+              </AvatarGroup>
             )}
             <span className="truncate text-muted-foreground">{summary}</span>
           </SettingsItem>
