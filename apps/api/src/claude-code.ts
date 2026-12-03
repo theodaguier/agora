@@ -188,6 +188,19 @@ export async function sessionExists(id: string) {
   return false;
 }
 
+/**
+ * Where Claude Code writes what a tool returned as a file (an image from a connector):
+ * `projects/<workspace>/<session>/tool-results/`, for this conversation's session only.
+ */
+export async function claudeToolResultDirs(sessionKey: string) {
+  const projects = join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"), "projects");
+  const dirs: string[] = [];
+  for await (const log of new Bun.Glob(`*/${sessionUuid(sessionKey)}.jsonl`).scan({ cwd: projects, onlyFiles: true })) {
+    dirs.push(join(projects, log.replace(/\.jsonl$/, ""), "tool-results"));
+  }
+  return dirs;
+}
+
 type ContentBlock =
   | { type: "text"; text: string }
   | { type: "image"; source: { type: "base64"; media_type: string; data: string } };

@@ -9,7 +9,7 @@ import { excerpt, findHandoffs, formatGroupContext, isNoReply, MAX_RELAYS, newCh
 import { dirname, join } from "node:path";
 import { canUseCodeSessions } from "./code-engines";
 import { AUTO_MODEL, routeClaudeCodeModel } from "./claude-code-router";
-import { CLAUDE_CODE_PROVIDER, claudeCodeChat, canUseClaudeCode, isClaudeCodeModel, resolveClaudeCodeModel } from "./claude-code";
+import { CLAUDE_CODE_PROVIDER, claudeCodeChat, claudeToolResultDirs, canUseClaudeCode, isClaudeCodeModel, resolveClaudeCodeModel } from "./claude-code";
 import { CODEX_PROVIDER, canUseCodex, codexChat, isCodexModel } from "./codex";
 import { answerApproval, chat, profileHome, toolsets, type HermesApproval, type Reasoning } from "./hermes";
 import { profileReady } from "./hermes-admin";
@@ -823,7 +823,13 @@ async function runTurn(turn: Turn) {
     : [];
   const media = readMediaTags(parsed.text);
   const sending = media.length
-    ? await saveBotFiles(media, { conversationId, profile: bot.hermesProfile, directProfile: group ? null : bot.hermesProfile })
+    ? await saveBotFiles(media, {
+        conversationId,
+        profile: bot.hermesProfile,
+        directProfile: group ? null : bot.hermesProfile,
+        // A connector's image on Claude Code lands in its own session folder, not in Hermes's caches.
+        engineMedia: engine.kind === "claude-code" ? await claudeToolResultDirs(sessionId).catch(() => []) : [],
+      })
     : null;
   if (sending?.sent.size) parsed.text = withoutMediaTags(parsed.text, (p) => sending.sent.has(p));
   const sentFiles = sending?.saved ?? [];

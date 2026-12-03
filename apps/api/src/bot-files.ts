@@ -8,6 +8,7 @@
  * - the media its Hermes tools produce (speech, screenshots, images from connectors), in its
  *   profile's caches;
  * - the working directories of this conversation's Claude Code sessions;
+ * - the files a connector returned, where the Claude Code engine saved them for this conversation;
  * - the conversation's outbox, where a bot with a terminal writes what it renders itself.
  */
 import { eq } from "drizzle-orm";
@@ -50,13 +51,21 @@ export function mediaPrompt(conversationId: string) {
 
 const within = (path: string, root: string) => path === root || path.startsWith(root.endsWith(sep) ? root : root + sep);
 
+/**
+ * A file a connector returned, as the engine saved it (Claude Code: `mcp-<server>-blob-…`). The
+ * engine's folder also keeps long text outputs of other tools: those never leave from there.
+ */
+export const isEngineMedia = (path: string) => /^mcp-[\w.-]+-blob-[\w.-]+$/.test(basename(path));
+
+const resolveAll = async (dirs: string[]) => (await Promise.all(dirs.map((r) => realpath(r).catch(() => null)))).filter((r): r is string => !!r);
+
 /** The places this bot may send from, resolved (symlinks followed), those that exist. */
-async function allowedRoots(ctx: { conversationId: string; profile: string }) {
+async function allowedRoots(ctx: { conversationId: string; profile: string; engineMedia?: string[] }) {
   const sessions = await db.select({ cwd: schema.codeSession.cwd }).from(schema.codeSession).where(eq(schema.codeSession.conversationId, ctx.conversationId));
   const caches = env.HERMES_HOME ? HERMES_CACHES.map((d) => join(profileHome(ctx.profile), d)) : [];
-  const roots = [...caches, ...sessions.map((s) => s.cwd), outboxDir(ctx.conversationId)];
-  const resolved = await Promise.all(roots.map((r) => realpath(r).catch(() => null)));
-  return { roots: resolved.filter((r): r is string => !!r), outbox: resolved.at(-1) ?? null };
+  const outbox = await realpath(outboxDir(ctx.conversationId)).catch(() => null);
+  const roots = await resolveAll([...caches, ...sessions.map((s) => s.cwd)]);
+  return { roots: outbox ? [...roots, outbox] : roots, outbox, engineMedia: await resolveAll(ctx.engineMedia ?? []) };
 }
 
 export type SentFile = { id: string; name: string; mime: string; size: number };
@@ -66,15 +75,19 @@ export type SentFile = { id: string; name: string; mime: string; size: number };
  * direct conversation, like an upload). Returns those saved, and the paths they came from:
  * a refused path keeps its tag in the text.
  */
-export async function saveBotFiles(paths: string[], ctx: { conversationId: string; profile: string; directProfile: string | null }) {
+export async function saveBotFiles(
+  paths: string[],
+  ctx: { conversationId: string; profile: string; directProfile: string | null; /** The engine's own folders for this session: connectors' files only. */ engineMedia?: string[] },
+) {
   const saved: SentFile[] = [];
   const sent = new Set<string>();
   if (!paths.length) return { saved, sent };
-  const { roots, outbox } = await allowedRoots(ctx);
+  const { roots, outbox, engineMedia } = await allowedRoots(ctx);
   for (const path of paths.slice(0, MAX_FILES)) {
     const real = await realpath(path.replace(/^~(?=\/)/, homedir())).catch(() => null);
     const info = real ? await stat(real).catch(() => null) : null;
-    if (!real || !info?.isFile() || !roots.some((r) => within(real, r))) {
+    const allowed = real && (roots.some((r) => within(real, r)) || (isEngineMedia(real) && engineMedia.some((r) => within(real, r))));
+    if (!real || !info?.isFile() || !allowed) {
       console.error("bot-files: refused", path);
       continue;
     }
