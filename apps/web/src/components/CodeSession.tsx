@@ -1,5 +1,5 @@
 import { ChoiceOption } from "@/components/QuestionsCard";
-import { modelName, plainPreview } from "@agora/core";
+import { defaultMergeMethod, mergeBlock, modelName, plainPreview, type CodeMergeMethod } from "@agora/core";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCanGoBack, useRouteContext, useRouter } from "@tanstack/react-router";
 import { createContext, Fragment, memo, useCallback, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ClipboardEvent, type DragEvent, type KeyboardEvent, type ReactNode, type Ref, type RefObject } from "react";
@@ -34,10 +34,8 @@ import { codeSessions, common, reasoning as reasoningMessages } from "@agora/cor
 import { GroupHeading, ModelMenu, tone, type MenuModel, type Reasoning } from "./ModelMenu";
 import { AttachButton, ComposerBar, ComposerBox, SendButton, composerField } from "./ComposerFrame";
 import {
-  ArrowUpIcon,
   BranchIcon,
   CheckCircleIcon,
-  CheckIcon,
   CommandIcon,
   FileTextIcon,
   LayersIcon,
@@ -50,7 +48,6 @@ import {
   ChevronDownIcon,
   CloseCircleIcon,
   CodeIcon,
-  DownloadIcon,
   FileEditIcon,
   FolderIcon,
   KeyIcon,
@@ -88,7 +85,6 @@ import { MessageText } from "@/components/MessageText";
 import { ModelLogo } from "@/components/ProviderLogo";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { ButtonGroup } from "@/components/ui/button-group";
 import { Badge } from "@/components/ui/badge";
 import { ListCard, ListCardHeader, ListCardRows } from "@/components/list-card";
 import { QueueList } from "@/components/QueueList";
@@ -119,18 +115,17 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { FormLabel } from "@/components/FormLabel";
 import { Command, CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandSeparator } from "@/components/ui/command";
-import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupTextarea } from "@/components/ui/input-group";
+import { InputGroupAddon, InputGroupTextarea } from "@/components/ui/input-group";
 import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemMedia, ItemTitle } from "@/components/ui/item";
 import { Popover, PopoverContent, PopoverDescription, PopoverHeader, PopoverTitle, PopoverTrigger } from "@/components/ui/popover";
 import { Separator } from "@/components/ui/separator";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { Spinner } from "@/components/ui/spinner";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { SlashMenu, type SlashItem } from "@/components/SlashMenu";
 import { BrandLogo } from "@/components/BrandLogo";
-import { ChecksMark, PullRequestCard, PullRequestStatus, pullRequestMessages } from "@/components/github/PullRequestCard";
+import { ChecksMark, PullRequestStatus, pullRequestMessages } from "@/components/github/PullRequestCard";
 import { defineMessages, useT } from "@/i18n";
 import {
   answerCodeApproval,
@@ -141,7 +136,6 @@ import {
   codeReposQuery,
   runCodeGit,
   switchCodeSessionAccount,
-  type CodeGitRequest,
   codeCommandsQuery,
   codeSessionQuery,
   codeSessionsQuery,
@@ -161,8 +155,7 @@ import {
   repoEnvQuery,
   saveRepoEnv,
   stopCodeSession,
-  writeCommitMessage,
-} from "@/lib/code-sessions";
+  } from "@/lib/code-sessions";
 import { confirmAction } from "@/lib/confirm";
 import { copyText } from "@/lib/feedback";
 import { playSound } from "@/lib/sounds";
@@ -1284,14 +1277,11 @@ function CodeSessionView({
   const scroller = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const [atBottom, setAtBottom] = useState(true);
-  const [tab, setTab] = useState<"progress" | "changes">("progress");
   const follow = useRef(true);
   const isAtBottom = (el: HTMLElement) => el.scrollHeight - el.scrollTop - el.clientHeight < 40;
-  const changed = !!session && hasChanges(session);
-  const showChanges = changed && tab === "changes";
   // Avancement opens on its bottom, the latest exchanges, and follows the work while the reader stays there:
   // every time its content grows, and the "latest" button knows where the reader is without a scroll.
-  const loaded = !!session && !showChanges;
+  const loaded = !!session;
   useLayoutEffect(() => {
     const el = scroller.current;
     const inner = content.current;
@@ -1346,7 +1336,21 @@ function CodeSessionView({
       >
         {/* One line: its state, its title, its « … ». Where it works and on what model are in the menu. */}
         {embedded ? (
-          <DetailHeader mark={mark} title={title} actions={menu} />
+          <DetailHeader
+            mark={mark}
+            title={title}
+            actions={
+              <>
+                {menu}
+                {/* In the Accueil's panel: closes it. */}
+                {onBack && (
+                  <Button variant="ghost" size="icon-sm" aria-label={c.close} onClick={onBack}>
+                    <CloseIcon />
+                  </Button>
+                )}
+              </>
+            }
+          />
         ) : (
           <PaneHeader
             onBack={onBack}
@@ -1397,24 +1401,8 @@ function CodeSessionView({
           <>
             {session.limit?.status === "rejected" && <LimitAlert conversationId={conversationId} session={session} limit={session.limit} owner={owner} />}
 
-            {/* Its changes, once it made some: a tab beside its progress. */}
-            {changed && (
-              <Tabs value={tab} onValueChange={(v) => setTab(v as "progress" | "changes")} className="shrink-0 border-b px-4">
-                <TabsList variant="line">
-                  <TabsTrigger value="progress">{t.view.overview}</TabsTrigger>
-                  <TabsTrigger value="changes">{t.view.changes}</TabsTrigger>
-                </TabsList>
-              </Tabs>
-            )}
-
-            {showChanges ? (
-              <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
-                <div className="mx-auto w-full max-w-2xl">
-                  <ChangesView conversationId={conversationId} session={session} owner={owner && !session.worktree?.removedAt} />
-                </div>
-              </div>
-            ) : (
-              <div className="relative min-h-0 flex-1">
+            {/* Its progress only: the « Modifications » tab was removed (2026-12-04, Théo: useless). */}
+            <div className="relative min-h-0 flex-1">
                 <div
                   ref={scroller}
                   onScroll={(e) => {
@@ -1426,7 +1414,7 @@ function CodeSessionView({
                   className="relative h-full overflow-y-auto px-5 pt-4 pb-4"
                 >
                   <div ref={content} className="mx-auto flex min-h-full w-full max-w-2xl flex-col">
-                    <Overview conversationId={conversationId} session={session} owner={owner} decision={pending} onShowChanges={changed ? () => setTab("changes") : undefined} />
+                    <Overview conversationId={conversationId} session={session} owner={owner} decision={pending} />
                   </div>
                 </div>
                 {!atBottom && (
@@ -1442,8 +1430,7 @@ function CodeSessionView({
                     {t.latest}
                   </Button>
                 )}
-              </div>
-            )}
+            </div>
 
             <div className="mx-auto flex w-full max-w-2xl shrink-0 flex-col gap-3 px-4 pt-2 pb-4">
               {owner ? (
@@ -1459,8 +1446,6 @@ function CodeSessionView({
   );
 }
 
-/** It changed something worth a look: files, commits, a branch on GitHub or a pull request. */
-const hasChanges = (s: CodeSession) => !!s.git && (s.git.changes > 0 || s.git.ahead > 0 || s.git.pushed || !!s.git.pr);
 
 /** What its « … » says that the header no longer does. */
 const menuMessages = defineMessages({
@@ -1661,15 +1646,12 @@ function Overview({
   owner,
   conversationId,
   decision,
-  onShowChanges,
 }: {
   conversationId: string;
   session: CodeSessionDetail;
   owner: boolean;
   /** What it waits for an answer to: at the end of its stream, scrolled with it (never a card that scrolls inside). */
   decision: ReactNode;
-  /** Opens its Modifications tab (the result card's « Travail »), when it changed something. */
-  onShowChanges?: () => void;
 }) {
   const t = useT(messages);
   const [earlier, setEarlier] = useState(false);
@@ -1709,7 +1691,9 @@ function Overview({
             {pinned && step(pinned)}
             {cut > 0 && <EarlierSteps onShow={() => setEarlier(true)} />}
             {items.slice(cut).map(step)}
-            {!running && !waiting && sessionOver(session) && <SessionResultCard session={session} steps={session.steps} onShowChanges={onShowChanges} />}
+            {!running && !waiting && sessionOver(session) && (
+              <SessionResultCard session={session} steps={session.steps} actions={owner && session.git?.github && session.git.pr?.state === "open" ? <MergeButton conversationId={conversationId} session={session} /> : undefined} />
+            )}
             {decision}
           </div>
         </div>
@@ -2067,304 +2051,29 @@ function LimitAlert({ conversationId, session, limit, owner }: { conversationId:
 
 /* ---------- git ---------- */
 
-const FILE_STATE = { added: "A", modified: "M", deleted: "D", renamed: "R" } as const;
-const FILE_TONE = { added: "text-success", modified: "text-warning", deleted: "text-destructive", renamed: "text-muted-foreground" } as const;
 
-/**
- * Modifications: the files changed and not committed, with their lines, and for the owner the field
- * of the commit message (written by Claude Code from the diff when left empty); then the branch and
- * its pull request, with the next git action (push, open the PR, pull, merge).
- */
-function ChangesView({ conversationId, session, owner }: { conversationId: string; session: CodeSession; owner: boolean }) {
-  const all = useT(messages);
-  const t = all.git;
-  const v = all.view;
+/** Its open pull request merged from its result card (Figma « Accueil »), with the repository's usual method. */
+function MergeButton({ conversationId, session }: { conversationId: string; session: CodeSession }) {
+  const t = useT(messages).git;
   const tp = useT(pullRequestMessages);
-  const c = useT(common);
   const qc = useQueryClient();
-  const [message, setMessage] = useState("");
-  const [prDialog, setPrDialog] = useState(false);
-  const run = useMutation({
-    // One after the other: "commit and push" is two actions, each its own step.
-    mutationFn: async (reqs: CodeGitRequest[]) => {
-      let s: CodeSession | undefined;
-      for (const req of reqs) s = await runCodeGit(conversationId, session.id, req);
-      return s!;
-    },
-    onSuccess: (s, reqs) => {
-      applyCodeSession(qc, s);
-      if (reqs[0]?.action === "commit") setMessage("");
-      setPrDialog(false);
-    },
-    meta: {
-      loading: (reqs: CodeGitRequest[]) => (reqs[0]?.action === "commit" && !reqs[0].message ? t.writing : c.inProgress),
-      success: (_: CodeSession, reqs: CodeGitRequest[]) => ({ commit: t.committed, push: t.pushed, pull: t.pulled, pr: t.opened, merge: t.merged })[reqs.at(-1)!.action],
-      error: t.failed,
-    },
-  });
-  const generate = useMutation({
-    mutationFn: () => writeCommitMessage(conversationId, session.id),
-    onSuccess: setMessage,
+  const pr = session.git?.pr;
+  const merge = useMutation({
+    mutationFn: (method: CodeMergeMethod) => runCodeGit(conversationId, session.id, { action: "merge", method }),
+    onSuccess: (s) => applyCodeSession(qc, s),
     meta: { error: t.failed },
   });
-
-  const [filesOpen, setFilesOpen] = useState(false);
-  const git = session.git;
-  // Not a GitHub clone, or not read yet: nothing to show above its stream.
-  if (!git) return null;
-  const files = git.files ?? [];
-  const onBase = !!git.branch && git.branch === git.base;
-  const pr = git.pr;
-  const openPr = pr?.state === "open" ? pr : null;
-  const working = active(session.status);
-  const busy = working || run.isPending || generate.isPending;
-  const commitReq = (): CodeGitRequest => ({ action: "commit", message: message.trim() });
-
-  type Action = { label: string; icon: ReactNode; onSelect: () => void };
-  const commitActions: Action[] =
-    owner && git.changes > 0
-      ? [
-          { label: t.commit, icon: <CheckIcon />, onSelect: () => run.mutate([commitReq()]) },
-          ...(git.github && !onBase ? [{ label: openPr ? t.commitPushPr(openPr.number) : t.commitPush, icon: <ArrowUpIcon />, onSelect: () => run.mutate([commitReq(), { action: "push" }]) }] : []),
-        ]
-      : [];
-  const canPush = git.github && !onBase && git.ahead > 0;
-  const canOpenPr = git.github && !onBase && !openPr && (git.ahead > 0 || git.pushed);
-  const branchActions: Action[] = !owner
-    ? []
-    : [
-        ...(canPush ? [{ label: t.push, icon: <ArrowUpIcon />, onSelect: () => run.mutate([{ action: "push" }]) }] : []),
-        ...(canOpenPr ? [{ label: t.openPr, icon: <BranchIcon />, onSelect: () => setPrDialog(true) }] : []),
-        ...(git.pushed && git.behind > 0 ? [{ label: t.pull, icon: <DownloadIcon />, onSelect: () => run.mutate([{ action: "pull" }]) }] : []),
-      ];
-  // Merged from its card: once the session has finished, and what is committed is on GitHub.
-  const mergeBlocked = working ? t.busy : canPush ? tp.unpushed : null;
-
-  const where = [
-    pr ? `${t.pr(pr.number)} ${t.prState[pr.state]}` : git.branch,
-    git.ahead ? (git.pushed ? v.commits(git.ahead) : t.ahead(git.ahead, false)) : null,
-    git.behind ? t.behind(git.behind) : null,
-    !pr && !git.ahead && !git.behind && !git.changes ? t.clean : null,
-  ].filter(Boolean);
-  // With a pull request: its card, then where the branch stands beside it (commits to push, to pull, files changed).
-  const branchLine = where.slice(1);
-  const card = pr ? (
-    <div className="flex flex-col gap-2">
-      <PullRequestCard
-        pr={pr}
-        repo={git.repo}
-        onMerge={owner && git.github && openPr ? (method) => run.mutate([{ action: "merge", method }]) : undefined}
-        merging={run.isPending && run.variables?.at(-1)?.action === "merge"}
-        blocked={mergeBlocked}
-        actions={branchActions.length > 0 && <GitActions actions={branchActions} busy={busy} pending={run.isPending && run.variables?.at(-1)?.action !== "merge"} working={working} />}
-      />
-      {(branchLine.length > 0 || git.changes > 0) && (
-        <p className="flex min-w-0 flex-wrap items-center gap-x-2.5 text-sm text-muted-foreground">
-          {branchLine.map((w) => (
-            <span key={w} className="shrink-0">
-              {w}
-            </span>
-          ))}
-          {git.changes > 0 && (
-            <Button variant="link" size="xs" onClick={() => setFilesOpen((o) => !o)} className="shrink-0">
-              {t.changes(git.changes)}
-            </Button>
-          )}
-        </p>
-      )}
-      {owner && !git.github && <FieldDescription>{t.noGithub}</FieldDescription>}
-    </div>
-  ) : (
-    <div className="flex flex-col gap-2">
-      <Item variant="outline">
-        <ItemMedia variant="image">
-          <BrandLogo domain="github.com" fallback={<BranchIcon className="size-5 text-muted-foreground" />} className="size-6 dark:invert" />
-        </ItemMedia>
-        <ItemContent className="min-w-0">
-          <ItemTitle className="w-full font-mono">
-            <span className="truncate">{git.branch ?? "?"}</span>
-          </ItemTitle>
-          <ItemDescription className="flex min-w-0 items-center gap-2.5">
-            {where.map((w) => (
-              <span key={w} className="shrink-0">
-                {w}
-              </span>
-            ))}
-            {git.changes > 0 && (
-              <Button variant="link" size="xs" onClick={() => setFilesOpen((o) => !o)} className="shrink-0">
-                {t.changes(git.changes)}
-              </Button>
-            )}
-          </ItemDescription>
-        </ItemContent>
-        <ItemActions>
-          {branchActions.length > 0 && <GitActions actions={branchActions} busy={busy} pending={run.isPending} working={working} />}
-        </ItemActions>
-      </Item>
-      {owner && !git.github && <FieldDescription>{t.noGithub}</FieldDescription>}
-    </div>
-  );
-
+  if (!pr || pr.state !== "open" || !session.git?.github) return null;
+  const blocked = mergeBlock(pr);
   return (
-    <div className="flex flex-col gap-4">
-      {card}
-      {filesOpen && (git.changes > 0 || files.length > 0) && (
-        <Section title={v.uncommitted(git.changes)}>
-          {files.length > 0 && (
-            <ItemGroup>
-              {files.map((f) => (
-                <Item key={f.path} size="xs" title={f.path}>
-                  <ItemMedia>
-                    <span className={cn("w-3 font-mono text-xs font-medium", FILE_TONE[f.state])}>{FILE_STATE[f.state]}</span>
-                  </ItemMedia>
-                  <ItemContent className="min-w-0">
-                    <ItemTitle className="w-full" dir="rtl">
-                      <bdi className="truncate font-mono text-xs">{f.path}</bdi>
-                    </ItemTitle>
-                  </ItemContent>
-                  {f.added !== null && (
-                    <ItemActions>
-                      {f.added > 0 && <span className="font-mono text-xs tabular-nums text-success">+{f.added}</span>}
-                      {!!f.removed && <span className="font-mono text-xs tabular-nums text-destructive">−{f.removed}</span>}
-                    </ItemActions>
-                  )}
-                </Item>
-              ))}
-              {git.changes > files.length && <ItemDescription>{t.moreFiles(git.changes - files.length)}</ItemDescription>}
-            </ItemGroup>
-          )}
-          {commitActions.length > 0 && (
-            <div className="flex items-end gap-2">
-              <InputGroup className="flex-1 items-end">
-                <InputGroupTextarea
-                  autoComplete="off"
-                  rows={1}
-                  value={message}
-                  aria-label={t.message}
-                  placeholder={t.messagePlaceholder}
-                  onChange={(e) => setMessage(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !busy) {
-                      e.preventDefault();
-                      run.mutate([commitReq()]);
-                    }
-                  }}
-                  className="max-h-32"
-                />
-                <InputGroupAddon align="inline-end">
-                  <Tooltip>
-                    <TooltipTrigger render={<InputGroupButton size="icon-xs" aria-label={t.generate} disabled={busy} onClick={() => generate.mutate()} />}>
-                      {generate.isPending ? <Spinner /> : <SparklesIcon />}
-                    </TooltipTrigger>
-                    <TooltipContent>{t.generate}</TooltipContent>
-                  </Tooltip>
-                </InputGroupAddon>
-              </InputGroup>
-              <GitActions actions={commitActions} busy={busy} pending={run.isPending} working={working} />
-            </div>
-          )}
-        </Section>
-      )}
-
-      <PullRequestDialog
-        open={prDialog}
-        onClose={() => setPrDialog(false)}
-        pending={run.isPending}
-        branch={git.branch ?? ""}
-        base={git.base ?? ""}
-        defaultTitle={git.ahead === 1 && git.lastCommit ? git.lastCommit.subject : session.title}
-        defaultBody={session.result ?? ""}
-        onSubmit={(title, body) => run.mutate([{ action: "pr", title, body, draft: false }])}
-      />
-    </div>
+    <Button size="sm" disabled={!!blocked || merge.isPending} title={blocked ? tp.blocked[blocked] : undefined} onClick={() => merge.mutate(defaultMergeMethod(pr))}>
+      {merge.isPending ? <Spinner /> : null}
+      {tp.merge}
+    </Button>
   );
 }
 
-/** The next git action as a button, the others behind its arrow; unavailable while Claude Code works. */
-function GitActions({ actions, busy, pending, working }: { actions: { label: string; icon: ReactNode; onSelect: () => void }[]; busy: boolean; pending: boolean; working: boolean }) {
-  const t = useT(messages).git;
-  const c = useT(common);
-  const [primary, ...more] = actions;
-  if (!primary) return null;
-  return (
-    <Tooltip>
-      <TooltipTrigger render={<ButtonGroup />}>
-        <Button variant="secondary" disabled={busy} onClick={primary.onSelect}>
-          {pending ? c.inProgress : primary.label}
-        </Button>
-        {more.length > 0 && (
-          <DropdownMenu>
-            <DropdownMenuTrigger render={<Button variant="secondary" size="icon" aria-label={t.more} disabled={busy} />}>
-              <ChevronDownIcon />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="min-w-52">
-              <DropdownMenuGroup>
-                {more.map((a) => (
-                  <DropdownMenuItem key={a.label} onClick={a.onSelect}>
-                    {a.icon}
-                    {a.label}
-                  </DropdownMenuItem>
-                ))}
-              </DropdownMenuGroup>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        )}
-      </TooltipTrigger>
-      {working && <TooltipContent>{t.busy}</TooltipContent>}
-    </Tooltip>
-  );
-}
 
-function PullRequestDialog(props: {
-  open: boolean;
-  onClose: () => void;
-  pending: boolean;
-  branch: string;
-  base: string;
-  defaultTitle: string;
-  defaultBody: string;
-  onSubmit: (title: string, body: string) => void;
-}) {
-  const t = useT(messages).git;
-  const c = useT(common);
-  return (
-    <Dialog open={props.open} onOpenChange={(o) => !o && props.onClose()}>
-      <DialogContent className="sm:max-w-lg">
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            const form = new FormData(e.currentTarget);
-            const title = String(form.get("title") ?? "").trim();
-            if (title) props.onSubmit(title, String(form.get("body") ?? ""));
-          }}
-        >
-          <DialogHeader>
-            <DialogTitle>{t.prTitle}</DialogTitle>
-            <DialogDescription>{t.prHelp(props.branch, props.base)}</DialogDescription>
-          </DialogHeader>
-          <FieldGroup className="my-5">
-            <Field>
-              <FormLabel htmlFor="git-pr-title" required>
-                {t.title}
-              </FormLabel>
-              <Input id="git-pr-title" name="title" required autoFocus defaultValue={props.defaultTitle} />
-            </Field>
-            <Field>
-              <FormLabel htmlFor="git-pr-body">{t.body}</FormLabel>
-              <Textarea id="git-pr-body" name="body" rows={8} defaultValue={props.defaultBody} className="max-h-72" />
-            </Field>
-          </FieldGroup>
-          <DialogFooter>
-            <DialogClose render={<Button variant="outline" />}>{c.cancel}</DialogClose>
-            <Button type="submit" disabled={props.pending}>
-              {props.pending ? c.inProgress : t.openPr}
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
-  );
-}
 
 /* ---------- steps ---------- */
 

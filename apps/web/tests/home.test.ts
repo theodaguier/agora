@@ -10,7 +10,7 @@ const base = {
 const pr = (state: "open" | "merged") => ({ repo: "o/r", branch: "b", base: "main", changes: 0, ahead: 0, behind: 0, pushed: true, lastCommit: null, github: true, pr: { number: 1, url: "u", title: "t", state, draft: false, base: "main" } });
 const s = (id: string, over: Partial<CodeSession>): CodeSession => ({ ...base, id, title: id, status: "idle", updatedAt: "2026-12-03T21:00:00Z", ...over }) as CodeSession;
 
-test("sorts the owner's sessions into waiting, running, done and pull requests", () => {
+test("sorts the owner's sessions into waiting, running and pull requests", () => {
   const h = homeSessions(
     [
       s("question", { status: "waiting" }),
@@ -29,7 +29,6 @@ test("sorts the owner's sessions into waiting, running, done and pull requests",
   );
   expect(h.waiting.map((w) => [w.session.id, w.why])).toEqual([["question", "question"], ["merge", "merge"], ["failed", "failed"]]);
   expect(h.running.map((x) => x.id)).toEqual(["running"]);
-  expect(h.done.map((x) => x.id)).toEqual(["merged", "answered"]);
   expect(h.pulls.map((x) => x.id)).toEqual(["merge"]);
 });
 

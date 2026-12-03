@@ -309,18 +309,15 @@ export async function getCodeSession(id: string, conversationId?: string): Promi
  * Postgres itself.
  */
 const { steps: _steps, ...listColumns } = getTableColumns(schema.codeSession);
-const listFields = {
-  ...listColumns,
-  stepCount: sql<number>`jsonb_array_length(${schema.codeSession.steps})`,
-  lastUser: sql<CodeStep | null>`(select e from jsonb_array_elements(${schema.codeSession.steps}) with ordinality as t(e, i) where e->>'kind' = 'user' order by i desc limit 1)`,
-};
-type ListRow = Omit<Row, "steps"> & { stepCount: number; lastUser: CodeStep | null };
+// The steps weigh megabytes: a list reads their count and the last instruction kept beside them (save).
+const listFields = listColumns;
+type ListRow = Omit<Row, "steps">;
 
 /** A session of a list: the live one when it runs, else from its row without loading its steps. */
-function listSummary({ stepCount, lastUser, ...row }: ListRow): CodeSession {
+function listSummary(row: ListRow): CodeSession {
   const s = live.get(row.id);
   if (s) return summary(s);
-  return { ...summary(fromRow({ ...row, steps: [] })), stepCount, instruction: lastInstruction(lastUser ? [lastUser] : []) };
+  return { ...summary(fromRow({ ...row, steps: [] })), stepCount: row.stepCount, instruction: row.instruction ?? null };
 }
 
 /** A conversation's sessions, newest first, without their steps. */
@@ -460,6 +457,8 @@ async function save(s: Live) {
         account: r.account,
         engineThread: r.engineThread,
         steps: s.transcript.steps.slice(-MAX_STEPS),
+        stepCount: s.transcript.steps.length,
+        instruction: lastInstruction(s.transcript.steps),
         todos: s.transcript.todos,
         commands: r.commands,
         usage: r.usage,
@@ -1513,6 +1512,42 @@ async function clearOldGithubDirs() {
 export function startCodeSessionSweep() {
   void clearOldGithubDirs().catch((err) => console.error("code sessions: github tokens", err));
   setInterval(() => void sweepLeftovers().catch((err) => console.error("code sessions: leftovers", err)), SWEEP_MS);
+  setTimeout(() => void sweepOpenPulls().catch((err) => console.error("code sessions: pull requests", err)), 30_000);
+  setInterval(() => void sweepOpenPulls().catch((err) => console.error("code sessions: pull requests", err)), PULLS_SWEEP_MS);
+}
+
+const PULLS_SWEEP_MS = 5 * 60_000;
+
+/**
+ * The pull requests the sessions recorded as open, read again from GitHub: one merged or closed there
+ * (by hand, by another session) no longer waits for its owner's merge on the Accueil. A session read
+ * only when someone opens it would otherwise move from « Attend ta décision » to « Terminé » under
+ * their eyes. Its worktree may be gone: the state comes from GitHub, not from the clone.
+ */
+async function sweepOpenPulls() {
+  const rows = await db
+    .select({ id: schema.codeSession.id, git: schema.codeSession.git })
+    .from(schema.codeSession)
+    .where(sql`${schema.codeSession.git}->'pr'->>'state' = 'open'`);
+  for (const row of rows) {
+    const pr = row.git?.pr;
+    const repo = row.git?.repo;
+    if (!pr || !repo) continue;
+    const s = live.get(row.id);
+    // A loaded session keeps its own state (rereadGit), unless it isn't doing anything.
+    if (s?.running || s?.gitBusy || s?.prepare) continue;
+    const fresh = await gitOps.getPullRequest(repo, pr.number).catch(() => null);
+    if (!fresh || fresh.state === pr.state) continue;
+    const git = { ...row.git!, pr: { ...pr, ...fresh } };
+    if (s) {
+      s.row.git = git;
+      touch(s, [], true);
+      await save(s);
+      continue;
+    }
+    const [saved] = await db.update(schema.codeSession).set({ git, updatedAt: new Date() }).where(eq(schema.codeSession.id, row.id)).returning(listFields);
+    if (saved) await publishToConversation(saved.conversationId, { type: "code.session", conversationId: saved.conversationId, session: listSummary(saved) });
+  }
 }
 
 /* ---------- the process ---------- */
