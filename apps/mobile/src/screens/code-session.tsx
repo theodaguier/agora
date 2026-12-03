@@ -180,7 +180,7 @@ export function CodeSessionScreen({ conversationId, sessionId }: { conversationI
                 setAtBottom(bottom);
               }}
             >
-              {session.limit && <LimitAlert conversationId={conversationId} session={session} limit={session.limit} owner={owner} />}
+              {session.limit?.status === "rejected" && <LimitAlert conversationId={conversationId} session={session} limit={session.limit} owner={owner} />}
               <Overview conversationId={conversationId} session={session} owner={owner} waiting={waiting} />
             </KeyboardChatScrollView>
 
@@ -487,15 +487,14 @@ function useGitRefresh(conversationId: string, sessionId: string, enabled: boole
   );
 }
 
-/** Usage warning; once the limit is hit, its owner can move the session to another of their Claude accounts. */
+/** The subscription hit its limit: the session is paused until it resets; its owner can move it to another of their Claude accounts. */
 function LimitAlert({ conversationId, session, limit, owner }: { conversationId: string; session: CodeSession; limit: NonNullable<CodeSession["limit"]>; owner: boolean }) {
   const t = tr(codeSessions);
   const c = tr(common);
   const qc = useQueryClient();
   const toast = useAdminToast();
-  const rejected = limit.status === "rejected";
   // Only Claude Code's accounts are switched from here.
-  const { data: accounts = [] } = useQuery({ ...codeAccountsQuery(conversationId), enabled: owner && rejected && session.engine === "claude" });
+  const { data: accounts = [] } = useQuery({ ...codeAccountsQuery(conversationId), enabled: owner && session.engine === "claude" });
   const others = accounts.filter((a) => a.id !== (session.account?.id ?? null));
   const change = useMutation({
     mutationFn: (id: string | null) => switchCodeSessionAccount(conversationId, session.id, id),
@@ -512,8 +511,8 @@ function LimitAlert({ conversationId, session, limit, owner }: { conversationId:
     <Alert status="warning">
       <Alert.Indicator />
       <Alert.Content className="gap-2">
-        <Alert.Title>{rejected ? t.limited(window, at) : t.limit(`${Math.round((limit.utilization ?? 0) * 100)} %`, window)}</Alert.Title>
-        {rejected && owner && others.length > 0 && (
+        <Alert.Title>{t.limited(window, at)}</Alert.Title>
+        {owner && others.length > 0 && (
           <View className="flex-row flex-wrap gap-2">
             {others.map((a) => (
               <Button key={a.id ?? "server"} size="sm" variant="outline" isDisabled={change.isPending} onPress={withTap(() => change.mutate(a.id))}>
