@@ -9,6 +9,10 @@ export type BotWebhook = {
   dedupeField: string | null;
   autoMerge: boolean;
   enabled: boolean;
+  /** Cron expression: Agora starts it at these times itself; null = only its address does. */
+  schedule: string | null;
+  timezone: string | null;
+  nextRunAt: string | null;
   lastReceivedAt: string | null;
   lastStatus: BotWebhookStatus | null;
   owner: string;

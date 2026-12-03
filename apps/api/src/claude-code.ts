@@ -13,6 +13,9 @@ import { claudeMcpConfig, noMcp, type EngineMcp } from "./engine-mcp";
 import { BROWSER_SERVER, type EngineBrowser } from "./engine-browser";
 import { AGORA_SERVER } from "./engine-tools";
 
+/** Claude Code's built-in schedulers, refused to the bots. */
+const ENGINE_SCHEDULERS = ["CronCreate", "CronDelete", "CronList", "RemoteTrigger", "ScheduleWakeup"];
+
 /**
  * Claude Code engine: the official `claude -p` binary, on its owner's Claude
  * subscription: the machine's login or one of the accounts added in
@@ -225,7 +228,7 @@ export async function* claudeCodeChat(opts: {
   mcp?: EngineMcp;
   /** Its web browser (engine-browser.ts). */
   browser?: EngineBrowser | null;
-  /** Agora's own tools, the vault (engine-tools.ts). */
+  /** Agora's own tools: its triggers, the vault (engine-tools.ts). */
   tools?: { url: string; token: string } | null;
   signal?: AbortSignal;
 }): AsyncGenerator<HermesEvent> {
@@ -254,6 +257,8 @@ export async function* claudeCodeChat(opts: {
     ...((await sessionExists(sessionId)) ? ["--resume", sessionId] : ["--session-id", sessionId]),
     ...(opts.system ? ["--append-system-prompt", opts.system] : []),
     ...(allowed.length ? ["--allowedTools", ...allowed] : []),
+    // Claude Code's own schedulers live in this process or the owner's cloud account, not in Agora: the bot wakes itself with its triggers (trigger-tools.ts).
+    "--disallowedTools", ...ENGINE_SCHEDULERS,
     ...[...new Set(opts.readDirs ?? [])].flatMap((d) => ["--add-dir", d]),
   ];
 

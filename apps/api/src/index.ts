@@ -28,7 +28,7 @@ import { me } from "./routes/me";
 import { mobile } from "./routes/mobile";
 import { mcpOAuthCallback, mcpRequests } from "./routes/mcp-requests";
 import { oauthRelay } from "./oauth-relay";
-import { agentWebhooks, publicHooks } from "./routes/webhooks";
+import { agentWebhooks, internalTriggers, publicHooks } from "./routes/webhooks";
 import { imessageBridge, imessageMe } from "./routes/imessage";
 import { agentMailSettings, mailInbound, mailRequests } from "./routes/mail";
 import { assignMissingMailboxes } from "./mail-inbound";
@@ -48,6 +48,8 @@ import { setupScreen } from "./screen";
 import { setupSandbox } from "./sandbox";
 import { setupCodePlugin } from "./code-plugin";
 import { setupVaultPlugin } from "./vault-plugin";
+import { setupTriggerPlugin } from "./trigger-plugin";
+import { startTriggerSchedule } from "./webhooks";
 import { setupSshPlugin } from "./ssh-plugin";
 import { sweepSshLeftovers } from "./ssh";
 import { recoverCodeSessions, startCodeSessionSweep } from "./code-sessions";
@@ -152,6 +154,7 @@ const app = new Hono()
   .route("/internal/code", internalCode)
   // The agora_vault Hermes plugin only (127.0.0.1, its own token).
   .route("/internal/vault", internalVault)
+  .route("/internal/triggers", internalTriggers)
   // The agora_ssh Hermes plugin only (127.0.0.1, its own token).
   .route("/internal/ssh", internalSsh)
   // The engines' MCP connectors (127.0.0.1, a token per run).
@@ -177,6 +180,8 @@ ensureHermesInstance()
   .catch((err) => console.error("code plugin: setup", err))
   .then(() => setupVaultPlugin())
   .catch((err) => console.error("vault plugin: setup", err))
+  .then(() => setupTriggerPlugin())
+  .catch((err) => console.error("trigger plugin: setup", err))
   .then(() => sweepSshLeftovers())
   .then(() => setupSshPlugin())
   .catch((err) => console.error("ssh plugin: setup", err))
@@ -193,6 +198,7 @@ startDigest();
 startPosthogAlertSync();
 startOffsiteWatch();
 startRoutineDelivery();
+startTriggerSchedule();
 startImessagePolling();
 assignMissingMailboxes().catch((err) => console.error("mail: addresses", err));
 warmTranscription();

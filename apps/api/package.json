@@ -16,6 +16,7 @@
     "@modelcontextprotocol/sdk": "1.32.1",
     "@resvg/resvg-js": "2.6.2",
     "better-auth": "^1.7.7",
+    "croner": "9.1.0",
     "drizzle-orm": "^0.45.3",
     "hono": "^4.13.14",
     "postgres": "^3.4.9",

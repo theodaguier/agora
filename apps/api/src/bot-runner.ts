@@ -697,7 +697,7 @@ async function runTurn(turn: Turn) {
     });
     if (connectors) system = [system, connectors].filter(Boolean).join("\n\n");
     if (engine.kind !== "hermes") {
-      tools = await engineTools(engine.kind, turn.requestedBy ? { conversationId, agentId, requestedBy: turn.requestedBy } : null).catch((err) => (console.error("bot-runner: engine tools", err), null));
+      tools = await engineTools(engine.kind, turn.requestedBy ? { conversationId, agentId, requestedBy: turn.requestedBy, webhook: turn.webhook } : null).catch((err) => (console.error("bot-runner: engine tools", err), null));
       if (tools) system = [system, tools.prompt].filter(Boolean).join("\n\n");
       browser = await engineBrowser(bot.hermesProfile, conversationId);
       if (browser.server) system = [system, browserPrompt(engine.kind, conversationId)].filter(Boolean).join("\n\n");

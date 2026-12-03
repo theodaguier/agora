@@ -1,35 +1,40 @@
 import { randomBytes } from "node:crypto";
 import { Hono } from "hono";
 import { env } from "./env";
+import { TRIGGER_TOOL_NAMES, TRIGGER_TOOLS, triggerNote, triggerToolCall, type TriggerTurn } from "./trigger-tools";
 import { VAULT_TOOL_NAMES, VAULT_TOOLS, vaultNote, vaultToolCall } from "./vault-tools";
-import { hasReadableVault, type VaultTurn } from "./vaults";
+import { hasReadableVault } from "./vaults";
 
 /**
  * Agora's own tools for a bot on an engine other than Hermes (Claude Code, Codex), where Hermes's
- * plugins don't reach: for now its person's Coffre-fort (vault-tools.ts), as the agora_vault plugin
- * gives it to a Hermes bot. One MCP server (`agora`) served by this API on 127.0.0.1, in
+ * plugins don't reach: its own triggers (trigger-tools.ts, the agora_triggers plugin on Hermes), and
+ * its person's Coffre-fort when it may read one of their vaults (vault-tools.ts, as the agora_vault
+ * plugin gives it to a Hermes bot). One MCP server (`agora`) served by this API on 127.0.0.1, in
  * streamable HTTP, under a token valid for the run only: the turn it acts for comes from the token,
  * never from the engine.
  */
 
 export const AGORA_SERVER = "agora";
 
-type Grant = { turn: VaultTurn; open: boolean };
+type Grant = { turn: TriggerTurn; open: boolean; vault: boolean };
 const grants = new Map<string, Grant>();
 
 export type EngineTools = { url: string; token: string; prompt: string; dispose: () => void };
 
-/** Its tools for one run, until `dispose`; none when the bot may read none of its person's vaults. */
-export async function engineTools(engine: "claude-code" | "codex", turn: VaultTurn | null): Promise<EngineTools | null> {
-  if (!turn || !(await hasReadableVault(turn.agentId, turn.requestedBy).catch(() => false))) return null;
+/** Its tools for one run, until `dispose`; none for a turn nobody started (no one to act for). */
+export async function engineTools(engine: "claude-code" | "codex", turn: TriggerTurn | null): Promise<EngineTools | null> {
+  if (!turn) return null;
+  const vault = await hasReadableVault(turn.agentId, turn.requestedBy).catch(() => false);
   const token = randomBytes(32).toString("hex");
-  const grant: Grant = { turn, open: true };
+  const grant: Grant = { turn, open: true, vault };
   grants.set(token, grant);
-  const tool = (name: string) => (engine === "codex" ? `l'outil ${name} du serveur MCP \`${AGORA_SERVER}\`` : `mcp__${AGORA_SERVER}__${name}`);
+  const tool = (name: string) => (engine === "codex" ? `the \`${name}\` tool of the \`${AGORA_SERVER}\` MCP server` : `mcp__${AGORA_SERVER}__${name}`);
+  // The vault's note is still in French.
+  const outil = (name: string) => (engine === "codex" ? `l'outil ${name} du serveur MCP \`${AGORA_SERVER}\`` : `mcp__${AGORA_SERVER}__${name}`);
   return {
     url: `http://127.0.0.1:${env.PORT}/api/internal/agora-mcp`,
     token,
-    prompt: `# Coffre-fort\n${vaultNote(tool)}`,
+    prompt: [triggerNote(tool), vault && `# Coffre-fort\n${vaultNote(outil)}`].filter(Boolean).join("\n\n"),
     dispose: () => {
       grant.open = false;
       grants.delete(token);
@@ -89,13 +94,18 @@ export const internalAgoraMcp = new Hono<{ Variables: { grant: Grant } }>()
       case "ping":
         return c.json(result(msg.id, {}));
       case "tools/list":
-        return c.json(result(msg.id, { tools: VAULT_TOOLS }));
+        return c.json(result(msg.id, { tools: [...TRIGGER_TOOLS, ...(grant.vault ? VAULT_TOOLS : [])] }));
       case "tools/call": {
         const name = String(msg.params?.name ?? "");
-        if (!VAULT_TOOL_NAMES.includes(name)) return c.json(result(msg.id, { content: [{ type: "text", text: `Unknown tool: ${name}` }], isError: true }));
         const args = msg.params?.arguments && typeof msg.params.arguments === "object" ? msg.params.arguments : {};
+        const call = TRIGGER_TOOL_NAMES.includes(name)
+          ? triggerToolCall(grant.turn, name, args)
+          : grant.vault && VAULT_TOOL_NAMES.includes(name)
+            ? vaultToolCall(grant.turn, name, args, { alive: () => grant.open })
+            : null;
+        if (!call) return c.json(result(msg.id, { content: [{ type: "text", text: `Unknown tool: ${name}` }], isError: true }));
         return streamed(
-          vaultToolCall(grant.turn, name, args, { alive: () => grant.open }).then(
+          call.then(
             (text) => result(msg.id, { content: [{ type: "text", text }] }),
             (err) => result(msg.id, { content: [{ type: "text", text: err instanceof Error ? err.message : String(err) }], isError: true }),
           ),

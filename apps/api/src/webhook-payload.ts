@@ -37,11 +37,32 @@ export function webhookDedupeKey(body: string, field: string | null) {
 }
 
 /**
- * The prompt of a turn started by an outside service. Whatever it sent may come from anyone (an error
- * message quotes a visitor's input, a form holds what a stranger typed): it goes between markers no
- * payload can guess, as data, and only the admin's instructions tell the bot what to do.
+ * A scheduled start's payload (webhooks.ts runScheduledTriggers). A call to the address with that very
+ * body reads the same: it carries nothing, and only runs the trigger's own instructions.
  */
-export function webhookPrompt(hook: { name: string; instructions: string }, payload: string) {
+function scheduledFor(payload: string) {
+  try {
+    const body = JSON.parse(payload);
+    return Object.keys(body).length === 1 && typeof body.scheduled_for === "string";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The prompt of a turn started by the trigger's schedule, or by an outside service. Whatever a service
+ * sent may come from anyone (an error message quotes a visitor's input, a form holds what a stranger
+ * typed): it goes between markers no payload can guess, as data, and only the trigger's instructions
+ * tell the bot what to do.
+ */
+export function webhookPrompt(hook: { name: string; instructions: string; schedule?: string | null }, payload: string) {
+  if (hook.schedule && scheduledFor(payload))
+    return [
+      `Your scheduled trigger "${hook.name}" (cron ${hook.schedule}) just fired. Nobody wrote to you: you act on your own, on behalf of the owner of this conversation.`,
+      "",
+      "Its instructions, to follow:",
+      hook.instructions,
+    ].join("\n");
   const marker = `donnees-${randomBytes(8).toString("hex")}`;
   const kept = payload.length > PROMPT_PAYLOAD_MAX ? `${payload.slice(0, PROMPT_PAYLOAD_MAX)}\n[contenu tronqué]` : payload;
   return [
