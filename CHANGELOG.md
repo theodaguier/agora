@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.103.1 — 2026-12-03
+
+### Fixes
+- **bot-files**: a connector's image on Claude Code is sent with the reply (#231)
+
 ## v0.103.0 — 2026-12-03
 
 ### Features
