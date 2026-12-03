@@ -6,6 +6,7 @@ import { readMediaTags, renderEvent, withoutMediaTags } from "@agora/core";
 import { db, schema } from "./db";
 import { publishToAll, publishToConversation } from "./events";
 import { excerpt, findHandoffs, formatGroupContext, isNoReply, MAX_RELAYS, newChain, NO_REPLY, withQuote, type Chain, type ImplicitCall, type Quoting } from "./group";
+import { mkdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { canUseCodeSessions } from "./code-engines";
 import { AUTO_MODEL, routeClaudeCodeModel } from "./claude-code-router";
@@ -44,7 +45,7 @@ import { withAttachments, withInvocations, type Invocation } from "./prompt";
 import { typesForProfile } from "./integrations";
 import { viewPrompt, withViewAction } from "./views";
 import { PREVIEW_PROMPT, savePreviews } from "./previews";
-import { mediaPrompt, saveBotFiles } from "./bot-files";
+import { mediaPrompt, outboxDir, saveBotFiles } from "./bot-files";
 import type { CodeSessionRef, ViewAction } from "@agora/core";
 import { hasReadableVault, VAULT_PROMPT } from "./vaults";
 import { IMESSAGE_SIGN_IN_PROMPT, isImessageChat } from "./imessage";
@@ -348,7 +349,10 @@ function openChat(
         tools: opts.tools,
         signal: opts.signal,
       };
-      const events = engine.kind === "codex" ? codexChat(common) : claudeCodeChat({ ...common, readDirs: opts.readDirs ?? [] });
+      // Claude Code works in its workspace: the outbox, where it writes what it sends, is added to it.
+      const outbox = outboxDir(opts.conversationId);
+      if (engine.kind === "claude-code") await mkdir(outbox, { recursive: true }).catch(() => {});
+      const events = engine.kind === "codex" ? codexChat(common) : claudeCodeChat({ ...common, readDirs: [...(opts.readDirs ?? []), outbox] });
       // Its browser's tools by the names Hermes gives its own, so every app reads them the same way.
       for await (const ev of events) yield ev.type === "tool" ? { ...ev, name: browserToolName(ev.name) } : ev;
     })();
