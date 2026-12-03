@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.106.1 — 2026-12-03
+
+### Fixes
+- **ui**: no loader beside shimmering text, no blue spinners (#239)
+
 ## v0.106.0 — 2026-12-03
 
 ### Features
