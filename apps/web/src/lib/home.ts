@@ -9,7 +9,7 @@ import type { InboxItem, PendingMail } from "./api";
 /**
  * Accueil (Figma « Agora v3 · Accueil (validé) »): everything there is to know, from every agent, session
  * and project. What waits for your decision (a session's question, approval, failure or pull request to
- * merge; a mention, a reply, a task given to you; a mail held for an agent), what runs, what ended lately.
+ * merge; a mention, a reply, a task given to you; a mail held for an agent), and what runs.
  */
 
 export type HomeItem =
@@ -22,14 +22,16 @@ const byNotification = (item: InboxItem): HomeItem => ({ key: `n:${item.id}`, at
 const byMail = (mail: PendingMail): HomeItem => ({ key: `m:${mail.id}`, at: mail.createdAt, kind: "mail", mail });
 const latestFirst = (a: HomeItem, b: HomeItem) => b.at.localeCompare(a.at);
 
-/** Notifications that ask something of you; a task done for you only informs. */
+/** Notifications that ask something of you (a task done for you only informs: left out). */
 const ASKS = new Set<InboxItem["kind"]>(["mention", "reply", "task.assigned"]);
 
 /**
  * The Accueil's lists. `keep`: items opened here, kept where they were (an unread mention read by opening
  * it) so a row doesn't jump away from under the pointer.
  */
-export function useHome(keep: ReadonlySet<string> = new Set()) {
+export type HomeList = "waiting" | "running" | "pulls";
+
+export function useHome(keep: ReadonlySet<string> = new Set(), pinned?: { item: HomeItem; list: HomeList }) {
   const { user } = useRouteContext({ from: "/app" });
   const sessions = useQuery(allCodeSessionsQuery);
   const inbox = useQuery(inboxQuery());
@@ -41,14 +43,17 @@ export function useHome(keep: ReadonlySet<string> = new Set()) {
     ...notes.filter((i) => ASKS.has(i.kind)).map(byNotification),
     ...(mails.data ?? []).map(byMail),
   ].sort(latestFirst);
-  const done = [...h.done.map((s) => bySession(s)), ...notes.filter((i) => !ASKS.has(i.kind)).map(byNotification)].sort(latestFirst);
-  return {
-    waiting,
-    running: h.running.map((s) => bySession(s)),
-    done,
-    pulls: h.pulls.map((s) => bySession(s)),
-    isPending: sessions.isPending || inbox.isPending,
-  };
+  const lists: Record<HomeList, HomeItem[]> = { waiting, running: h.running.map((s) => bySession(s)), pulls: h.pulls.map((s) => bySession(s)) };
+  // The item open in the panel stays in the list it was opened from: reading a session refreshes it (its pull
+  // request merged meanwhile), and it must not jump to another widget under the reader's eyes.
+  // Gone from every list (answered, merged): it stays as it was when opened, the panel showing it live.
+  const key = pinned?.item.key;
+  if (pinned && !lists[pinned.list].some((i) => i.key === key)) {
+    const moved = (Object.keys(lists) as HomeList[]).flatMap((l) => lists[l]).find((i) => i.key === key) ?? pinned.item;
+    for (const l of Object.keys(lists) as HomeList[]) if (l !== "pulls") lists[l] = lists[l].filter((i) => i.key !== key);
+    lists[pinned.list] = [moved, ...lists[pinned.list]].sort(latestFirst);
+  }
+  return { ...lists, isPending: sessions.isPending || inbox.isPending };
 }
 
 /** How many things wait for your decision: the sidebar's and the app icon's count. */
@@ -58,12 +63,12 @@ export function useWaitingCount() {
 
 /* ---------- widgets ---------- */
 
-export type HomeWidget = "waiting" | "done" | "pulls" | "running" | "digest" | "activity" | "plans";
+export type HomeWidget = "waiting" | "pulls" | "running" | "digest" | "activity" | "plans";
 
 /** In the order of the « + » menu; the left column holds what asks for an action, the right one what informs. */
-export const HOME_WIDGETS: HomeWidget[] = ["waiting", "running", "done", "digest", "activity", "plans", "pulls"];
-export const HOME_LEFT: HomeWidget[] = ["waiting", "done", "pulls"];
-const DEFAULT: HomeWidget[] = ["waiting", "running", "done", "digest", "activity", "plans"];
+export const HOME_WIDGETS: HomeWidget[] = ["waiting", "running", "digest", "activity", "plans", "pulls"];
+export const HOME_LEFT: HomeWidget[] = ["waiting", "pulls"];
+const DEFAULT: HomeWidget[] = ["waiting", "running", "digest", "activity", "plans"];
 const KEY = "agora.home.widgets";
 
 function load(): HomeWidget[] {

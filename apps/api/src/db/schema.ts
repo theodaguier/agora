@@ -555,6 +555,9 @@ export const codeSession = pgTable(
     /** `mode`: its permission mode; `actMode`: the one to go back to once a plan is approved. */
     permissions: jsonb("permissions").$type<{ allowedTools: string[]; mode?: string; actMode?: string; dirs: string[] }>().notNull(),
     steps: jsonb("steps").$type<CodeStep[]>().notNull(),
+    /** How many steps, and its last instruction (cut short), kept beside them: lists never read the steps. */
+    stepCount: integer("step_count").default(0).notNull(),
+    instruction: jsonb("instruction").$type<{ by: string | null; text: string }>(),
     /** Claude Code's task list, as it last wrote it. */
     todos: jsonb("todos").$type<CodeTodo[]>().notNull().default([]),
     /** Slash commands and skills its last run offered. */

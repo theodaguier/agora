@@ -392,7 +392,8 @@ const PR_TONE = { merged: STATE_TONE.merged, open: "text-success", closed: "text
  * Figma « Résultat de session »: after its last phase, how it ended and when; its pull request (opens
  * it); all its work in one line (opens its changes when it made some).
  */
-export function SessionResultCard({ session, steps, onShowChanges }: { session: CodeSession; steps: CodeStep[]; onShowChanges?: () => void }) {
+/** `actions`: its last row, what is left to do (merging its pull request). */
+export function SessionResultCard({ session, steps, actions }: { session: CodeSession; steps: CodeStep[]; actions?: ReactNode }) {
   const t = useT(messages);
   const tc = useT(codeSessions);
   const state = codeSessionState(session);
@@ -418,21 +419,14 @@ export function SessionResultCard({ session, steps, onShowChanges }: { session: 
           <ChevronRightIcon className="size-4 shrink-0 text-muted-foreground" />
         </a>
       )}
-      {work &&
-        (onShowChanges ? (
-          <button type="button" onClick={onShowChanges} className={cn(row, link, "w-full text-left")}>
-            <TerminalIcon className="size-4 shrink-0 text-muted-foreground" />
-            <span className="shrink-0 font-medium">{tc.work.title}</span>
-            <span className="min-w-0 flex-1 truncate text-muted-foreground">{work}</span>
-            <ChevronRightIcon className="size-4 shrink-0 text-muted-foreground" />
-          </button>
-        ) : (
-          <div className={row}>
-            <TerminalIcon className="size-4 shrink-0 text-muted-foreground" />
-            <span className="shrink-0 font-medium">{tc.work.title}</span>
-            <span className="min-w-0 flex-1 truncate text-muted-foreground">{work}</span>
-          </div>
-        ))}
+      {work && (
+        <div className={row}>
+          <TerminalIcon className="size-4 shrink-0 text-muted-foreground" />
+          <span className="shrink-0 font-medium">{tc.work.title}</span>
+          <span className="min-w-0 flex-1 truncate text-muted-foreground">{work}</span>
+        </div>
+      )}
+      {actions && <div className={cn(row, "gap-2")}>{actions}</div>}
     </Card>
   );
 }

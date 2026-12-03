@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { codeSessionState, plainPreview, type CodeSession, type HomeWait } from "@agora/core";
+import { plainPreview, type CodeSession, type HomeWait } from "@agora/core";
 import { CodeSessionPage } from "@/components/CodeSession";
 import { CodeStateIcon } from "@/components/CodeSessionMarks";
 import { ProjectMark, inboxTime, usePlaces, type Place } from "@/components/discussions/places";
@@ -17,7 +17,7 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import { defineMessages, getLocale, useT } from "@/i18n";
 import { api, type InboxItem } from "@/lib/api";
 import { setDigestOpen } from "@/lib/digest";
-import { HOME_LEFT, HOME_WIDGETS, useHome, useHomeWidgets, type HomeItem, type HomeWidget } from "@/lib/home";
+import { HOME_LEFT, HOME_WIDGETS, useHome, useHomeWidgets, type HomeItem, type HomeList, type HomeWidget } from "@/lib/home";
 import { MentionText } from "@/lib/mentions";
 import { useOpenParam } from "@/lib/open-param";
 import { useOrgTitle } from "@/lib/org";
@@ -36,7 +36,6 @@ const messages = defineMessages({
     widget: {
       waiting: "Waiting for your decision",
       running: "Running",
-      done: "Done",
       digest: "Daily recap",
       activity: "Activity",
       plans: "Subscriptions",
@@ -45,9 +44,8 @@ const messages = defineMessages({
     empty: {
       waiting: "Nothing waits for your decision.",
       running: "No session is running.",
-      done: "Nothing ended in the last 24 hours.",
       pulls: "No pull request is open.",
-    } as Record<"waiting" | "running" | "done" | "pulls", string>,
+    } as Record<"waiting" | "running" | "pulls", string>,
     weeklyRecap: "Weekly recap",
     writtenAt: (time: string) => `Written by AI at ${time}`,
     why: {
@@ -56,13 +54,10 @@ const messages = defineMessages({
       failed: "Failed",
       merge: (n: number) => `PR #${n} to merge`,
     },
-    merged: (n: number) => `PR #${n} merged`,
-    answered: "Answered",
     mailFrom: (who: string) => `Mail from ${who}`,
     mailWaits: "Waits for your approval",
     said: (who: string, text: string) => `${who}: ${text}`,
     task: (who: string) => `Task from ${who}`,
-    taskDone: (who: string) => `${who} completed it`,
     someone: "Someone",
     close: "Close",
     back: "Back",
@@ -74,7 +69,6 @@ const messages = defineMessages({
     widget: {
       waiting: "Attend ta décision",
       running: "En cours",
-      done: "Terminé",
       digest: "Récap du jour",
       activity: "Activité",
       plans: "Abonnements",
@@ -83,7 +77,6 @@ const messages = defineMessages({
     empty: {
       waiting: "Rien n’attend ta décision.",
       running: "Aucune session ne tourne.",
-      done: "Rien ne s’est terminé ces dernières 24 h.",
       pulls: "Aucune pull request ouverte.",
     },
     weeklyRecap: "Récap de la semaine",
@@ -94,13 +87,10 @@ const messages = defineMessages({
       failed: "A échoué",
       merge: (n: number) => `PR #${n} à merger`,
     },
-    merged: (n: number) => `PR #${n} mergée`,
-    answered: "A répondu",
     mailFrom: (who: string) => `Mail de ${who}`,
     mailWaits: "Attend ton accord",
     said: (who: string, text: string) => `${who} : ${text}`,
     task: (who: string) => `Tâche de ${who}`,
-    taskDone: (who: string) => `${who} l’a terminée`,
     someone: "Quelqu’un",
     close: "Fermer",
     back: "Retour",
@@ -114,7 +104,6 @@ const useHomeT = () => useT(messages);
 const WIDGET_ICON: Record<HomeWidget, ReactNode> = {
   waiting: <CodeStateIcon state="waiting" />,
   running: <CodeStateIcon state="running" />,
-  done: <CodeStateIcon state="finished" />,
   digest: <FileTextIcon />,
   activity: <ChartIcon />,
   plans: <GaugeIcon />,
@@ -123,8 +112,8 @@ const WIDGET_ICON: Record<HomeWidget, ReactNode> = {
 
 /**
  * Figma « Agora v3 · Accueil (validé) »: everything there is to know, in widgets. On the left what asks
- * for an action (what waits for your decision, what ended), on the right what informs (what runs, the
- * daily recap, the activity, the subscriptions). The « + » adds or removes a widget. A row opens its
+ * for an action (what waits for your decision, the open pull requests), on the right what informs (what
+ * runs, the daily recap, the activity, the subscriptions). What ended isn't listed. The « + » adds or removes a widget. A row opens its
  * item in a panel beside the widgets (`?open=`); an answer given there takes it out of « Attend ta
  * décision » by itself.
  */
@@ -135,12 +124,15 @@ export function Home() {
   const [open, setOpen] = useOpenParam();
   // Opened here: kept in its list while open, so the row doesn't jump away from under the pointer.
   const [kept, setKept] = useState<ReadonlySet<string>>(() => new Set());
-  const home = useHome(kept);
+  // The list the open item came from: it stays there while open (lib/home.ts).
+  const [from, setFrom] = useState<{ item: HomeItem; list: HomeList }>();
+  const home = useHome(kept, open && from?.item.key === open ? from : undefined);
   const { shown, toggle } = useHomeWidgets();
-  const all = [...home.waiting, ...home.running, ...home.done, ...home.pulls];
+  const all = [...home.waiting, ...home.running, ...home.pulls];
   const selected = open ? all.find((i) => i.key === open) : undefined;
-  const pick = (item: HomeItem) => {
+  const pick = (item: HomeItem, list: HomeList) => {
     setKept((s) => new Set(s).add(item.key));
+    setFrom({ item, list });
     setOpen(item.key);
   };
   const close = () => setOpen(undefined);
@@ -234,12 +226,12 @@ function WidgetMenu({ shown, onToggle }: { shown: HomeWidget[]; onToggle: (w: Ho
 
 type Home = ReturnType<typeof useHome>;
 
-function Widget({ widget, home, active, onPick }: { widget: HomeWidget; home: Home; active: string | undefined; onPick: (item: HomeItem) => void }) {
+function Widget({ widget, home, active, onPick }: { widget: HomeWidget; home: Home; active: string | undefined; onPick: (item: HomeItem, list: HomeList) => void }) {
   const t = useHomeT();
+  const { places } = usePlaces();
   switch (widget) {
     case "waiting":
     case "running":
-    case "done":
     case "pulls": {
       const items = home[widget];
       return (
@@ -253,7 +245,7 @@ function Widget({ widget, home, active, onPick }: { widget: HomeWidget; home: Ho
           ) : items.length ? (
             <div className="flex flex-col gap-px">
               {items.map((item) => (
-                <Row key={item.key} item={item} list={widget} active={active === item.key} onPick={() => onPick(item)} />
+                <Row key={item.key} item={item} list={widget} places={places} active={active === item.key} onPick={() => onPick(item, widget)} />
               ))}
             </div>
           ) : (
@@ -287,9 +279,8 @@ function WidgetCard({ widget, count, children, className }: { widget: HomeWidget
 }
 
 /** A row (Figma): its name and time, then its project and what it asks or says. */
-function Row({ item, list, active, onPick }: { item: HomeItem; list: "waiting" | "running" | "done" | "pulls"; active: boolean; onPick: () => void }) {
+function Row({ item, list, places, active, onPick }: { item: HomeItem; list: HomeList; places: Map<string, Place>; active: boolean; onPick: () => void }) {
   const t = useHomeT();
-  const { places } = usePlaces();
   const { title, what, place } = describe(item, list, t, places);
   return (
     <button
@@ -336,7 +327,7 @@ function describe(item: HomeItem, list: string, t: T, places: Map<string, Place>
       const who = n.actor?.name ?? t.someone;
       const onTask = n.kind === "task.assigned" || n.kind === "task.done";
       const at = n.conversationId ? places.get(n.conversationId) : undefined;
-      if (onTask) return { title: n.task?.title ?? n.text, place: projectOf(n.conversationId), what: n.kind === "task.done" ? t.taskDone(who) : t.task(who) };
+      if (onTask) return { title: n.task?.title ?? n.text, place: projectOf(n.conversationId), what: t.task(who) };
       return { title: at?.name ?? who, place: projectOf(n.conversationId), what: t.said(who, plainPreview(n.text)) };
     }
     case "mail": {
@@ -359,9 +350,7 @@ function sessionWhat(s: CodeSession, why: HomeWait | undefined, list: string, t:
     case "merge":
       return t.why.merge(pr!.number);
   }
-  if (codeSessionState(s) === "running") return firstLine(s.activity) || firstLine(s.instruction?.text);
-  if (pr?.state === "merged") return t.merged(pr.number);
-  return firstLine(s.result) || t.answered;
+  return firstLine(s.activity) || firstLine(s.instruction?.text);
 }
 
 /** The panel's item: a session as on its own page, a message in its thread, a task in its detail, a held mail in the conversation where its card is. */
