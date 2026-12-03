@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.105.0 — 2026-12-03
+
+### Features
+- **agents**: agents set up their own triggers, scheduled ones included (#236)
+
 ## v0.104.3 — 2026-12-03
 
 ### Fixes
