@@ -1102,14 +1102,17 @@ export const routineLink = pgTable(
 
 /**
  * Who owns a technical secret, a variable of the Hermes .env files (vault.ts): its creator alone sees
- * its value and changes it. `shared`: the organization's other admins see it exists and give it to
- * their bots, never its value. A variable without a row (written before owners existed, or by Hermes)
- * goes to the admin who installed the instance.
+ * its value and changes it. `shared`: everyone else sees it exists and gives it to the agents they use,
+ * never its value; `sharedWith`: only these people do. A variable without a row (written before owners
+ * existed, or by Hermes) goes to the admin who installed the instance. `value`: sealed, for a member's
+ * secret, which never goes in the instance .env (new agents are cloned from it) and so needs a copy here.
  */
 export const technicalSecret = pgTable("technical_secret", {
   key: text("key").primaryKey(),
   ownerId: text("owner_id").references(() => user.id, { onDelete: "set null" }),
   shared: boolean("shared").default(false).notNull(),
+  sharedWith: jsonb("shared_with").$type<string[]>().default([]).notNull(),
+  value: text("value"),
   ...timestamps,
 });
 

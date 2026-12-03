@@ -428,6 +428,13 @@
       "when": 1796250430653,
       "tag": "0060_agent_master",
       "breakpoints": true
+    },
+    {
+      "idx": 61,
+      "version": "7",
+      "when": 1796289821380,
+      "tag": "0061_technical_secret_sharing",
+      "breakpoints": true
     }
   ]
 }

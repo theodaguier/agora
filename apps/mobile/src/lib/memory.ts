@@ -92,7 +92,7 @@ export const companyMemoryQuery = queryOptions({
 /* ---------- Vault: the credentials of the Hermes .env files ---------- */
 
 /** `mine`: the viewer's own; otherwise a colleague's shared secret (`owner`), its value never sent. */
-export type Secret = { key: string; preview: string | null; description: string; instance: boolean; agents: string[]; mine: boolean; shared: boolean; owner?: { id: string; name: string } };
+export type Secret = { key: string; preview: string | null; description: string; instance: boolean; agents: string[]; mine: boolean; shared: boolean; sharedWith: string[]; owner?: { id: string; name: string } };
 
 export const vaultQuery = queryOptions({ queryKey: ["hermes", "vault"], queryFn: () => api<Secret[]>("/admin/hermes/vault") });
 

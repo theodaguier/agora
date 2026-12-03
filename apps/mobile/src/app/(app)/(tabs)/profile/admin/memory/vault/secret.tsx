@@ -35,8 +35,9 @@ const t = defineMessages({
     main: "Always included",
     allOn: "Give to all agents",
     allOff: "Remove from all agents",
-    share: "Share with the organization",
-    shareHint: "The other admins see it exists and give it to their bots, never seeing its value.",
+    share: "Share with the whole organization",
+    shareHint: "Your colleagues see it and can give it to the agents they use, never seeing its value.",
+    sharedWith: (n: number) => `Shared with ${n} colleague${n > 1 ? "s" : ""}. Turn on to share it with the whole organization.`,
     theirsText: (name: string) => `Shared by ${name}. Only they see its value and can change or delete it. You choose which agents get it.`,
   },
   fr: {
@@ -57,8 +58,9 @@ const t = defineMessages({
     main: "Toujours inclus",
     allOn: "Donner à tous les agents",
     allOff: "Retirer à tous les agents",
-    share: "Partager avec l'organisation",
-    shareHint: "Les autres admins voient qu'il existe et le donnent à leurs bots, sans jamais voir sa valeur.",
+    share: "Partager avec toute l'organisation",
+    shareHint: "Tes collègues le voient et peuvent le donner aux agents qu'ils utilisent, sans jamais voir sa valeur.",
+    sharedWith: (n: number) => `Partagé avec ${n} collègue${n > 1 ? "s" : ""}. Active pour le partager avec toute l'organisation.`,
     theirsText: (name: string) => `Partagé par ${name}. Seul·e cette personne voit sa valeur, la modifie ou le supprime. Tu choisis les agents qui le reçoivent.`,
   },
 });
@@ -157,7 +159,7 @@ function SecretForm({ secret, taken, agents }: { secret?: Secret; taken: (key: s
           </FormField>
         )}
         {!theirs && (
-          <Section footer={t.shareHint}>
+          <Section footer={!shared && secret?.sharedWith.length ? t.sharedWith(secret.sharedWith.length) : t.shareHint}>
             <SwitchRow title={t.share} value={shared} onChange={setShared} />
           </Section>
         )}
@@ -178,7 +180,8 @@ function SecretForm({ secret, taken, agents }: { secret?: Secret; taken: (key: s
               </View>
             }
           >
-            {agents.map((a) => {
+            {/* The main agent only reads the instance .env: a member's secret (not in it) can't reach it. */}
+            {agents.filter((a) => !secret || secret.instance || !isDefaultProfile(a)).map((a) => {
               const main = isDefaultProfile(a);
               const checked = main || pickedIds.has(a.id);
               return (

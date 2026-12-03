@@ -77,7 +77,6 @@ export function Safe() {
   const ts = useT(technicalSecrets);
   const vaultName = useVaultName();
   const subtitle = useItemSubtitle();
-  const isAdmin = useRouteContext({ from: "/app" }).user.role === "admin";
   const vaults = useQuery(vaultsQuery);
   const list = vaults.data ?? [];
   const items = useQueries({ queries: list.map((v) => vaultItemsQuery(v.id)) });
@@ -115,15 +114,11 @@ export function Safe() {
             })}
           </DropdownMenuGroup>
         ))}
-        {isAdmin && (
-          <>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem onClick={() => select(SECRET_NEW)}>
-              <KeyIcon />
-              {ts.newTitle}
-            </DropdownMenuItem>
-          </>
-        )}
+        <DropdownMenuSeparator />
+        <DropdownMenuItem onClick={() => select(SECRET_NEW)}>
+          <KeyIcon />
+          {ts.newTitle}
+        </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -219,7 +214,7 @@ export function Safe() {
                 )}
               </PaneGroup>
             )}
-            {isAdmin && <TechnicalSecretsGroup selected={selected} onSelect={select} />}
+            <TechnicalSecretsGroup selected={selected} onSelect={select} />
           </>
         )}
       </PaneBody>
