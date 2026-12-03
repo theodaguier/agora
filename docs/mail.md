@@ -49,5 +49,6 @@ Under Settings › Integrations › Resend, fill in:
 - **API key**, the same key that sends the invitation emails (see the Resend steps above for the access it needs);
 - **Agents' mail domain**: `agents.example.com`;
 - **Webhook signing secret**: the `whsec_…` secret from step 3. It is stored encrypted.
+- **Receiving key**, only when the receiving domain is in another Resend account than the sending key's: a « Full access » key of that account. The webhook is then created in that account. Agora reads the received mail with this key and keeps sending invitations with the API key above.
 
 Saving checks the key with Resend. As soon as the domain is set, each agent's address shows in Settings › Agents. A call to `/api/mail/inbound` with a missing or wrong signature, or one older than 5 minutes, is refused with a 401. While receiving is not set up, the route answers 404.
