@@ -4,13 +4,14 @@ import { conversationTitle } from "@/lib/participants";
 import { MAX_ATTACHMENT } from "@agora/core";
 import { useEffect, useState } from "react";
 import { PendingFiles, type PendingFile } from "@/components/Attachments";
-import { AgentAvatar } from "@/components/AgentAvatar";
+import { ParticipantAvatar } from "@/components/ConversationAvatar";
 import { AttachButton, ComposerBar, ComposerBox, SendButton, composerField } from "@/components/ComposerFrame";
-import { CloseIcon, FolderIcon, ChatsIcon } from "@/components/icons";
+import { ChatsIcon, ChevronDownIcon, CloseIcon, FolderIcon } from "@/components/icons";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { InputGroupAddon, InputGroupButton, InputGroupTextarea } from "@/components/ui/input-group";
 import { defineMessages, useT } from "@/i18n";
-import { api, conversationPath, sendMessage, uploadAttachment, type AgentSummary, type ConversationSummary } from "@/lib/api";
+import { api, conversationPath, sendMessage, uploadAttachment, type ConversationSummary } from "@/lib/api";
+import type { Participant } from "@/lib/participants";
 import { PreviewUrls } from "@/lib/preview-urls";
 import { conversationsQuery } from "@/lib/queries";
 import { cn } from "@/lib/utils";
@@ -39,15 +40,38 @@ const messages = defineMessages({
 const mark = (p: ConversationSummary) => (p.emoji ? <span className="mr-1 text-xs leading-none">{p.emoji}</span> : <FolderIcon />);
 
 /**
- * « Écrire à … » under a bot's profile: a first message starts a new discussion with it, in the project
- * picked in the chip (the one it last worked in, by default), or in a chat of its own without one.
+ * A first message starts a new discussion with a bot or a colleague. With a bot: in the project picked in
+ * the chip (the one it last worked in, by default), or in a chat of its own without one; with a colleague,
+ * your direct conversation. Under a bot's profile it says « Écrire à … » over the field; in a new discussion
+ * (`recipient`: the recipient's chip) the chips sit in the bar, after « + ».
  */
-export function AgentComposer({ agent, projects, className }: { agent: AgentSummary; projects: ConversationSummary[]; className?: string }) {
+export function AgentComposer({
+  to,
+  projects,
+  defaultProjectId,
+  recipient,
+  placeholder,
+  onStarted,
+  className,
+}: {
+  to: Participant;
+  projects: ConversationSummary[];
+  /** The project picked at first, when the bot is in it; otherwise the one it last worked in. */
+  defaultProjectId?: string | null;
+  recipient?: React.ReactNode;
+  placeholder?: string;
+  /** Where to go once it exists (its own page by default). */
+  onStarted?: (conversationId: string) => void;
+  className?: string;
+}) {
   const { user } = useRouteContext({ from: "/app" });
   const name = (p: ConversationSummary) => conversationTitle(p, user.id);
   const t = useT(messages);
   const qc = useQueryClient();
   const navigate = useNavigate();
+  const toName = to.kind === "agent" ? to.agent.name : to.person.name;
+  // A colleague is written to in your direct conversation: no project to pick.
+  const places = to.kind === "agent" ? projects : [];
   const [text, setText] = useState("");
   // Files picked before the discussion exists: uploaded to it once created, then sent with the message.
   const [files, setFiles] = useState<PendingFile[]>([]);
@@ -70,17 +94,28 @@ export function AgentComposer({ agent, projects, className }: { agent: AgentSumm
     setFiles((xs) => xs.filter((f) => f.key !== key));
   };
   const sendable = files.filter((f) => f.status !== "error");
-  const [projectId, setProjectId] = useState<string | null>(projects[0]?.id ?? null);
-  const project = projects.find((p) => p.id === projectId) ?? null;
+  const projectFor = () => (defaultProjectId && places.some((p) => p.id === defaultProjectId) ? defaultProjectId : places[0]?.id) ?? null;
+  const [projectId, setProjectId] = useState<string | null>(projectFor);
+  // Another recipient: its own projects, the text typed so far kept.
+  const toKey = to.kind === "agent" ? `a:${to.agent.id}` : `u:${to.person.id}`;
+  const [shownFor, setShownFor] = useState(toKey);
+  if (shownFor !== toKey) {
+    setShownFor(toKey);
+    setProjectId(projectFor());
+  }
+  const project = places.find((p) => p.id === projectId) ?? null;
 
   const start = useMutation({
     mutationFn: async ({ body, projectId, upload }: { body: string; projectId: string | null; upload: File[] }) => {
-      // In a project: a new discussion there, the bot called by its mention. Otherwise a chat of its own.
+      // In a project: a new discussion there, the bot called by its mention. Otherwise a chat of its own,
+      // or your conversation with the colleague.
       const { id } = projectId
         ? await api<{ id: string }>(conversationPath(projectId, "/discussions"), { method: "POST", body: JSON.stringify({}) })
-        : await api<{ id: string }>("/conversations/chat", { method: "POST", body: JSON.stringify({ agentId: agent.id }) });
+        : to.kind === "agent"
+          ? await api<{ id: string }>("/conversations/chat", { method: "POST", body: JSON.stringify({ agentId: to.agent.id }) })
+          : await api<{ id: string }>("/conversations/direct", { method: "POST", body: JSON.stringify({ userId: to.person.id }) });
       const attachments = await Promise.all(upload.map((file) => uploadAttachment(id, file)));
-      await sendMessage(id, { text: body, attachmentIds: attachments.map((a) => a.id), invocations: [], mentions: projectId ? [agent.id] : [] });
+      await sendMessage(id, { text: body, attachmentIds: attachments.map((a) => a.id), invocations: [], mentions: projectId && to.kind === "agent" ? [to.agent.id] : [] });
       return id;
     },
     onSuccess: async (id) => {
@@ -88,7 +123,8 @@ export function AgentComposer({ agent, projects, className }: { agent: AgentSumm
       previews.clear();
       setFiles([]);
       await qc.invalidateQueries({ queryKey: conversationsQuery.queryKey });
-      void navigate({ to: "/c/$conversationId", params: { conversationId: id } });
+      if (onStarted) onStarted(id);
+      else void navigate({ to: "/c/$conversationId", params: { conversationId: id } });
     },
     meta: { loading: t.starting },
   });
@@ -97,6 +133,26 @@ export function AgentComposer({ agent, projects, className }: { agent: AgentSumm
   const submit = () => {
     if (canSend) start.mutate({ body: text.trim(), projectId: project?.id ?? null, upload: sendable.map((f) => f.file) });
   };
+  // Where the discussion opens: one of the bot's projects, or a chat of its own.
+  const projectMenu = (trigger: React.ReactElement, label: React.ReactNode) => (
+    <DropdownMenu>
+      <DropdownMenuTrigger render={trigger}>{label}</DropdownMenuTrigger>
+      <DropdownMenuContent align={recipient ? "start" : "end"} className="w-56">
+        <DropdownMenuGroup>
+          {places.map((p) => (
+            <DropdownMenuItem key={p.id} onClick={() => setProjectId(p.id)}>
+              {mark(p)}
+              <span className="min-w-0 flex-1 truncate">{name(p)}</span>
+            </DropdownMenuItem>
+          ))}
+          <DropdownMenuItem onClick={() => setProjectId(null)}>
+            <ChatsIcon />
+            {t.direct}
+          </DropdownMenuItem>
+        </DropdownMenuGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
   // While it sends, the files show as uploading.
   const shown = start.isPending ? files.map((f) => (f.status === "done" ? { ...f, status: "uploading" as const } : f)) : files;
 
@@ -109,45 +165,32 @@ export function AgentComposer({ agent, projects, className }: { agent: AgentSumm
       }}
     >
       <ComposerBox>
-        <InputGroupAddon align="block-start" className="gap-2.5 text-foreground">
-          <AgentAvatar agent={agent} className="size-5.5" />
-          <span className="min-w-0 flex-1 truncate text-sm font-normal">{t.writeTo(agent.name)}</span>
-          {projects.length > 0 && (
-            <span className="flex shrink-0 items-center gap-0.5">
-              <DropdownMenu>
-                <DropdownMenuTrigger render={<InputGroupButton variant="secondary" size="xs" aria-label={t.where} className="font-normal" />}>
-                  {project ? (
+        {!recipient && (
+          <InputGroupAddon align="block-start" className="gap-2.5 text-foreground">
+            <ParticipantAvatar p={to} className="size-5.5" />
+            <span className="min-w-0 flex-1 truncate text-sm font-normal">{t.writeTo(toName)}</span>
+            {places.length > 0 && (
+              <span className="flex shrink-0 items-center gap-0.5">
+                {projectMenu(
+                  <InputGroupButton variant="secondary" size="xs" aria-label={t.where} className="font-normal" />,
+                  project ? (
                     <>
                       {mark(project)}
                       {name(project)}
                     </>
                   ) : (
                     t.direct
-                  )}
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="w-56">
-                  <DropdownMenuGroup>
-                    {projects.map((p) => (
-                      <DropdownMenuItem key={p.id} onClick={() => setProjectId(p.id)}>
-                        {mark(p)}
-                        <span className="min-w-0 flex-1 truncate">{name(p)}</span>
-                      </DropdownMenuItem>
-                    ))}
-                    <DropdownMenuItem onClick={() => setProjectId(null)}>
-                      <ChatsIcon />
-                      {t.direct}
-                    </DropdownMenuItem>
-                  </DropdownMenuGroup>
-                </DropdownMenuContent>
-              </DropdownMenu>
-              {project && (
-                <InputGroupButton size="icon-xs" aria-label={t.removeProject(name(project))} title={t.removeProject(name(project))} onClick={() => setProjectId(null)} className="text-muted-foreground">
-                  <CloseIcon />
-                </InputGroupButton>
-              )}
-            </span>
-          )}
-        </InputGroupAddon>
+                  ),
+                )}
+                {project && (
+                  <InputGroupButton size="icon-xs" aria-label={t.removeProject(name(project))} title={t.removeProject(name(project))} onClick={() => setProjectId(null)} className="text-muted-foreground">
+                    <CloseIcon />
+                  </InputGroupButton>
+                )}
+              </span>
+            )}
+          </InputGroupAddon>
+        )}
         {files.length > 0 && (
           <InputGroupAddon align="block-start">
             <PendingFiles items={shown} onRemove={removeFile} />
@@ -169,12 +212,33 @@ export function AgentComposer({ agent, projects, className }: { agent: AgentSumm
               submit();
             }
           }}
-          placeholder={t.placeholder(agent.name)}
-          aria-label={t.writeTo(agent.name)}
+          placeholder={placeholder ?? t.placeholder(toName)}
+          aria-label={t.writeTo(toName)}
           className={cn(composerField, "min-h-16")}
         />
         <ComposerBar
-          start={<AttachButton onFiles={addFiles} disabled={start.isPending || files.length >= 10} />}
+          start={
+            <>
+              <AttachButton onFiles={addFiles} disabled={start.isPending || files.length >= 10} />
+              {recipient}
+              {recipient &&
+                places.length > 0 &&
+                projectMenu(
+                  <InputGroupButton size="sm" aria-label={t.where} className="min-w-0 shrink-0 font-normal" />,
+                  <>
+                    {project ? (
+                      <>
+                        {mark(project)}
+                        {name(project)}
+                      </>
+                    ) : (
+                      t.direct
+                    )}
+                    <ChevronDownIcon className="text-muted-foreground" />
+                  </>,
+                )}
+            </>
+          }
           end={<SendButton canSend={canSend} pending={start.isPending} />}
         />
       </ComposerBox>

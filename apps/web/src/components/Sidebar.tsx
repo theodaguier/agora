@@ -373,7 +373,7 @@ function DesktopSidebar() {
               )}
             </SidebarMenuItem>
             <SidebarMenuItem>
-              <SidebarMenuButton isActive={pathname.startsWith("/discussions")} className={navRow} render={<Link to="/discussions" {...tabLink("/discussions", true)} />}>
+              <SidebarMenuButton isActive={pathname.startsWith("/discussions") || pathname === "/new"} className={navRow} render={<Link to="/discussions" {...tabLink("/discussions", true)} />}>
                 <ChatsIcon />
                 <span>{t.discussionsNav}</span>
               </SidebarMenuButton>

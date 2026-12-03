@@ -417,10 +417,15 @@ export const admin = new Hono<AppEnv>()
       const message = err instanceof HermesError ? err.message : tr(errors).profileCreateFailed;
       return c.json({ error: message }, 502);
     }
-    const [row] = await db
-      .insert(agent)
-      .values({ id: crypto.randomUUID(), ...body.data })
-      .returning();
+    // Whoever creates the agent can talk to it: every list of agents only shows those one has access to.
+    const row = await db.transaction(async (tx) => {
+      const [created] = await tx
+        .insert(agent)
+        .values({ id: crypto.randomUUID(), ...body.data })
+        .returning();
+      await tx.insert(agentAccess).values({ userId: c.get("user").id, agentId: created!.id });
+      return created;
+    });
     await assignMailbox(row!.id, row!.name);
     return c.json(row, 201);
   })

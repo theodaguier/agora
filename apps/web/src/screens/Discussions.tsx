@@ -1,9 +1,10 @@
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { plainPreview } from "@agora/core";
 import { common } from "@agora/core/i18n";
 import { useState } from "react";
 import { useOpenParam } from "@/lib/open-param";
 import { ConversationAvatar } from "@/components/ConversationAvatar";
+import { NewDiscussion } from "@/components/discussions/NewDiscussion";
 import { isProject, ProjectMark, groupByDate, rowTime, shortName, usePlaces, type Place } from "@/components/discussions/places";
 import { ChatsIcon, PlusIcon, WarningIcon } from "@/components/icons";
 import { PaneBody, PaneGroup, PaneHeader, paneRow, RowText, TwoPane } from "@/components/TwoPane";
@@ -51,14 +52,19 @@ const ALL = "all";
  * Figma « Agora v3 · pages › Discussions »: every discussion, all projects together, the most recent
  * first under its day, with its project's emoji; a chip per project narrows it. The one picked is open on
  * the right (the most recent by default), kept in the URL as `?open=`. A phone shows one pane at a time.
+ * `compose` (/new, its « + »): a new discussion on the right instead (Figma « nouvelle discussion »).
  */
-export function Discussions() {
+export function Discussions({ compose = false }: { compose?: boolean }) {
   const t = useT(messages);
   const c = useT(common);
   useOrgTitle(t.title);
   const { places, me, isPending, isError, error, refetch } = usePlaces();
   const [filter, setFilter] = useState(ALL);
   const [open, setOpen] = useOpenParam();
+  const navigate = useNavigate();
+  // Out of a new discussion, a row opens on the Discussions page itself.
+  const pick = (id: string | undefined) =>
+    compose ? void navigate({ to: "/discussions", search: (id ? { open: id } : {}) as never }) : setOpen(id);
 
   const all = [...places.values()].filter((p) => !p.conversation.archived && !p.project?.archived);
   const projects = all.filter((p) => isProject(p.conversation)).map((p) => p.conversation);
@@ -66,7 +72,7 @@ export function Discussions() {
   const shown = all
     .filter((p) => !project || p.project?.id === project.id)
     .sort((a, b) => new Date(b.conversation.lastAt).getTime() - new Date(a.conversation.lastAt).getTime());
-  const selected = shown.find((p) => p.conversation.id === open) ?? shown[0];
+  const selected = compose ? undefined : (shown.find((p) => p.conversation.id === open) ?? shown[0]);
   const groups = groupByDate(shown, (p) => new Date(p.conversation.lastAt));
 
   const list = (
@@ -127,7 +133,7 @@ export function Discussions() {
           groups.map((g) => (
             <PaneGroup key={g.bucket} label={g.label}>
               {g.rows.map((p) => (
-                <DiscussionRow key={p.conversation.id} place={p} me={me} active={selected?.conversation.id === p.conversation.id} onPick={() => setOpen(p.conversation.id)} />
+                <DiscussionRow key={p.conversation.id} place={p} me={me} active={selected?.conversation.id === p.conversation.id} onPick={() => pick(p.conversation.id)} />
               ))}
             </PaneGroup>
           ))
@@ -137,8 +143,10 @@ export function Discussions() {
   );
 
   return (
-    <TwoPane list={list} className="bg-background" detailOpen={!!open} onBack={() => setOpen(undefined)}>
-      {selected ? (
+    <TwoPane list={list} className="bg-background" detailOpen={compose || !!open} onBack={() => pick(undefined)}>
+      {compose ? (
+        <NewDiscussion projectId={project?.id} />
+      ) : selected ? (
         <ConversationView key={selected.conversation.id} conversationId={selected.conversation.id} />
       ) : (
         !isPending && (

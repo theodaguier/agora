@@ -8,7 +8,7 @@ import { PaneBody, PaneHeader, paneRow, RowText, TwoPane } from "@/components/Tw
 import { SettingsCard, SettingsField, SettingsPage, SettingsSection, useSettingsSelection } from "@/components/settings/parts";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { api, type AdminAgent } from "@/lib/api";
-import { adminAgentsQuery, agentsQuery } from "@/lib/queries";
+import { adminAgentsQuery, adminUsersQuery, agentsQuery } from "@/lib/queries";
 import { AgentDetail } from "./AgentDetail";
 import { ColorRow, ShapeRow } from "./AvatarPicker";
 import { leastUsedAgentColor } from "@agora/core";
@@ -155,6 +155,8 @@ function CreateAgent({ onClose, onCreated }: { onClose: () => void; onCreated: (
       else onClose();
       qc.invalidateQueries({ queryKey: adminAgentsQuery.queryKey });
       qc.invalidateQueries({ queryKey: agentsQuery.queryKey });
+      // Its creator now has access to it (the Members page lists who has).
+      qc.invalidateQueries({ queryKey: adminUsersQuery.queryKey });
     },
     meta: { loading: t.creating, error: false },
   });
