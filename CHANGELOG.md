@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.107.3 — 2026-12-03
+
+### Fixes
+- **code**: no usage warning over a session, a clear notice once it is paused (#243)
+
 ## v0.107.2 — 2026-12-03
 
 ### Fixes
