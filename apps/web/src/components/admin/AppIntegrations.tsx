@@ -20,7 +20,8 @@ import { brandsQuery } from "@/lib/queries";
 import { ErrorText, LoadError, Loading } from "./ui";
 
 type Id = AppIntegration["id"];
-type FieldSpec = { name: string; secret?: boolean };
+/** `optional`: may stay empty (Resend's receiving, for instance). */
+type FieldSpec = { name: string; secret?: boolean; optional?: boolean };
 
 /** Each integration: its brand (for the logo), its fields, where to get them. */
 const SPECS: Record<Id, { name: string; domain: string; type: IntegrationType; docs: string; fields: FieldSpec[] }> = {
@@ -32,6 +33,8 @@ const SPECS: Record<Id, { name: string; domain: string; type: IntegrationType; d
     fields: [
       { name: "apiKey", secret: true },
       { name: "from" },
+      { name: "inboundDomain", optional: true },
+      { name: "webhookSecret", secret: true, optional: true },
     ],
   },
   logodev: {
@@ -63,7 +66,7 @@ const messages = defineMessages({
     intro: "Services Agora itself runs on. Your agents' connectors are set in each agent.",
     services: "Services",
     purpose: {
-      resend: "Sends invitation and password reset emails.",
+      resend: "Sends invitation and password reset emails, receives the mail forwarded to the agents.",
       logodev: "Shows brand logos in conversations and connectors.",
       googlemaps: "Draws the maps of the places agents show.",
       github: "The repositories of projects and code sessions: clones, branches, pull requests.",
@@ -71,17 +74,21 @@ const messages = defineMessages({
     fields: {
       apiKey: "API key",
       from: "Sender",
+      inboundDomain: "Agents' mail domain",
+      webhookSecret: "Webhook signing secret",
       publishableKey: "Publishable key",
       mapsKey: "API key",
       token: "Access token",
     } as Record<string, string>,
     help: {
-      apiKey: "A “Sending access” key is enough.",
+      apiKey: "A “Sending access” key is enough to send. To receive the agents' mail, a “Full access” key.",
       from: "Its domain must be verified in Resend.",
+      inboundDomain: "Receiving domain set up in Resend, like agents.your-domain.com: each agent gets an address there. Leave empty to receive nothing.",
       publishableKey: "It's made to be read by the browser.",
       mapsKey: "With the Maps Static API enabled. It stays on the server.",
       token: "A fine-grained token with Contents, Pull requests, Issues and Commit statuses, on the repositories Agora may use.",
     } as Record<string, string>,
+    webhookHelp: (url: string) => `From the Resend webhook sending “email.received” to ${url}.`,
     connected: "Connected",
     fromEnv: "From the environment",
     connect: "Connect",
@@ -125,7 +132,7 @@ const messages = defineMessages({
     intro: "Services sur lesquels Agora s'appuie pour fonctionner. Les connecteurs de tes agents se règlent dans chaque agent.",
     services: "Services",
     purpose: {
-      resend: "Envoie les emails d'invitation et de réinitialisation du mot de passe.",
+      resend: "Envoie les emails d'invitation et de réinitialisation du mot de passe, reçoit les mails transférés aux agents.",
       logodev: "Affiche le logo des marques dans les conversations et les connecteurs.",
       googlemaps: "Dessine la carte des lieux que montrent les agents.",
       github: "Les dépôts des projets et des sessions de code : clones, branches, pull requests.",
@@ -133,17 +140,21 @@ const messages = defineMessages({
     fields: {
       apiKey: "Clé API",
       from: "Expéditeur",
+      inboundDomain: "Domaine des mails des agents",
+      webhookSecret: "Secret de signature du webhook",
       publishableKey: "Clé publique",
       mapsKey: "Clé API",
       token: "Jeton d'accès",
     },
     help: {
-      apiKey: "Une clé « Sending access » suffit.",
+      apiKey: "Une clé « Sending access » suffit pour envoyer. Pour recevoir les mails des agents, une clé « Full access ».",
       from: "Son domaine doit être vérifié dans Resend.",
+      inboundDomain: "Domaine de réception configuré dans Resend, du type agents.ton-domaine.com : chaque agent y a une adresse. Laisse vide pour ne rien recevoir.",
       publishableKey: "Elle est faite pour être lue par le navigateur.",
       mapsKey: "Avec l'API Maps Static activée. Elle reste sur le serveur.",
       token: "Un jeton fine-grained avec Contents, Pull requests, Issues et Commit statuses, sur les dépôts qu'Agora peut utiliser.",
     },
+    webhookHelp: (url: string) => `Celui du webhook Resend qui envoie « email.received » à ${url}.`,
     connected: "Connecté",
     fromEnv: "Via l'environnement",
     connect: "Connecter",
@@ -184,7 +195,7 @@ const messages = defineMessages({
   },
 });
 
-const integrationsQuery = { queryKey: ["admin", "integrations"], queryFn: () => api<AppIntegration[]>("/admin/integrations") };
+export const integrationsQuery = { queryKey: ["admin", "integrations"], queryFn: () => api<AppIntegration[]>("/admin/integrations") };
 
 /** Agora's GitHub App: null until it's created from here. */
 type GithubApp = { slug: string; owner: string; url: string; installUrl: string; accounts: string[] } | null;
@@ -347,7 +358,7 @@ function IntegrationForm({ integration, onSaved }: { integration: AppIntegration
     meta: { error: false, success: c.saved },
   });
   // A secret already set can stay empty: the server keeps it.
-  const required = (f: FieldSpec) => !(f.secret && integration.values[f.name]);
+  const required = (f: FieldSpec) => !f.optional && !(f.secret && integration.values[f.name]);
   const valid = spec.fields.every((f) => !required(f) || values[f.name]?.trim());
   const dirty = spec.fields.some((f) => (values[f.name] ?? "") !== (f.secret ? "" : (integration.values[f.name] ?? "")));
   const formId = `integration-${integration.id}`;
@@ -397,7 +408,7 @@ function IntegrationForm({ integration, onSaved }: { integration: AppIntegration
                   ) : (
                     <Input {...props} />
                   )}
-                  <FieldDescription title={preview}>{preview ? t.keep : t.help[f.name]}</FieldDescription>
+                  <FieldDescription title={preview}>{preview ? t.keep : f.name === "webhookSecret" ? t.webhookHelp(`${window.location.origin}/api/mail/inbound`) : t.help[f.name]}</FieldDescription>
                 </Field>
               );
             })}

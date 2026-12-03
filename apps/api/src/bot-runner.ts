@@ -48,6 +48,7 @@ import { mediaPrompt, saveBotFiles } from "./bot-files";
 import type { CodeSessionRef, ViewAction } from "@agora/core";
 import { hasReadableVault, VAULT_PROMPT } from "./vaults";
 import { IMESSAGE_SIGN_IN_PROMPT, isImessageChat } from "./imessage";
+import { assignMailbox, decideMail, forwardedMailNote, mailPrompt, pendingMailPrompt } from "./mail-inbound";
 
 const { agent, attachment, conversation, conversationAgent, conversationMember, message, pendingTurn, user } = schema;
 
@@ -471,7 +472,7 @@ async function loadAttachments(ids: string[], conversationId: string) {
     .where(and(eq(attachment.conversationId, conversationId), inArray(attachment.id, ids)));
 }
 
-type TriggerData = ({ attachments?: { id: string }[]; invocations?: Invocation[]; mentions?: string[]; viewAction?: ViewAction } & NonNullable<Quoting>) | null;
+type TriggerData = ({ attachments?: { id: string }[]; invocations?: Invocation[]; mentions?: string[]; viewAction?: ViewAction; via?: string; email?: { from?: string } } & NonNullable<Quoting>) | null;
 
 async function localeOf(userId: string | null) {
   if (!userId) return null;
@@ -610,6 +611,8 @@ async function runTurn(turn: Turn) {
     });
   } else {
     text = withViewAction(await withInvocations(bot.hermesProfile, withQuote(trigger.text, data), data?.invocations ?? []), data?.viewAction);
+    // Forwarded to the bot's address: the person sent a mail, not a chat message (mail-inbound.ts).
+    if (data?.via === "email") text = `${forwardedMailNote(data.email?.from)}\n\n${text}`;
     text = (await outOfSessionContext(conversationId, trigger.createdAt)) + text;
     if (bot.onboarding) {
       const [{ n }] = await db
@@ -704,6 +707,12 @@ async function runTurn(turn: Turn) {
     if (vault) system = [system, VAULT_PROMPT].join("\n\n");
     // Their own iMessage chat: they can ask for a link that signs them in (on a computer, Safari).
     if (turn.requestedBy && (await isImessageChat(conversationId, turn.requestedBy).catch(() => false))) system = [system, IMESSAGE_SIGN_IN_PROMPT].join("\n\n");
+    // Its own mail address: it gives it when asked, and knows what arrives through it.
+    const mail = await mailPrompt(bot.mailbox).catch(() => "");
+    if (mail) system = [system, mail].join("\n\n");
+    // Mail that waits: the person can accept or refuse it by telling the bot.
+    const waiting = !group && turn.requestedBy && mail ? await pendingMailPrompt(agentId).catch(() => "") : "";
+    if (waiting) system = [system, waiting].join("\n\n");
   }
   // The bot's jobs before the turn: one it creates is linked to this conversation and person, and shows as a card under its reply.
   const routinesBefore = group ? null : await jobIds(bot.hermesProfile).catch(() => null);
@@ -892,6 +901,11 @@ async function runTurn(turn: Turn) {
     .update(conversationAgent)
     .set({ seenUntil: sql`(select ${message.createdAt} from ${message} where ${message.id} = ${trigger.id})`, ...(carryOver && { carryOver: null }) })
     .where(and(eq(conversationAgent.conversationId, conversationId), eq(conversationAgent.agentId, agentId)));
+
+  // What the person told the bot to do with mail that waits: after its reply, so the mail comes under it.
+  if (parsed.mailDecisions && turn.requestedBy && !group && !turn.controller.signal.aborted) {
+    for (const d of parsed.mailDecisions) await decideMail(d.id, turn.requestedBy, d.decision, d.always).catch((err) => console.error("bot-runner: mail decision", err));
+  }
 
   if (!saved || turn.controller.signal.aborted || turn.chain.stopped) {
     if (!group) await finishOnboarding(bot, parsed, conversationId);
@@ -1113,6 +1127,8 @@ async function finishOnboarding(bot: typeof agent.$inferSelect, parsed: ReturnTy
   try {
     await writeSoul(bot.hermesProfile, parsed.profile);
     await db.update(agent).set({ onboarding: false }).where(eq(agent.id, bot.id));
+    // Named at last: its mail address follows from that name.
+    await assignMailbox(bot.id, parsed.profile.name || bot.name).catch((err) => console.error("onboarding: mail address", err));
     // New Hermes session: the old one caches the "Nouveau Bot" identity.
     // Event seen by every member of the bot's conversations: organization language.
     await bumpAgentRevision(bot.id, { type: "agent.ready", name: parsed.profile.name });

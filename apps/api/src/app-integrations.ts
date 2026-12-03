@@ -24,6 +24,7 @@ const messages = defineMessages({
     githubInvalid: "GitHub refused this token.",
     unreachable: (service: string) => `${service} is unreachable, try again.`,
     badFrom: "Expected an address like Agora <no-reply@your-domain.com>.",
+    badDomain: "Expected a domain like agents.your-domain.com.",
   },
   fr: {
     unknown: "Intégration inconnue.",
@@ -34,6 +35,7 @@ const messages = defineMessages({
     githubInvalid: "GitHub a refusé ce jeton.",
     unreachable: (service: string) => `${service} est injoignable, réessaie.`,
     badFrom: "Adresse attendue du type Agora <no-reply@ton-domaine.com>.",
+    badDomain: "Domaine attendu du type agents.ton-domaine.com.",
   },
 });
 
@@ -42,6 +44,7 @@ type Def = { id: string; fields: FieldDef[]; fromEnv: () => Record<string, strin
 
 export class IntegrationError extends Error {}
 
+const DOMAIN = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/;
 const FROM = /^(?:[^<>]*<[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+>|[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+)$/;
 
 const DEFS = [
@@ -50,10 +53,18 @@ const DEFS = [
     fields: [
       { name: "apiKey", secret: true, required: true },
       { name: "from", secret: false, required: true },
+      // Receiving (mail-inbound.ts): the agents' addresses end with this domain, and Resend's webhook is signed with the secret.
+      { name: "inboundDomain", secret: false, required: false },
+      { name: "webhookSecret", secret: true, required: false },
     ],
     fromEnv: () => (env.RESEND_API_KEY ? { apiKey: env.RESEND_API_KEY, from: env.MAIL_FROM } : null),
     check: async (v) => {
       if (!FROM.test(v.from!)) throw new IntegrationError(tr(messages).badFrom);
+      if (v.inboundDomain) {
+        v.inboundDomain = v.inboundDomain.toLowerCase().replace(/^@/, "");
+        if (!DOMAIN.test(v.inboundDomain)) throw new IntegrationError(tr(messages).badDomain);
+        if (!v.webhookSecret) throw new IntegrationError(tr(messages).missing("webhookSecret"));
+      }
       const res = await fetch("https://api.resend.com/domains", {
         headers: { Authorization: `Bearer ${v.apiKey}` },
         signal: AbortSignal.timeout(8000),

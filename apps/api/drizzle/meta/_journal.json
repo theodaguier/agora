@@ -435,6 +435,20 @@
       "when": 1796289821380,
       "tag": "0061_technical_secret_sharing",
       "breakpoints": true
+    },
+    {
+      "idx": 62,
+      "version": "7",
+      "when": 1796306367745,
+      "tag": "0062_agent_mailbox",
+      "breakpoints": true
+    },
+    {
+      "idx": 63,
+      "version": "7",
+      "when": 1796307570626,
+      "tag": "0063_agent_mail",
+      "breakpoints": true
     }
   ]
 }
