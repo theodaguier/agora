@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.104.2 — 2026-12-03
+
+### Fixes
+- **agents**: new agents visible to their creator; new discussion in v3 (#234)
+
 ## v0.104.1 — 2026-12-03
 
 ### Fixes
