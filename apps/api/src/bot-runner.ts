@@ -89,7 +89,7 @@ type Turn = TurnRequest & {
   text: string;
   tools: { name: string; status: string }[];
   profile?: string;
-  /** Hermes session of the turn: its plugins (agora_code) name it to act on the turn's behalf. */
+  /** Session key of the turn (Hermes, or Claude Code/Codex): its plugins and code-tools.ts name it to act on the turn's behalf. */
   hermesSession?: string;
   /** Claude Code sessions the bot started during the turn, saved with its reply. */
   codeSessions: CodeSessionRef[];
@@ -328,6 +328,8 @@ function openChat(
   turn?: Turn,
 ) {
   if (engine.kind !== "hermes") {
+    // Its session key names the run as a Hermes session does: Agora's tools find the turn by it (code-tools.ts).
+    if (turn) turn.hermesSession = opts.sessionId;
     return (async function* () {
       const common = {
         sessionKey: opts.sessionId,
@@ -697,7 +699,11 @@ async function runTurn(turn: Turn) {
     });
     if (connectors) system = [system, connectors].filter(Boolean).join("\n\n");
     if (engine.kind !== "hermes") {
-      tools = await engineTools(engine.kind, turn.requestedBy ? { conversationId, agentId, requestedBy: turn.requestedBy, webhook: turn.webhook } : null).catch((err) => (console.error("bot-runner: engine tools", err), null));
+      tools = await engineTools(engine.kind, turn.requestedBy ? { conversationId, agentId, requestedBy: turn.requestedBy, webhook: turn.webhook } : null, {
+        session: sessionId,
+        code: await codeToolsUsable(bot.hermesProfile, turn.requestedBy),
+        ssh: !(await deniedToolsets(bot.hermesProfile).catch(() => new Set(["agora_ssh"]))).has("agora_ssh"),
+      }).catch((err) => (console.error("bot-runner: engine tools", err), null));
       if (tools) system = [system, tools.prompt].filter(Boolean).join("\n\n");
       browser = await engineBrowser(bot.hermesProfile, conversationId);
       if (browser.server) system = [system, browserPrompt(engine.kind, conversationId)].filter(Boolean).join("\n\n");
