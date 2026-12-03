@@ -1873,17 +1873,18 @@ function SubagentRow({ step, all, running }: { step: ToolStepT; all: CodeStep[];
   return (
     <Collapsible open={open} onOpenChange={setOpen}>
       <CollapsibleTrigger render={<Item size="xs" className="w-full text-left hover:bg-muted" render={<button type="button" />} />}>
-        <ItemMedia variant="icon">
-          {state === "running" ? (
-            <Spinner />
-          ) : state === "done" ? (
-            <CheckCircleIcon className="text-success" />
-          ) : state === "error" ? (
-            <CloseCircleIcon className="text-destructive" />
-          ) : (
-            <BanIcon className="text-muted-foreground" />
-          )}
-        </ItemMedia>
+        {/* Running: its shimmering description says so, no loader beside it. */}
+        {state !== "running" && (
+          <ItemMedia variant="icon">
+            {state === "done" ? (
+              <CheckCircleIcon className="text-success" />
+            ) : state === "error" ? (
+              <CloseCircleIcon className="text-destructive" />
+            ) : (
+              <BanIcon className="text-muted-foreground" />
+            )}
+          </ItemMedia>
+        )}
         <ItemContent className="min-w-0">
           <ItemTitle className="w-full truncate">{step.title}</ItemTitle>
           <ItemDescription className={cn("line-clamp-1", state === "running" && "typing-shimmer")}>{description}</ItemDescription>

@@ -297,10 +297,9 @@ export function TaskList({
   );
 }
 
-/** A task's state as a mark: an empty ring, a turning one in progress, a check once done. */
+/** A task's state as a mark: the app's task mark (empty ring, half filled in progress, a check once done). */
 function TaskStatusMark({ status, className }: { status: TaskStatus; className?: string }) {
-  const Mark = status === "done" ? CheckCircleIcon : status === "in_progress" ? LoaderIcon : CircleIcon;
-  return <Mark className={cn("size-4 shrink-0", status === "in_progress" ? "animate-spin text-brand" : status === "done" ? "text-success" : "text-muted-foreground", className)} />;
+  return <TaskStatusIcon status={status} className={cn("size-4", className)} />;
 }
 
 /** A group: a card with its title and count, then its rows. */
@@ -360,7 +359,6 @@ export function TaskRow({ task, owner, table }: { task: Task; owner: string | nu
 
   const overdue = !done && isOverdue(task.dueOn);
   const workingNow = task.assignees.filter((a) => a.current && a.id !== owner);
-  const StatusIcon = done ? CheckCircleIcon : task.status === "in_progress" ? LoaderIcon : CircleIcon;
 
   return (
     <Item size="sm" role="listitem" className={cn("flex-nowrap", table && "rounded-lg hover:bg-muted/50", table && done && "opacity-60")}>
@@ -373,7 +371,7 @@ export function TaskRow({ task, owner, table }: { task: Task; owner: string | nu
           aria-label={done ? t.reopen : t.complete}
           aria-pressed={done}
         >
-          <StatusIcon className={cn(task.status === "in_progress" ? "animate-spin text-brand" : "text-muted-foreground")} />
+          {done ? <CheckCircleIcon className="text-muted-foreground" /> : task.status === "in_progress" ? <TaskStatusIcon status="in_progress" className="size-4" /> : <CircleIcon className="text-muted-foreground" />}
         </Button>
       </ItemMedia>
       <ItemContent className="min-w-0">

@@ -956,9 +956,8 @@ function SubagentRow({ step, all, running }: { step: ToolStepT; all: CodeStep[];
   return (
     <Accordion.Item value={step.id}>
       <Accordion.Trigger className="gap-3">
-        {state === "running" ? (
-          <Spinner size="sm" />
-        ) : state === "done" ? (
+        {/* Running: its shimmering description says so, no loader beside it. */}
+        {state === "running" ? null : state === "done" ? (
           <CheckCircleIcon size={16} className="text-success" />
         ) : state === "error" ? (
           <CloseCircleIcon size={16} className="text-danger" />

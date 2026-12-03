@@ -33,7 +33,7 @@ export function TaskStatusIcon({ status, className }: { status: TaskStatus; clas
   );
 }
 
-/** A code session: running (a turning arc), waiting for you, at rest (dashed), done, stopped (a square), failed (a cross). */
+/** A code session: running (a ring, half filled), waiting for you, at rest (dashed), done, stopped (a square), failed (a cross). */
 export function SessionStatusIcon({ status, className }: { status: CodeSessionStatus; className?: string }) {
   const ring = (props: React.SVGProps<SVGCircleElement>) => <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" strokeWidth="2" {...props} />;
   switch (status) {
@@ -62,9 +62,9 @@ export function SessionStatusIcon({ status, className }: { status: CodeSessionSt
       );
     case "running":
       return (
-        <svg viewBox="0 0 24 24" aria-hidden className={cn(box, "animate-spin text-state-running", className)} style={{ color: "var(--state-running)" }} data-tone="">
-          {ring({ strokeOpacity: 0.3 })}
-          <path d="M12 3a9 9 0 0 1 9 9" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+        <svg viewBox="0 0 24 24" aria-hidden className={cn(box, "text-state-running", className)} style={{ color: "var(--state-running)" }} data-tone="">
+          {ring({})}
+          <path d="M12 7a5 5 0 0 1 0 10z" fill="currentColor" />
         </svg>
       );
     default:

@@ -22,7 +22,6 @@ import {
   FileCodeIcon,
   FileImageIcon,
   GlobeIcon,
-  LoaderIcon,
   PaletteIcon,
   PlugIcon,
   PullRequestIcon,
@@ -282,8 +281,8 @@ function currentTool(steps: CodeStep[]): ToolStep | undefined {
 /* ---------- a phase's line ---------- */
 
 /**
- * Figma « Phase en cours »: the action it does now, in words, shimmering after a turning loader in the
- * running colour, then how many actions the phase made so far. `spread`: the count at the far right (a card).
+ * Figma « Phase en cours »: the action it does now, in words, shimmering (the shimmer says it is under
+ * way: no loader beside it), then how many actions the phase made so far. `spread`: the count at the far right (a card).
  */
 export function LiveAction({ session, steps, count, spread }: { session: CodeSession; steps: CodeStep[]; count: number; spread?: boolean }) {
   const t = useT(messages);
@@ -291,7 +290,6 @@ export function LiveAction({ session, steps, count, spread }: { session: CodeSes
   const text = liveText(currentTool(steps), t, tc, session.activity);
   return (
     <div className="flex min-w-0 items-center gap-2 text-sm">
-      <LoaderIcon className={cn("size-4 shrink-0 animate-spin", STATE_TONE.running)} />
       <Shimmer as="span" className="min-w-0 truncate">
         {text}
       </Shimmer>
