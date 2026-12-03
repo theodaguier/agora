@@ -150,6 +150,9 @@ export type InboxItem = {
 
 export type Inbox = { items: InboxItem[]; unread: number };
 
+/** A mail held for an agent until someone who can use it decides (the Accueil); its card is in `conversationId`. */
+export type PendingMail = { id: string; agentId: string; agentName: string; sender: string; senderName: string | null; subject: string; createdAt: string; conversationId: string | null };
+
 export type ConversationSummary = {
   id: string;
   kind: ConversationKind;

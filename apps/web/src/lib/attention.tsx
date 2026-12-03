@@ -40,8 +40,9 @@ export function notifyCodeSession(session: CodeSession, before: CodeSessionState
   const said = state === "waiting" ? (session.question?.text ?? session.approval?.title) : (session.result?.split("\n", 1)[0] ?? undefined);
   const head = t.notify.state[state as "waiting" | "finished" | "merged" | "failed"];
   const description = said ? t.notify.said(head, said) : head;
-  // Away from the window (the desktop app behind another one), the system says it.
-  notifySystem(session.title, description, `code:${session.id}`);
+  // Away from the window (the desktop app behind another one), the system says only what waits for you
+  // (Figma « Accueil », 5): what ended goes quietly to the Accueil.
+  if (state === "waiting" || state === "failed") notifySystem(session.title, description, `code:${session.id}`);
   if (sessionOnScreen(session)) return;
   toast(session.title, {
     id: `code:${session.id}`,
@@ -56,7 +57,8 @@ export function notifyCodeSession(session: CodeSession, before: CodeSessionState
 const unseen = new Map<string, number>();
 
 /**
- * A bot's message for you, in a conversation you are not looking at: one toast per conversation, which
+ * A bot's message for you, in a conversation you are not looking at (no system notification: an answer
+ * informs, it doesn't wait for you; what asks for you reaches the Accueil and the app's icon): one toast per conversation, which
  * the next messages update in place (so a reply in three messages, or a return to the tab, is one toast).
  * `where` names a group conversation; null for a direct one, the bot's name saying it already.
  */
@@ -66,8 +68,6 @@ export function notifyBotMessage(conversationId: string, message: Message, where
   const t = tr(codeSessions).notify;
   const flat = message.text.replace(/\s+/g, " ").trim();
   const text = where ? t.said(author.name, flat) : flat;
-  // Away from the window, even on this conversation: the system says it.
-  notifySystem(where ?? author.name, text, `chat:${conversationId}`);
   if (conversationOnScreen(conversationId)) return;
   const count = (unseen.get(conversationId) ?? 0) + 1;
   unseen.set(conversationId, count);

@@ -3,7 +3,7 @@ import { createContext, useContext, useSyncExternalStore, type DragEvent } from 
 /**
  * Desktop workspace: side-by-side panes (split view), each with its own tabs. A tab is the path of
  * what it shows (`/c/<id>`, `/c/<id>/screen`, `/c/<id>/code/<session>`, `/c/<id>/preview/<key>`,
- * `/new`, `/tasks`, `/inbox`, `/artifacts`, `/artifacts/<id>`, `/p/<project>`), and a path is open in one tab at most. The URL is the focused pane's
+ * `/new`, `/tasks`, `/home` (`/inbox` before it), `/artifacts`, `/artifacts/<id>`, `/p/<project>`), and a path is open in one tab at most. The URL is the focused pane's
  * active tab: following a link replaces that tab, unless it is already open somewhere (then it
  * comes to the front). Kept in this browser, per account.
  */
@@ -23,12 +23,14 @@ export type TabTarget =
   | { kind: "preview"; conversationId: string; previewKey: string }
   | { kind: "artifact"; artifactId: string }
   | { kind: "project"; projectId: string }
-  | { kind: "new" | "tasks" | "inbox" | "sessions" | "artifacts" | "discussions" | "agents" };
+  | { kind: "new" | "tasks" | "home" | "sessions" | "artifacts" | "discussions" | "agents" };
 
 /** What a path shows in a tab; null for a path that is not one (home, settings routes…). */
 export function parseTab(path: string): TabTarget | null {
-  if (["/new", "/tasks", "/inbox", "/sessions", "/artifacts", "/discussions", "/agents"].includes(path))
-    return { kind: path.slice(1) as "new" | "tasks" | "inbox" | "sessions" | "artifacts" | "discussions" | "agents" };
+  // The Accueil replaced the inbox: its old links open it.
+  if (path === "/inbox") return { kind: "home" };
+  if (["/new", "/tasks", "/home", "/sessions", "/artifacts", "/discussions", "/agents"].includes(path))
+    return { kind: path.slice(1) as "new" | "tasks" | "home" | "sessions" | "artifacts" | "discussions" | "agents" };
   const project = /^\/p\/([^/]+)$/.exec(path);
   if (project) return { kind: "project", projectId: decodeURIComponent(project[1]!) };
   const artifact = /^\/artifacts\/([^/]+)$/.exec(path);

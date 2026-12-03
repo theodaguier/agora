@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 import { defineMessages, tr } from "../i18n";
-import { agentMailState, decideMail, inboundMailConfig, mailRequestDto, receiveMailEvent, removeMailSender, signatureMatches } from "../mail-inbound";
+import { agentMailState, decideMail, inboundMailConfig, mailRequestDto, pendingMails, receiveMailEvent, removeMailSender, signatureMatches } from "../mail-inbound";
 import { requireAdmin, requireUser, type AppEnv } from "../middleware";
 
 const messages = defineMessages({
@@ -36,6 +36,8 @@ export const mailInbound = new Hono().post(
 /** A card for a mail that waits (mail-inbound.ts): what it shows, and its decision. */
 export const mailRequests = new Hono<AppEnv>()
   .use(requireUser)
+  /** The ones that wait for a decision (the Accueil). */
+  .get("/", async (c) => c.json(await pendingMails(c.get("user").id)))
   .get("/:id", async (c) => {
     const dto = await mailRequestDto(c.req.param("id"), c.get("user").id);
     return dto ? c.json(dto) : c.json({ error: "not_found" }, 404);

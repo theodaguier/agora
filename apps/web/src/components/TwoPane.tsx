@@ -11,6 +11,8 @@ const messages = defineMessages({ en: { back: "Back", home: "Menu" }, fr: { back
 /** True inside a two-pane page's item: what it shows doesn't need its own way back (the pane has one). */
 const InPane = createContext(false);
 export const useInPane = () => useContext(InPane);
+/** An item shown in a pane of a page that isn't a TwoPane (the Accueil's side panel). */
+export const PaneScope = ({ children }: { children: ReactNode }) => <InPane.Provider value>{children}</InPane.Provider>;
 
 /**
  * Figma « Agora v3 · pages »: every page of the workspace is the same two panes — a 380 px list on

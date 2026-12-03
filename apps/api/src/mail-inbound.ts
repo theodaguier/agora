@@ -10,20 +10,20 @@
  * conversation with the agent, its attachments attached, and starts a turn as them, like iMessage does.
  */
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { and, asc, desc, eq, isNull, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import { z } from "zod";
 import { integrationConfig } from "./app-integrations";
 import { MAX_FILE, storeAttachment } from "./attachments";
 import { enqueueTurn } from "./bot-runner";
 import { accessibleAgentIds, openDirectWithAgent } from "./conversations";
 import { db, schema } from "./db";
-import { newChain } from "./group";
+import { directKey, newChain } from "./group";
 import { actualType } from "./imessage-text";
 import { defineMessages, tr } from "./i18n";
 import { agentAuthor, postMessage, userAuthor } from "./messages";
 import { userLocale } from "./org";
 
-const { agent, agentAccess, agentMail, agentMailSender, user } = schema;
+const { agent, agentAccess, agentMail, agentMailSender, conversation, user } = schema;
 
 const messages = defineMessages({
   en: { held: (address: string) => `A mail reached ${address} from a sender I don't know: I won't read it without your go-ahead.` },
@@ -362,6 +362,38 @@ export async function decideMail(id: string, userId: string, decision: "accept" 
     if (always) await db.insert(agentMailSender).values({ agentId: row.agentId, address: row.sender, addedBy: userId }).onConflictDoNothing();
   }
   return mailRequestDto(row.id, userId);
+}
+
+/**
+ * Accueil: the mails that wait for a decision, from the agents this person can use, the oldest first,
+ * with the direct conversation where their card is.
+ */
+export async function pendingMails(userId: string) {
+  const agents = [...(await accessibleAgentIds(userId))];
+  if (!agents.length) return [];
+  const rows = await db
+    .select({ mail: agentMail, agentName: agent.name })
+    .from(agentMail)
+    .innerJoin(agent, eq(agent.id, agentMail.agentId))
+    .where(and(eq(agentMail.status, "pending"), inArray(agentMail.agentId, agents)))
+    .orderBy(asc(agentMail.createdAt))
+    .limit(50);
+  // The card was posted in the direct conversation with the agent (hold): found by its key, nothing created.
+  const keys = new Map(rows.map((r) => [directKey({ kind: "user", id: userId }, { kind: "agent", id: r.mail.agentId }), r.mail.agentId]));
+  const directs = keys.size
+    ? await db.select({ id: conversation.id, key: conversation.directKey }).from(conversation).where(inArray(conversation.directKey, [...keys.keys()]))
+    : [];
+  const byAgent = new Map(directs.map((d) => [keys.get(d.key!)!, d.id]));
+  return rows.map(({ mail: m, agentName }) => ({
+    id: m.id,
+    agentId: m.agentId,
+    agentName,
+    sender: m.sender,
+    senderName: m.senderName,
+    subject: m.subject,
+    createdAt: m.createdAt.toISOString(),
+    conversationId: byAgent.get(m.agentId) ?? null,
+  }));
 }
 
 /** What a card shows; null when this person can't see it. */
