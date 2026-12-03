@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.103.0 — 2026-12-03
+
+### Features
+- **vault**: technical secrets for everyone, shared with chosen colleagues (#230)
+
 ## v0.102.1 — 2026-12-03
 
 ### Fixes
