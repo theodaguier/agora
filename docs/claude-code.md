@@ -58,7 +58,7 @@ Variables in `apps/api/.env` (see `.env.example`):
 | `CLAUDE_CODE_OWNER_EMAIL` | Agora account of the subscription holder. Empty = engine disabled. | empty |
 | `CLAUDE_CODE_BIN` | Claude Code binary. | `claude` |
 | `CLAUDE_CODE_CWD` | Sessions workspace. | `~/.agora/claude-code` |
-| `CLAUDE_CODE_ALLOWED_TOOLS` | Tools allowed without confirmation; `-p` mode refuses the others. Attachments are readable via `--add-dir`. | `WebSearch WebFetch` |
+| `CLAUDE_CODE_ALLOWED_TOOLS` | Tools pre-approved. The engine runs in `bypassPermissions` (files, commands, network, nothing asked: in `-p` a confirmation can't be answered), so this list only matters if that mode changes. Attachments and the conversation's outbox are added via `--add-dir`. | `WebSearch WebFetch` |
 
 `bun --watch` does not reload `.env`: after a change, restart `pnpm dev`. The front end caches the model list for 5 minutes.
 

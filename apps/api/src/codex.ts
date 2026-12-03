@@ -17,7 +17,7 @@ import type { EngineUsage } from "./usage";
  * login or one of the accounts added in Settings › Models (codex-accounts.ts).
  *
  * Like Claude Code, it is only offered to its owner, and only turns they start use it. The bot answers
- * in a read-only sandbox without a shell: web search only, none of the owner's own Codex config.
+ * without sandbox nor approvals, as the code sessions do: shell, files, web; none of the owner's own Codex config.
  */
 export const CODEX_PROVIDER = "codex";
 export const CODEX_LABEL = "Codex (abonnement personnel)";
@@ -118,11 +118,11 @@ async function saveThread(sessionKey: string, threadId: string | null) {
 }
 
 /**
- * Codex tools the bot doesn't get: running commands (its sandbox could still read the machine's
- * files), sub-agents, apps, the browser. `-c features.*` rather than `--disable`: an unknown name is
- * ignored instead of failing, whatever the Codex version.
+ * Codex tools the bot doesn't get: sub-agents, the owner's apps and plugins, its own browser (the
+ * conversation's is given instead). It keeps its shell. `-c features.*` rather than `--disable`: an
+ * unknown name is ignored instead of failing, whatever the Codex version.
  */
-const DISABLED = ["shell_tool", "unified_exec", "code_mode_host", "multi_agent", "plugins", "apps", "browser_use", "computer_use", "image_generation", "hooks", "goals"];
+const DISABLED = ["code_mode_host", "multi_agent", "plugins", "apps", "browser_use", "computer_use", "image_generation", "hooks", "goals"];
 
 /** Its browser, a local MCP server Codex starts itself (a JSON array of strings is a valid TOML one). */
 const codexBrowserArgs = (browser: EngineBrowser) => {
@@ -222,8 +222,8 @@ async function* runCodex(opts: {
     "--ignore-user-config",
     "--model", opts.model,
     ...codexReasoningArgs(opts.reasoning),
-    "-c", 'sandbox_mode="read-only"',
-    "-c", 'approval_policy="never"',
+    // It acts on its own, as the code sessions do: commands, files, network, nothing asked.
+    "--dangerously-bypass-approvals-and-sandbox",
     "-c", 'web_search="live"',
     ...DISABLED.flatMap((f) => ["-c", `features.${f}=false`]),
     // A JSON string is a valid TOML string.

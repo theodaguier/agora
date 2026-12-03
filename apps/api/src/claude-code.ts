@@ -222,7 +222,7 @@ export async function* claudeCodeChat(opts: {
   /** Its effort (`--effort`) and fast mode, as chosen for the thread. */
   reasoning?: Reasoning;
   system?: string;
-  /** Directories the agent may read in addition to its workspace (attachments). */
+  /** Directories the agent works in besides its workspace (attachments, the conversation's outbox). */
   readDirs?: string[];
   /** The bot's connectors (engine-mcp.ts). */
   mcp?: EngineMcp;
@@ -239,7 +239,7 @@ export async function* claudeCodeChat(opts: {
     // In the config file, never in the arguments: its token would show in the process list.
     ...(opts.tools && { [AGORA_SERVER]: { type: "http", url: opts.tools.url, headers: { Authorization: `Bearer ${opts.tools.token}` } } }),
   });
-  // -p refuses any tool not allowed here: the connectors' tools are.
+  // Pre-approved anyway in bypass mode; kept so a run switched back to a stricter mode still has them.
   const allowed = [...env.CLAUDE_CODE_ALLOWED_TOOLS.split(/[\s,]+/).filter(Boolean), ...mcp.allowed, ...(opts.browser ? [`mcp__${BROWSER_SERVER}`] : []), ...(opts.tools ? [`mcp__${AGORA_SERVER}`] : [])];
   const args = [
     env.CLAUDE_CODE_BIN,
@@ -250,6 +250,9 @@ export async function* claudeCodeChat(opts: {
     "--include-partial-messages",
     "--model", opts.model,
     ...reasoningArgs(opts.reasoning),
+    // It acts on its own, as the code sessions do: in -p nothing can be confirmed, so anything asked is refused.
+    "--allow-dangerously-skip-permissions",
+    "--permission-mode", "bypassPermissions",
     // None of the owner's hooks, CLAUDE.md or personal MCP servers: only what the app provides.
     "--setting-sources", "project",
     "--strict-mcp-config",
