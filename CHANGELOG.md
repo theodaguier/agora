@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.108.0 — 2026-12-03
+
+### Features
+- **web**: an Accueil in widgets replaces the inbox (#244)
+
 ## v0.107.3 — 2026-12-03
 
 ### Fixes
