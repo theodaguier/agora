@@ -39,3 +39,8 @@ lto = true
 opt-level = 3
 panic = "abort"
 strip = true
+
+# Proc macros and build scripts unstripped: on recent macOS toolchains a stripped proc-macro dylib
+# has a misaligned LINKEDIT string pool, dyld refuses it and rustc reports « can't find crate ».
+[profile.release.build-override]
+strip = false
