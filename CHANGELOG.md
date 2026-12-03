@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.107.1 — 2026-12-03
+
+### Fixes
+- **engines**: Claude Code and Codex act on their own in conversations (#241)
+
 ## v0.107.0 — 2026-12-03
 
 ### Features
