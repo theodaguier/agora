@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.102.1 — 2026-12-03
+
+### Fixes
+- **blocks**: a card's title stays on one line, its description takes only what's left (#229)
+
 ## v0.102.0 — 2026-12-02
 
 ### Features
