@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.106.0 — 2026-12-03
+
+### Features
+- **engines**: code sessions and SSH on Claude Code and Codex (#237)
+
 ## v0.105.0 — 2026-12-03
 
 ### Features
