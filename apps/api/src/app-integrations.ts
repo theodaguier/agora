@@ -25,6 +25,7 @@ const messages = defineMessages({
     unreachable: (service: string) => `${service} is unreachable, try again.`,
     badFrom: "Expected an address like Agora <no-reply@your-domain.com>.",
     badDomain: "Expected a domain like agents.your-domain.com.",
+    inboundKeyInvalid: "Resend refused this receiving key: it must be a « Full access » key of the account the domain is in.",
   },
   fr: {
     unknown: "Intégration inconnue.",
@@ -36,6 +37,7 @@ const messages = defineMessages({
     unreachable: (service: string) => `${service} est injoignable, réessaie.`,
     badFrom: "Adresse attendue du type Agora <no-reply@ton-domaine.com>.",
     badDomain: "Domaine attendu du type agents.ton-domaine.com.",
+    inboundKeyInvalid: "Resend a refusé cette clé de réception : il faut une clé « Full access » du compte où se trouve le domaine.",
   },
 });
 
@@ -56,6 +58,8 @@ const DEFS = [
       // Receiving (mail-inbound.ts): the agents' addresses end with this domain, and Resend's webhook is signed with the secret.
       { name: "inboundDomain", secret: false, required: false },
       { name: "webhookSecret", secret: true, required: false },
+      // The receiving domain may live in another Resend account than the sending one: its key reads the mail received.
+      { name: "inboundApiKey", secret: true, required: false },
     ],
     fromEnv: () => (env.RESEND_API_KEY ? { apiKey: env.RESEND_API_KEY, from: env.MAIL_FROM } : null),
     check: async (v) => {
@@ -64,6 +68,14 @@ const DEFS = [
         v.inboundDomain = v.inboundDomain.toLowerCase().replace(/^@/, "");
         if (!DOMAIN.test(v.inboundDomain)) throw new IntegrationError(tr(messages).badDomain);
         if (!v.webhookSecret) throw new IntegrationError(tr(messages).missing("webhookSecret"));
+      }
+      if (v.inboundApiKey) {
+        const res = await fetch("https://api.resend.com/emails/receiving?limit=1", {
+          headers: { Authorization: `Bearer ${v.inboundApiKey}` },
+          signal: AbortSignal.timeout(8000),
+        }).catch(() => null);
+        if (!res) throw new IntegrationError(tr(messages).unreachable("Resend"));
+        if (!res.ok) throw new IntegrationError(tr(messages).inboundKeyInvalid);
       }
       const res = await fetch("https://api.resend.com/domains", {
         headers: { Authorization: `Bearer ${v.apiKey}` },

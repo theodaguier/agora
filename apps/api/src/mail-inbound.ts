@@ -40,11 +40,12 @@ const MAX_TEXT = 20_000;
 /** Attachments larger than this aren't kept: they're downloaded whole, in memory. */
 const MAX_INBOUND_FILE = Math.min(MAX_FILE, 40 * 1024 * 1024);
 
-/** Receiving in use: Resend's key, the agents' domain and the webhook's secret; null = off. */
+/** Receiving in use: the key that reads received mail, the agents' domain and the webhook's secret; null = off. */
 export async function inboundMailConfig() {
   const cfg = await integrationConfig("resend");
   if (!cfg?.apiKey || !cfg.inboundDomain || !cfg.webhookSecret) return null;
-  return { apiKey: cfg.apiKey, domain: cfg.inboundDomain.toLowerCase(), secret: cfg.webhookSecret };
+  // The domain's own account when it isn't the sending one.
+  return { apiKey: cfg.inboundApiKey || cfg.apiKey, domain: cfg.inboundDomain.toLowerCase(), secret: cfg.webhookSecret };
 }
 
 /* ---------- Addresses ---------- */
