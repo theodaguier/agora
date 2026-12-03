@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.107.2 — 2026-12-03
+
+### Fixes
+- **desktop**: release build, traffic lights placed by AppKit, header on their line (#242)
+
 ## v0.107.1 — 2026-12-03
 
 ### Fixes
