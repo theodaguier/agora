@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.108.1 — 2026-12-03
+
+### Fixes
+- **home**: faster, no « Terminé », a panel that stays and closes (#245)
+
 ## v0.108.0 — 2026-12-03
 
 ### Features
