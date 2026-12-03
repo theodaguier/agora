@@ -66,7 +66,11 @@ export function MailRequestCard({ id }: { id: string }) {
   const decide = useMutation({
     mutationFn: (decision: "accept" | "refuse") =>
       api<MailRequest>(`/mail-requests/${encodeURIComponent(id)}`, { method: "POST", body: JSON.stringify({ decision, always: decision === "accept" && always }) }),
-    onSuccess: (next) => qc.setQueryData(key, next),
+    onSuccess: (next) => {
+      qc.setQueryData(key, next);
+      // Decided: it leaves the Accueil's « Attend ta décision ».
+      void qc.invalidateQueries({ queryKey: ["mail-requests"] });
+    },
     meta: { error: false },
   });
 

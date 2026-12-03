@@ -4,7 +4,7 @@ import { auth, common, conversations } from "@agora/core/i18n";
 import { useEventText } from "@/i18n/events";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useNavigate, useParams, useRouteContext } from "@tanstack/react-router";
-import { BotIcon, BrainIcon, CalendarClockIcon, ChartIcon, ChatsIcon, PlugIcon, TerminalIcon, ChevronDownIcon, ClockIcon, CloseIcon, SplitIcon, FileCodeIcon, FileTextIcon, KeyboardIcon, InboxIcon, TaskListIcon, LogOutIcon, MoonIcon, PlusIcon, SearchIcon, SettingsIcon, SparklesIcon, UserIcon } from "@/components/icons";
+import { BotIcon, BrainIcon, CalendarClockIcon, ChartIcon, ChatsIcon, PlugIcon, TerminalIcon, ChevronDownIcon, ClockIcon, CloseIcon, SplitIcon, FileCodeIcon, FileTextIcon, KeyboardIcon, HomeIcon, TaskListIcon, LogOutIcon, MoonIcon, PlusIcon, SearchIcon, SettingsIcon, SparklesIcon, UserIcon } from "@/components/icons";
 import { useState, type CSSProperties, type DragEvent, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
 import { OrgLogo } from "@/components/OrgLogo";
 import { BrandLogo } from "@/components/BrandLogo";
@@ -62,7 +62,8 @@ import {
 import { authClient } from "@/lib/auth";
 import { openProfile } from "@/lib/profile";
 import { allCodeSessionsQuery } from "@/lib/code-sessions";
-import { agentsQuery, brandsQuery, conversationsQuery, digestQuery, inboxQuery, tasksQuery } from "@/lib/queries";
+import { useWaitingCount } from "@/lib/home";
+import { agentsQuery, brandsQuery, conversationsQuery, digestQuery, tasksQuery } from "@/lib/queries";
 import { setDigestOpen } from "@/lib/digest";
 import { openSettings } from "@/lib/settings";
 import { availabilityLabel, dndPresets, isAway, scheduleSettingsQuery, setDnd, useAvailability } from "@/lib/availability";
@@ -81,8 +82,7 @@ const messages = defineMessages({
     noMatch: "No conversation matches.",
     listError: "Conversations can't be reached right now.",
     openTasks: (n: number) => `${n} open task${n > 1 ? "s" : ""}`,
-    inbox: "Inbox",
-    inboxShort: "Inbox",
+    home: "Home",
     discussionsNav: "Discussions",
     memoryNav: "Memory",
     runningSessions: (n: number) => `${n} running`,
@@ -94,7 +94,7 @@ const messages = defineMessages({
     search: "Search",
     usageNav: "Usage",
     waitingSessions: (n: number) => `${n} waiting for you`,
-    unreadInbox: (n: number) => `${n} unread`,
+    waitingHome: (n: number) => `${n} waiting for your decision`,
     profile: "My profile",
     settings: "Settings",
     dnd: "Do not disturb",
@@ -126,8 +126,7 @@ const messages = defineMessages({
     noMatch: "Aucune conversation ne correspond.",
     listError: "Les conversations sont injoignables pour le moment.",
     openTasks: (n: number) => `${n} tâche${n > 1 ? "s" : ""} en cours`,
-    inbox: "Boîte de réception",
-    inboxShort: "Boîte",
+    home: "Accueil",
     discussionsNav: "Discussions",
     memoryNav: "Mémoire",
     runningSessions: (n: number) => `${n} en cours`,
@@ -139,7 +138,7 @@ const messages = defineMessages({
     search: "Rechercher",
     usageNav: "Consommation",
     waitingSessions: (n: number) => `${n} t'attend${n > 1 ? "ent" : ""}`,
-    unreadInbox: (n: number) => `${n} non lue${n > 1 ? "s" : ""}`,
+    waitingHome: (n: number) => `${n} attend${n > 1 ? "ent" : ""} ta décision`,
     profile: "Mon profil",
     settings: "Paramètres",
     dnd: "Ne pas déranger",
@@ -302,7 +301,8 @@ function DesktopSidebar() {
   const conversationList = useQuery(conversationsQuery);
   const { data: conversations = [], isPending } = conversationList;
   const { data: digest } = useQuery(digestQuery);
-  const unreadInbox = useQuery(inboxQuery()).data?.unread ?? 0;
+  // What waits for your decision (the Accueil): a session, a mention, a task, a held mail.
+  const waiting = useWaitingCount();
   // The conversations a session is running in, picked out so a session's every step does not redraw the sidebar.
   const { data: runningIn = [] } = useQuery({
     ...allCodeSessionsQuery,
@@ -363,13 +363,13 @@ function DesktopSidebar() {
         <SidebarGroup className="pt-5.5">
           <SidebarMenu className="gap-px">
             <SidebarMenuItem>
-              <SidebarMenuButton isActive={pathname.startsWith("/inbox")} className={navRow} render={<Link to="/inbox" {...tabLink("/inbox", true)} />}>
-                <InboxIcon />
-                <span>{t.inbox}</span>
+              <SidebarMenuButton isActive={pathname.startsWith("/home")} className={navRow} render={<Link to="/home" {...tabLink("/home", true)} />}>
+                <HomeIcon />
+                <span>{t.home}</span>
               </SidebarMenuButton>
-              {unreadInbox > 0 && (
-                <SidebarMenuBadge aria-label={t.unreadInbox(unreadInbox)} className="rounded-full bg-brand px-1.5 font-medium text-white peer-data-active/menu-button:text-white">
-                  {unreadInbox}
+              {waiting > 0 && (
+                <SidebarMenuBadge aria-label={t.waitingHome(waiting)} className="rounded-full bg-brand px-1.5 font-medium text-white peer-data-active/menu-button:text-white">
+                  {waiting}
                 </SidebarMenuBadge>
               )}
             </SidebarMenuItem>

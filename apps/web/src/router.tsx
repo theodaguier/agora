@@ -21,7 +21,7 @@ const ScreenRoute = lazyRouteComponent(() => import("./screens/ConversationTabs"
 const Welcome = lazyRouteComponent(() => import("./screens/Welcome"), "Welcome");
 const Setup = lazyRouteComponent(() => import("./screens/Setup"), "Setup");
 const Tasks = lazyRouteComponent(() => import("./screens/Tasks"), "Tasks");
-const Inbox = lazyRouteComponent(() => import("./screens/Inbox"), "Inbox");
+const Home = lazyRouteComponent(() => import("./screens/Home"), "Home");
 const Discussions = lazyRouteComponent(() => import("./screens/Discussions"), "Discussions");
 const Agents = lazyRouteComponent(() => import("./screens/Agents"), "Agents");
 const TwoFactorRequired = lazyRouteComponent(() => import("./screens/TwoFactorRequired"), "TwoFactorRequired");
@@ -123,7 +123,9 @@ const tasksRoute = createRoute({ getParentRoute: () => appRoute, path: "/tasks",
 const sessionsRoute = createRoute({ getParentRoute: () => appRoute, path: "/sessions", component: Sessions });
 const artifactsRoute = createRoute({ getParentRoute: () => appRoute, path: "/artifacts", component: Artifacts });
 const artifactRoute = createRoute({ getParentRoute: () => appRoute, path: "/artifacts/$artifactId", component: ArtifactRoute });
-const inboxRoute = createRoute({ getParentRoute: () => appRoute, path: "/inbox", component: Inbox });
+const accueilRoute = createRoute({ getParentRoute: () => appRoute, path: "/home", component: Home });
+/** The Accueil replaced the inbox (2026-12): its old links, push notifications included, land there. */
+const inboxRoute = createRoute({ getParentRoute: () => appRoute, path: "/inbox", beforeLoad: () => { throw redirect({ to: "/home" }); } });
 const discussionsRoute = createRoute({ getParentRoute: () => appRoute, path: "/discussions", component: Discussions });
 const agentsRoute = createRoute({ getParentRoute: () => appRoute, path: "/agents", component: Agents });
 /** A project's page (overview, discussions, sessions, data, activity); `?tab=` opens one of them. */
@@ -167,7 +169,7 @@ const memoryRoute = createRoute({
   },
   component: MemoryWindow,
 });
-const routeTree = rootRoute.addChildren([loginRoute, setupRoute, twoFactorRoute, inviteRoute, forgotPasswordRoute, resetPasswordRoute, imessageInviteRoute, appLinkRoute, memoryRoute, appRoute.addChildren([homeRoute, newChatRoute, tasksRoute, sessionsRoute, artifactsRoute, artifactRoute, inboxRoute, discussionsRoute, agentsRoute, projectRoute, conversationRoute, screenRoute, codeSessionRoute, previewRoute, agentRoute])]);
+const routeTree = rootRoute.addChildren([loginRoute, setupRoute, twoFactorRoute, inviteRoute, forgotPasswordRoute, resetPasswordRoute, imessageInviteRoute, appLinkRoute, memoryRoute, appRoute.addChildren([homeRoute, newChatRoute, tasksRoute, sessionsRoute, artifactsRoute, artifactRoute, accueilRoute, inboxRoute, discussionsRoute, agentsRoute, projectRoute, conversationRoute, screenRoute, codeSessionRoute, previewRoute, agentRoute])]);
 
 export const router = createRouter({ routeTree, defaultPendingComponent: RoutePending, defaultErrorComponent: RouteError, defaultNotFoundComponent: RouteNotFound });
 

@@ -14,6 +14,7 @@ import {
   type ConversationSummary,
   type Digest,
   type Inbox,
+  type PendingMail,
   type Message,
   type ModelOptions,
   type Person,
@@ -64,6 +65,13 @@ export const inboxQuery = (unread = false) =>
     queryKey: ["inbox", unread ? "unread" : "all"],
     queryFn: () => api<Inbox>(`/inbox${unread ? "?unread=1" : ""}`),
   });
+
+/** Mails that wait for someone's decision, from the agents they can use (the Accueil). */
+export const pendingMailsQuery = queryOptions({
+  queryKey: ["mail-requests"],
+  queryFn: () => api<PendingMail[]>("/mail-requests"),
+  refetchInterval: 60_000,
+});
 
 export const conversationsQuery = queryOptions({
   queryKey: ["conversations"],

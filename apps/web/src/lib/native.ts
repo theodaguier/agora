@@ -1,6 +1,5 @@
-import { useQuery } from "@tanstack/react-query";
 import { useEffect } from "react";
-import { inboxQuery } from "./queries";
+import { useWaitingCount } from "./home";
 
 /**
  * What the app tells the system around it, through the standard web APIs: the desktop app
@@ -14,13 +13,13 @@ import { inboxQuery } from "./queries";
  */
 export const LIGHTS_WIDTH = document.documentElement.classList.contains("desktop-app") ? 40 : 0;
 
-/** The unread inbox count on the app's icon (the Dock, for the desktop app). */
+/** What waits for your decision (the Accueil's count) on the app's icon (the Dock, for the desktop app). */
 export function useAppBadge() {
-  const unread = useQuery(inboxQuery()).data?.unread ?? 0;
+  const waiting = useWaitingCount();
   useEffect(() => {
     if (!("setAppBadge" in navigator)) return;
-    void (unread ? navigator.setAppBadge(unread) : navigator.clearAppBadge()).catch(() => {});
-  }, [unread]);
+    void (waiting ? navigator.setAppBadge(waiting) : navigator.clearAppBadge()).catch(() => {});
+  }, [waiting]);
 }
 
 /** When each conversation last notified: a reply in several messages is one notification. */

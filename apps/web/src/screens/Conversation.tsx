@@ -835,12 +835,14 @@ export function ConversationView({ conversationId, focus }: { conversationId: st
     setHighlight(id);
   };
 
-  // Opened on a message (inbox): once it's there, bring it into view, then drop it from the URL.
+  // Opened on a message: once it's there, bring it into view, then drop it from the URL. In another page's
+  // panel (the Accueil's), the URL is that page's: it stays there.
   const focusLoaded = !!focus && messages.some((m) => m.id === focus);
+  const inPaneView = useInPane();
   useEffect(() => {
     if (!focus || isPending) return;
     if (focusLoaded) requestAnimationFrame(() => jumpTo(focus));
-    navigate({ to: "/c/$conversationId", params: { conversationId }, search: {}, replace: true });
+    if (!inPaneView) navigate({ to: "/c/$conversationId", params: { conversationId }, search: {}, replace: true });
   }, [focus, focusLoaded, isPending]);
 
   const queueAction = (path: string, init: RequestInit) =>

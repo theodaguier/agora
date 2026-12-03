@@ -40,3 +40,4 @@ export * from "./browser";
 export * from "./person-avatar";
 export * from "./projects";
 export * from "./ui-mode";
+export * from "./home";

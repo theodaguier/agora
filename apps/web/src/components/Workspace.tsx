@@ -1,6 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation, useRouteContext, useRouter, useSearch } from "@tanstack/react-router";
-import { OrgLogo } from "@/components/OrgLogo";
 import { Fragment, useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { useDefaultLayout } from "react-resizable-panels";
 import { ScreenPage } from "@/components/AgentScreen";
@@ -13,7 +12,7 @@ import { codeSessionState, type CodeSession } from "@agora/core";
 import { CodeStateIcon } from "@/components/CodeSessionMarks";
 import { CodeEnginesLogo } from "@/components/ProviderLogo";
 import { useCodeSessionUnread } from "@/lib/code-seen";
-import { BotIcon, BrowserIcon, ChatIntegrationIcon, ChatsIcon, CloseIcon, FileCodeIcon, FolderIcon, InboxIcon, PlusIcon, SearchIcon, SplitIcon, TaskListIcon, TerminalIcon } from "@/components/icons";
+import { BotIcon, BrowserIcon, ChatIntegrationIcon, ChatsIcon, CloseIcon, FileCodeIcon, FolderIcon, HomeIcon, PlusIcon, SearchIcon, SplitIcon, TaskListIcon, TerminalIcon } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
@@ -32,7 +31,7 @@ import { useOrgTitle } from "@/lib/org";
 import { useTurns } from "@/lib/realtime";
 import { cn } from "@/lib/utils";
 import { ConversationView } from "@/screens/Conversation";
-import { Inbox } from "@/screens/Inbox";
+import { Home as Accueil } from "@/screens/Home";
 import { Discussions } from "@/screens/Discussions";
 import { Agents } from "@/screens/Agents";
 import { NewChat } from "@/screens/NewChat";
@@ -79,7 +78,7 @@ const messages = defineMessages({
     artifacts: "Artifacts",
     artifact: "Artifact",
     sessions: "Sessions",
-    inbox: "Inbox",
+    home: "Home",
     discussions: "Discussions",
     agents: "Agents",
     screen: "Screen",
@@ -96,7 +95,6 @@ const messages = defineMessages({
     noConversationsHint: "Start one, it will show up here.",
     conversationsError: "Conversations can't be reached right now.",
     dropHint: "Or drag a conversation or a tab here.",
-    homeHint: "Pick a conversation in the list, or start one.",
   },
   fr: {
     tabs: "Onglets",
@@ -109,7 +107,7 @@ const messages = defineMessages({
     artifacts: "Artefacts",
     artifact: "Artefact",
     sessions: "Sessions",
-    inbox: "Boîte de réception",
+    home: "Accueil",
     discussions: "Discussions",
     agents: "Agents",
     screen: "Écran",
@@ -126,7 +124,6 @@ const messages = defineMessages({
     noConversationsHint: "Démarres-en une, elle apparaîtra ici.",
     conversationsError: "Les conversations sont injoignables pour le moment.",
     dropHint: "Ou glisse ici une conversation ou un onglet.",
-    homeHint: "Choisis une conversation dans la liste, ou démarres-en une.",
   },
 });
 
@@ -260,7 +257,7 @@ function PaneView({ pane, focused, multiple, canSplit }: { pane: Pane; focused: 
           })}
         {!pane.active && (
           <TabPlaceContext.Provider value={{ paneId: pane.id, current: focused, visible: true }}>
-            {multiple ? <EmptyPane paneId={pane.id} /> : <Home />}
+            {multiple ? <EmptyPane paneId={pane.id} /> : <Accueil />}
           </TabPlaceContext.Provider>
         )}
         <DropZones paneId={pane.id} />
@@ -303,8 +300,8 @@ function TabContent({ path, focus, projectTab }: { path: string; focus?: string;
       return <Sessions />;
     case "project":
       return <ProjectView projectId={target.projectId} tab={projectTab ?? "overview"} />;
-    case "inbox":
-      return <Inbox />;
+    case "home":
+      return <Accueil />;
     case "discussions":
       return <Discussions />;
     case "agents":
@@ -454,8 +451,8 @@ function useTabInfo(path: string): { title: string; icon: ReactNode; unread?: bo
       const project = conversations?.find((c) => c.id === target.projectId);
       return { title: project ? conversationTitle(project, user.id) : t.loading, icon: <FolderIcon /> };
     }
-    case "inbox":
-      return { title: t.inbox, icon: <InboxIcon /> };
+    case "home":
+      return { title: t.home, icon: <HomeIcon /> };
     case "discussions":
       return { title: t.discussions, icon: <ChatsIcon /> };
     case "agents":
@@ -466,22 +463,6 @@ function useTabInfo(path: string): { title: string; icon: ReactNode; unread?: bo
 }
 
 /* ---------- empty pane, drop zones ---------- */
-
-/** Nothing open, one pane: the organisation, and a new conversation. */
-function Home() {
-  const t = useT(messages);
-  const org = useOrgTitle();
-  return (
-    <div className="flex flex-1 flex-col items-center justify-center gap-3 bg-background px-4 pb-16">
-      <OrgLogo className="size-16" />
-      <p className="text-base font-medium">{org}</p>
-      <p className="text-sm text-muted-foreground">{t.homeHint}</p>
-      <Button nativeButton={false} render={<Link to="/new" />} className="mt-1">
-        {t.newChat}
-      </Button>
-    </div>
-  );
-}
 
 /**
  * A pane beside others with nothing in front: the latest conversations to open one here, a search for

@@ -6,26 +6,19 @@ import { AgentAvatar } from "@/components/AgentAvatar";
 import { PersonAvatar } from "@/components/ConversationAvatar";
 import { TaskStatusIcon } from "@/components/Marks";
 import { MessageText } from "@/components/MessageText";
-import { ProjectMark, inboxTime, usePlaces, type Place } from "@/components/discussions/places";
-import { ArrowUpIcon, CheckIcon, CloseIcon, InboxIcon, MailIcon, MoreIcon, PanelRightIcon, PaperclipIcon, ReplyIcon, TerminalIcon, WarningIcon } from "@/components/icons";
-import { useOpenParam } from "@/lib/open-param";
-import { DetailHeader, PaneBody, PaneGroup, PaneHeader, paneRow, TwoPane } from "@/components/TwoPane";
+import { type Place } from "@/components/discussions/places";
+import { ArrowUpIcon, CheckIcon, CloseIcon, MailIcon, MoreIcon, PanelRightIcon, PaperclipIcon, TerminalIcon } from "@/components/icons";
+import { DetailHeader } from "@/components/TwoPane";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
-import { ContextMenu, ContextMenuContent, ContextMenuGroup, ContextMenuItem, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupTextarea } from "@/components/ui/input-group";
-import { Skeleton } from "@/components/ui/skeleton";
 import { defineMessages, useT } from "@/i18n";
-import { common } from "@agora/core/i18n";
-import { useOrgTitle } from "@/lib/org";
 import { api, sendMessage, uploadAttachment, type Attachment, type InboxItem, type InboxKind, type Message, type TaskStatus } from "@/lib/api";
 import { ageLabel } from "@/lib/dates";
-import { inboxQuery, messagesQuery, tasksQuery } from "@/lib/queries";
+import { messagesQuery, tasksQuery } from "@/lib/queries";
 import { codeSessionsQuery } from "@/lib/code-sessions";
 import { ModelLogo } from "@/components/ProviderLogo";
-import { ConversationView } from "@/screens/Conversation";
 import { cn } from "@/lib/utils";
 
 const messages = defineMessages({
@@ -119,115 +112,6 @@ const messages = defineMessages({
 
 const onTaskKind = (kind: InboxKind) => kind === "task.assigned" || kind === "task.done";
 
-/**
- * Figma « Agora v3 · pages › Boîte de réception »: what concerns you, the unread first, beside the item
- * it opens — a message in its thread (on that message), a task in its detail — kept in the URL as
- * `?open=<item id>`. A phone shows one pane at a time.
- */
-export function Inbox() {
-  const t = useT(messages);
-  useOrgTitle(t.title);
-  const qc = useQueryClient();
-  const c = useT(common);
-  const { data, isPending, isError, error, refetch } = useQuery(inboxQuery());
-  const items = data?.items ?? [];
-  const { places } = usePlaces();
-  // Read here: kept under « Unread » (without its dot) while the page is open, so a row doesn't jump away from under the pointer.
-  const [kept, setKept] = useState<ReadonlySet<string>>(() => new Set());
-  const unread = items.filter((i) => !i.read || kept.has(i.id));
-  const earlier = items.filter((i) => i.read && !kept.has(i.id));
-  const [open, setOpen] = useOpenParam();
-  const selected = items.find((i) => i.id === open) ?? unread[0] ?? earlier[0];
-  const markAll = useMutation({
-    mutationFn: () => api("/inbox/read", { method: "POST", body: JSON.stringify({}) }),
-    onSuccess: () => setKept(new Set()),
-    onSettled: () => qc.invalidateQueries({ queryKey: ["inbox"] }),
-    meta: { error: t.markFailed },
-  });
-  const pick = (item: InboxItem) => {
-    setOpen(item.id);
-    if (!item.read) setKept((s) => new Set(s).add(item.id));
-  };
-  const row = (item: InboxItem) => <InboxRow key={item.id} item={item} places={places} active={selected?.id === item.id} onPick={() => pick(item)} />;
-
-  const list = (
-    <>
-      <PaneHeader
-        title={t.title}
-        action={
-          <Button variant="secondary" size="xs" disabled={!data?.unread || markAll.isPending} onClick={() => markAll.mutate()}>
-            {t.markAllRead}
-          </Button>
-        }
-      />
-      <PaneBody>
-        {isPending ? (
-          <div className="flex flex-col gap-2 px-2 pt-1">
-            {[0, 1, 2].map((i) => (
-              <Skeleton key={i} className="h-16 w-full" />
-            ))}
-          </div>
-        ) : isError ? (
-          <Empty className="mt-8">
-            <EmptyHeader>
-              <EmptyMedia variant="icon">
-                <WarningIcon />
-              </EmptyMedia>
-              <EmptyTitle>{t.errorTitle}</EmptyTitle>
-              <EmptyDescription title={error.message}>{t.error}</EmptyDescription>
-            </EmptyHeader>
-            <EmptyContent>
-              <Button variant="secondary" onClick={() => void refetch()}>
-                {c.retry}
-              </Button>
-            </EmptyContent>
-          </Empty>
-        ) : !items.length ? (
-          <Empty className="mt-8">
-            <EmptyHeader>
-              <EmptyMedia variant="icon">
-                <InboxIcon />
-              </EmptyMedia>
-              <EmptyTitle>{t.emptyTitle}</EmptyTitle>
-              <EmptyDescription>{t.empty}</EmptyDescription>
-            </EmptyHeader>
-          </Empty>
-        ) : (
-          <>
-            {unread.length > 0 && (
-              <PaneGroup label={t.unreadGroup} count={unread.filter((i) => !i.read).length || undefined}>
-                {unread.map(row)}
-              </PaneGroup>
-            )}
-            {earlier.length > 0 && <PaneGroup label={t.earlier}>{earlier.map(row)}</PaneGroup>}
-          </>
-        )}
-      </PaneBody>
-    </>
-  );
-
-  return (
-    <TwoPane list={list} className="bg-background" detailOpen={!!open} onBack={() => setOpen(undefined)}>
-      {selected && onTaskKind(selected.kind) ? (
-        <TaskItemView key={selected.id} item={selected} places={places} />
-      ) : selected?.conversationId ? (
-        <ConversationView key={selected.id} conversationId={selected.conversationId} focus={selected.messageId ?? undefined} />
-      ) : (
-        !isPending && (
-          <Empty className="flex-1">
-            <EmptyHeader>
-              <EmptyMedia variant="icon">
-                <InboxIcon />
-              </EmptyMedia>
-              <EmptyDescription>{t.pick}</EmptyDescription>
-            </EmptyHeader>
-          </Empty>
-        )
-      )}
-    </TwoPane>
-  );
-}
-
 /** What an item is about and where it leads: who did what, its place, its words, and opening it (read on the way). */
 function useInboxItem(item: InboxItem, places: Map<string, Place>) {
   const t = useT(messages);
@@ -264,64 +148,8 @@ function Face({ author, className }: { author: Message["author"] | InboxItem["ac
   return author.kind === "agent" ? <AgentAvatar agent={author} className={className} /> : <PersonAvatar person={author} className={className} />;
 }
 
-/**
- * A row (Figma): the actor's face, « <who> replied to you » with the time and the unread dot, the
- * place (project's emoji, project, discussion), then the words. A right click opens it in its own tab
- * or marks it read or unread.
- */
-function InboxRow({ item, places, active, onPick }: { item: InboxItem; places: Map<string, Place>; active: boolean; onPick: () => void }) {
-  const t = useT(messages);
-  const { onTask, who, place, preview, setRead, open } = useInboxItem(item, places);
-  const row = (
-    <button
-      type="button"
-      aria-current={active || undefined}
-      onClick={() => {
-        onPick();
-        if (!item.read) setRead.mutate({ read: true });
-      }}
-      className={paneRow(active, "items-start")}
-    >
-      <Face author={item.actor} className="mt-px size-5" />
-      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="flex min-w-0 items-center gap-2">
-          <span className="min-w-0 flex-1 truncate">
-            <span className="font-medium">{who}</span> <span className="text-muted-foreground">{t.verb[item.kind]}</span>
-          </span>
-          <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{inboxTime(new Date(item.createdAt))}</span>
-          {!item.read && <span role="img" aria-label={t.unread} className="size-1.5 shrink-0 rounded-full bg-brand" />}
-        </span>
-        {place && (
-          <span className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
-            <ProjectMark project={place.project} />
-            <span className="truncate">{place.label}</span>
-          </span>
-        )}
-        {preview && <span className="truncate text-xs">{preview}</span>}
-      </span>
-    </button>
-  );
-  return (
-    <ContextMenu>
-      <ContextMenuTrigger render={row} />
-      <ContextMenuContent className="w-52">
-        <ContextMenuGroup>
-          <ContextMenuItem onClick={open}>
-            {onTask ? <CheckIcon /> : <ReplyIcon />}
-            {onTask ? t.openTasks : t.openConversation}
-          </ContextMenuItem>
-          <ContextMenuItem onClick={() => setRead.mutate({ read: !item.read })}>
-            {item.read ? <MailIcon /> : <CheckIcon />}
-            {item.read ? t.markUnread : t.markRead}
-          </ContextMenuItem>
-        </ContextMenuGroup>
-      </ContextMenuContent>
-    </ContextMenu>
-  );
-}
-
 /** A task opened beside the list: its title, the activity (who gave it, what they said, a comment), then its properties. */
-function TaskItemView({ item, places }: { item: InboxItem; places: Map<string, Place> }) {
+export function TaskItemView({ item, places }: { item: InboxItem; places: Map<string, Place> }) {
   const t = useT(messages);
   const { user } = useRouteContext({ from: "/app" });
   const { setRead, open } = useInboxItem(item, places);

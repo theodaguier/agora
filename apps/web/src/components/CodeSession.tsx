@@ -815,15 +815,18 @@ export function CodeSessionPage({
   onClose,
   onStarted,
   embedded,
+  onDismiss,
 }: {
   conversationId: string;
   sessionId: string;
   onClose?: () => void;
   onStarted: (sessionId: string) => void;
   embedded?: boolean;
+  /** Its header's back button closes the panel it is in (the Accueil's). */
+  onDismiss?: () => void;
 }) {
   const back = useBack(conversationId);
-  const onBack = embedded ? undefined : back;
+  const onBack = onDismiss ?? (embedded ? undefined : back);
   return (
     <section className="flex h-full min-w-0 flex-1 flex-col bg-background">
       {isNewCodeSession(sessionId) ? (
