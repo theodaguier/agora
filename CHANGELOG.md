@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.109.0 — 2026-12-04
+
+### Features
+- **home**: agents' replies widget, a customize icon instead of « + » (#247)
+- **video**: an AI video editor beside the conversation, with templates (#246)
+
 ## v0.108.1 — 2026-12-03
 
 ### Fixes
