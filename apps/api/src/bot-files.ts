@@ -19,6 +19,7 @@ import { storeAttachment } from "./attachments";
 import { db, schema } from "./db";
 import { env } from "./env";
 import { profileHome } from "./hermes";
+import { VIDEO_PROMPT } from "./video";
 
 /** Larger than an upload (attachments.ts): a rendered video easily weighs tens of megabytes. */
 export const MAX_BOT_FILE = 100 * 1024 * 1024;
@@ -46,6 +47,8 @@ export function mediaPrompt(conversationId: string) {
     "- Un fichier produit par une session Claude Code de cette conversation (rendu vidéo, export…) : demande-lui son chemin absolu, puis envoie-le.",
     `- Un fichier que tu écris toi-même (terminal, code) : écris-le dans \`${outboxDir(conversationId)}/\` (crée le dossier au besoin), il en sort une fois envoyé.`,
     "- Rien d'autre ne part : n'invente jamais de chemin. 100 Mo au plus par fichier, 10 fichiers par réponse. Pas de balise `MEDIA:` dans un bloc de code.",
+    "",
+    VIDEO_PROMPT,
   ].join("\n");
 }
 

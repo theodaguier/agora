@@ -390,6 +390,10 @@ export type Message = {
     /** Tasks and routines the bot shows as a card (ids). */
     tasks?: string[];
     routines?: string[];
+    /** Written in the video editor: the moment of the video it is about. */
+    video?: import("@agora/core").StoredVideoRef;
+    /** Starts from a video template. */
+    template?: import("@agora/core").TemplateRef;
   } | null;
   createdAt: string;
   author: Author;
@@ -605,8 +609,37 @@ export const conversationPath = (id: string, rest = "") => `/conversations/${enc
 /** Sends a message; bot replies then arrive through the realtime stream. */
 export const sendMessage = (
   conversationId: string,
-  input: { text: string; attachmentIds: string[]; invocations: Invocation[]; mentions: string[]; replyTo?: string; viewAction?: ViewAction },
+  input: { text: string; attachmentIds: string[]; invocations: Invocation[]; mentions: string[]; replyTo?: string; viewAction?: ViewAction; video?: import("@agora/core").VideoRef; templateId?: string },
 ) => api<Message>(conversationPath(conversationId, "/messages"), { method: "POST", body: JSON.stringify(input) });
+
+/** A video template, as the library shows it. */
+export type VideoTemplate = {
+  id: string;
+  name: string;
+  sourceName: string;
+  title: string | null;
+  conversationId: string | null;
+  attachmentId: string | null;
+  variables: (import("@agora/core").VideoVariable & { variable: boolean })[];
+  formats: string[];
+  duration: number;
+  poster: string | null;
+  createdAt: string;
+  author: string | null;
+  canDelete: boolean;
+};
+
+export const createVideoTemplate = (input: {
+  name: string;
+  conversationId: string;
+  attachmentId: string;
+  variables: VideoTemplate["variables"];
+  formats: string[];
+  duration: number;
+  poster?: string;
+}) => api<VideoTemplate>("/video-templates", { method: "POST", body: JSON.stringify(input) });
+
+export const deleteVideoTemplate = (id: string) => api<void>(`/video-templates/${encodeURIComponent(id)}`, { method: "DELETE" });
 
 /** /new and /compact: the bot starts over on a new Hermes session (with a summary for /compact). */
 export const sessionCommand = (conversationId: string, action: "new" | "compact") =>

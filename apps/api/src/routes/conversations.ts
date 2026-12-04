@@ -50,7 +50,8 @@ import {
   type ProjectInfo,
   type ProjectStatus,
 } from "@agora/core";
-import { ALL_HANDLE, mentionsAll, SCREEN_VIEWPORTS, withoutPreviews, type InboxRelay, type QueuedMessageDto, type ViewAction, type ViewBlock } from "@agora/core";
+import { ALL_HANDLE, mentionsAll, SCREEN_VIEWPORTS, withoutPreviews, type InboxRelay, type QueuedMessageDto, type StoredVideoRef, type TemplateRef, type ViewAction, type ViewBlock } from "@agora/core";
+import { conversationVideo } from "../video";
 
 const messages = defineMessages({
   en: {
@@ -67,7 +68,7 @@ const messages = defineMessages({
   },
 });
 
-const { agent, attachment, conversation, conversationAgent, conversationAvatar, conversationMember, message, pin, queuedMessage, user } = schema;
+const { agent, attachment, conversation, conversationAgent, conversationAvatar, conversationMember, message, pin, queuedMessage, user, videoTemplate } = schema;
 
 const conversationAvatarUrl = (id: string, at: Date) => `/api/conversations/${encodeURIComponent(id)}/avatar?v=${at.getTime()}`;
 
@@ -179,6 +180,10 @@ type Outgoing = {
   replyTo?: ReplyTo;
   forwarded?: Forwarded;
   viewAction?: ViewAction;
+  /** Written in the video editor: the moment of the video it is about. */
+  video?: StoredVideoRef;
+  /** Starts from a video template. */
+  template?: TemplateRef;
   /** Group message to "@all": the bots it concerns answer. */
   all?: boolean;
 };
@@ -193,6 +198,8 @@ async function sendUserMessage(conv: LoadedConversation, me: { id: string; name:
     ...(out.replyTo && { replyTo: out.replyTo }),
     ...(out.forwarded && { forwarded: out.forwarded }),
     ...(out.viewAction && { viewAction: out.viewAction }),
+    ...(out.video && { video: out.video }),
+    ...(out.template && { template: out.template }),
   };
   // Group without a mention: the bot that just replied may be the one being answered.
   const [last] =
@@ -331,6 +338,20 @@ const messageBody = z
       })
       .refine((a) => a.action !== "revise" || !!a.note)
       .optional(),
+    /** Written in the video editor: a moment (a time or a range), a zone drawn on the frame, the format in front. */
+    video: z
+      .object({
+        attachmentId: z.string().min(1).max(100),
+        start: z.number().min(0).max(24 * 3600),
+        end: z.number().min(0).max(24 * 3600).optional(),
+        zone: z.object({ x: z.number().min(0).max(1), y: z.number().min(0).max(1), w: z.number().min(0).max(1), h: z.number().min(0).max(1) }).optional(),
+        format: z.string().trim().min(1).max(20).optional(),
+        whole: z.boolean().optional(),
+      })
+      .refine((v) => v.end === undefined || v.end > v.start)
+      .optional(),
+    /** Starts from a video template. */
+    templateId: z.string().min(1).max(100).optional(),
   })
   .refine((b) => b.text || b.attachmentIds.length || b.invocations.length);
 type MessageBody = z.infer<typeof messageBody>;
@@ -380,9 +401,22 @@ async function sendFromBody(conv: LoadedConversation, me: { id: string; name: st
     if (source.author?.kind === "agent" && conv.conversation.kind === "group" && !mentions.includes(source.author.id)) mentions.push(source.author.id);
   }
 
+  let video: StoredVideoRef | undefined;
+  if (body.video) {
+    const row = await conversationVideo(id, body.video.attachmentId);
+    if (!row) return { error: "unknown_attachment" as const };
+    video = { ...body.video, name: row.name };
+  }
+  let template: TemplateRef | undefined;
+  if (body.templateId) {
+    const [row] = await db.select({ id: videoTemplate.id, name: videoTemplate.name }).from(videoTemplate).where(eq(videoTemplate.id, body.templateId));
+    if (!row) return { error: "unknown_template" as const };
+    template = row;
+  }
+
   // "@all", unless a bot of the group is called that.
   const all = conv.conversation.kind === "group" && mentionsAll(body.text) && !conv.agents.some((a) => a.agent.name.trim().toLowerCase() === ALL_HANDLE);
-  return { message: await sendUserMessage(conv, me, { text: body.text, files, invocations, mentions, replyTo, viewAction, all }) };
+  return { message: await sendUserMessage(conv, me, { text: body.text, files, invocations, mentions, replyTo, viewAction, video, template, all }) };
 }
 
 /* ---------- queue: messages sent while the bots work ---------- */

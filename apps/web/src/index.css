@@ -209,6 +209,8 @@
   --color-priority-medium: var(--priority-medium);
   --color-priority-low: var(--priority-low);
   --color-state-running: var(--state-running);
+  /* The video editor's marks on the frame and the timeline (zone, range): the same blue on any image (Figma « 3 · pointer un moment »). */
+  --color-video-mark: #1a6fe1;
   --color-state-you: var(--state-you);
   --color-state-finished: var(--state-finished);
   --color-state-merged: var(--state-merged);

@@ -12,9 +12,11 @@ export type ConversationSide = {
   codeTabs: string[];
   codeSession: string | null;
   previewKey: string | null;
+  /** The video open in the editor (an attachment id), in the side panel's place. */
+  videoKey?: string | null;
 };
 
-const EMPTY: ConversationSide = { panel: null, codeTabs: [], codeSession: null, previewKey: null };
+const EMPTY: ConversationSide = { panel: null, codeTabs: [], codeSession: null, previewKey: null, videoKey: null };
 /** Conversations remembered: the ones last changed. */
 const KEEP = 50;
 
@@ -48,7 +50,7 @@ function save() {
   }
 }
 
-const isEmpty = (s: ConversationSide) => !s.panel && !s.codeTabs.length && !s.previewKey;
+const isEmpty = (s: ConversationSide) => !s.panel && !s.codeTabs.length && !s.previewKey && !s.videoKey;
 
 export function updateSide(conversationId: string, fn: (s: ConversationSide) => ConversationSide) {
   const next = fn(sides[conversationId] ?? EMPTY);
