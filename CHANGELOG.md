@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.111.0 — 2026-12-04
+
+### Features
+- **web**: Cursor-style keys to validate decisions (#249)
+
 ## v0.110.0 — 2026-12-04
 
 ### Features
