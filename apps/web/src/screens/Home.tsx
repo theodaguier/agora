@@ -116,9 +116,10 @@ const WIDGET_ICON: Record<HomeWidget, ReactNode> = {
 };
 
 /**
- * Figma « Agora v3 · Accueil (validé) »: everything there is to know, in widgets. On the left what asks
- * for an action (what waits for your decision, the open pull requests), on the right what informs (what
- * runs, the daily recap, the activity, the subscriptions). What ended isn't listed. The « + » adds or removes a widget. A row opens its
+ * Figma « Agora v3 · Accueil (validé) »: everything there is to know, in widgets. On the left what is going
+ * on (what runs, the agents' replies, the open pull requests), on the right what waits for your decision
+ * (rarer), the daily recap, the activity and the subscriptions. What ended isn't listed. The customize menu
+ * adds or removes a widget. A row opens its
  * item in a panel beside the widgets (`?open=`); an answer given there takes it out of « Attend ta
  * décision » by itself.
  */

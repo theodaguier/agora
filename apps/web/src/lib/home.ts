@@ -85,10 +85,11 @@ export function useWaitingCount() {
 
 export type HomeWidget = "waiting" | "replies" | "pulls" | "running" | "digest" | "activity" | "plans";
 
-/** In the order of the « + » menu; the left column holds what asks for an action, the right one what informs. */
-export const HOME_WIDGETS: HomeWidget[] = ["waiting", "replies", "running", "digest", "activity", "plans", "pulls"];
-export const HOME_LEFT: HomeWidget[] = ["waiting", "replies", "pulls"];
-const DEFAULT: HomeWidget[] = ["waiting", "replies", "running", "digest", "activity", "plans"];
+/** In the order of the customize menu: the left column's widgets first, then the right one's. */
+export const HOME_WIDGETS: HomeWidget[] = ["running", "replies", "pulls", "waiting", "digest", "activity", "plans"];
+/** The left column: what is going on (Théo, 2026-12-04: what waits for a decision is rarer, it goes right). */
+export const HOME_LEFT: HomeWidget[] = ["running", "replies", "pulls"];
+const DEFAULT: HomeWidget[] = ["running", "replies", "waiting", "digest", "activity", "plans"];
 const KEY = "agora.home.widgets";
 /** Widgets added after a choice was saved: shown once, then the choice is theirs. */
 const ADDED: HomeWidget[] = ["replies"];
