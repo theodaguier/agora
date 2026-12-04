@@ -4,7 +4,7 @@ import { plainPreview, type CodeSession, type HomeWait } from "@agora/core";
 import { CodeSessionPage } from "@/components/CodeSession";
 import { CodeStateIcon } from "@/components/CodeSessionMarks";
 import { ProjectMark, inboxTime, usePlaces, type Place } from "@/components/discussions/places";
-import { ArrowLeftIcon, ChartIcon, CloseIcon, FileTextIcon, GaugeIcon, PlusIcon, PullRequestIcon } from "@/components/icons";
+import { ArrowLeftIcon, ChartIcon, ChatsIcon, CloseIcon, FileTextIcon, GaugeIcon, PullRequestIcon, SlidersIcon } from "@/components/icons";
 import { QuotaCard } from "@/components/QuotaCard";
 import { usePlans } from "@/components/PlanLimits";
 import { PaneScope } from "@/components/TwoPane";
@@ -32,9 +32,10 @@ const DigestActivity = lazy(() => import("@/components/DigestActivity").then((m)
 const messages = defineMessages({
   en: {
     title: "Home",
-    addWidget: "Add or remove a widget",
+    addWidget: "Customize the home page",
     widget: {
       waiting: "Waiting for your decision",
+      replies: "Agents’ replies",
       running: "Running",
       digest: "Daily recap",
       activity: "Activity",
@@ -43,9 +44,10 @@ const messages = defineMessages({
     } as Record<HomeWidget, string>,
     empty: {
       waiting: "Nothing waits for your decision.",
+      replies: "No reply left unread.",
       running: "No session is running.",
       pulls: "No pull request is open.",
-    } as Record<"waiting" | "running" | "pulls", string>,
+    } as Record<"waiting" | "replies" | "running" | "pulls", string>,
     weeklyRecap: "Weekly recap",
     writtenAt: (time: string) => `Written by AI at ${time}`,
     why: {
@@ -65,9 +67,10 @@ const messages = defineMessages({
   },
   fr: {
     title: "Accueil",
-    addWidget: "Ajouter ou retirer un widget",
+    addWidget: "Personnaliser l’accueil",
     widget: {
       waiting: "Attend ta décision",
+      replies: "Réponses des agents",
       running: "En cours",
       digest: "Récap du jour",
       activity: "Activité",
@@ -76,6 +79,7 @@ const messages = defineMessages({
     },
     empty: {
       waiting: "Rien n’attend ta décision.",
+      replies: "Aucune réponse à lire.",
       running: "Aucune session ne tourne.",
       pulls: "Aucune pull request ouverte.",
     },
@@ -103,6 +107,7 @@ const useHomeT = () => useT(messages);
 
 const WIDGET_ICON: Record<HomeWidget, ReactNode> = {
   waiting: <CodeStateIcon state="waiting" />,
+  replies: <ChatsIcon />,
   running: <CodeStateIcon state="running" />,
   digest: <FileTextIcon />,
   activity: <ChartIcon />,
@@ -128,7 +133,7 @@ export function Home() {
   const [from, setFrom] = useState<{ item: HomeItem; list: HomeList }>();
   const home = useHome(kept, open && from?.item.key === open ? from : undefined);
   const { shown, toggle } = useHomeWidgets();
-  const all = [...home.waiting, ...home.running, ...home.pulls];
+  const all = [...home.waiting, ...home.replies, ...home.running, ...home.pulls];
   const selected = open ? all.find((i) => i.key === open) : undefined;
   const pick = (item: HomeItem, list: HomeList) => {
     setKept((s) => new Set(s).add(item.key));
@@ -202,7 +207,7 @@ function WidgetMenu({ shown, onToggle }: { shown: HomeWidget[]; onToggle: (w: Ho
             <DropdownMenuTrigger
               render={
                 <Button variant="ghost" size="icon-sm" aria-label={t.addWidget}>
-                  <PlusIcon />
+                  <SlidersIcon />
                 </Button>
               }
             />
@@ -231,6 +236,7 @@ function Widget({ widget, home, active, onPick }: { widget: HomeWidget; home: Ho
   const { places } = usePlaces();
   switch (widget) {
     case "waiting":
+    case "replies":
     case "running":
     case "pulls": {
       const items = home[widget];
@@ -334,6 +340,14 @@ function describe(item: HomeItem, list: string, t: T, places: Map<string, Place>
       const m = item.mail;
       return { title: t.mailFrom(m.senderName ?? m.sender), place: { mark: null, name: m.agentName }, what: m.subject || t.mailWaits };
     }
+    case "reply": {
+      const c = item.conversation;
+      const at = places.get(c.id);
+      const said = c.preview ? plainPreview(c.preview.text) : "";
+      // A direct conversation is titled by the agent already: its words alone.
+      const what = c.kind !== "direct" && c.preview?.author ? t.said(c.preview.author, said) : said;
+      return { title: at?.name ?? c.title ?? "", place: projectOf(c.id), what };
+    }
   }
 }
 
@@ -389,9 +403,10 @@ function Detail({ item, onClose }: { item: HomeItem; onClose: () => void }) {
       </div>
     ) : null;
   }
-  return item.mail.conversationId ? (
+  const conversationId = item.kind === "reply" ? item.conversation.id : item.mail.conversationId;
+  return conversationId ? (
     <div className="relative flex min-h-0 flex-1 flex-col">
-      <ConversationView key={item.key} conversationId={item.mail.conversationId} />
+      <ConversationView key={item.key} conversationId={conversationId} />
       {closeBar}
     </div>
   ) : null;
