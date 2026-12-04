@@ -75,7 +75,8 @@ import { Shimmer } from "@/components/ai-elements/shimmer";
 import { TaskStatusIcon } from "@/components/Marks";
 import { CodePriorityIcon, CodeStateIcon, IssueIcon, STATE_TONE } from "@/components/CodeSessionMarks";
 import { PriorityIcon } from "@/components/Marks";
-import { matches as matchesShortcut, shortcuts, tabShortcut, type Shortcut } from "@/lib/shortcuts";
+import { matches as matchesShortcut, shortcuts, tabShortcut, useDecisionKeys, type Shortcut } from "@/lib/shortcuts";
+import { ButtonKeys } from "@/components/Shortcuts";
 import { CodePriorityItems, CodePriorityMenu, priorityOfKey, useSetCodeParked, useSetCodePriority } from "@/components/CodePriorityMenu";
 import { markCodeSessionSeen, useCodeSessionUnread } from "@/lib/code-seen";
 import { UserBubble } from "@/components/Bubbles";
@@ -2129,10 +2130,27 @@ function ApprovalBlock({ conversationId, session, approval, canAnswer, inline }:
     meta: { error: false },
   });
   // Refuse on the left; the other answers on the right, the main one (its first choice) last.
+  // ⌘↵ gives the main one, ⌘⌫ refuses, and the digits follow that order: the main one, the others, the refusal.
   const [first, ...others] = approval.choices.filter((ch) => ch !== "deny");
+  const order = [first, ...others, ...approval.choices.filter((ch) => ch === "deny")].filter((ch) => ch !== undefined);
+  const pick = (choice: CodeApproval["choices"][number]) => () => answer.mutate(choice);
+  useDecisionKeys(
+    { accept: first && pick(first), reject: approval.choices.includes("deny") ? pick("deny") : undefined, options: order.map(pick) },
+    canAnswer && !answer.isPending,
+    inline,
+  );
+  const keysOf = (choice: CodeApproval["choices"][number]): Shortcut =>
+    choice === first ? shortcuts.accept : choice === "deny" ? shortcuts.reject : { key: String(order.indexOf(choice) + 1) };
   const button = (choice: CodeApproval["choices"][number], variant: "default" | "outline" | "destructive") => (
     <Button key={choice} size="sm" variant={variant} disabled={answer.isPending} onClick={() => answer.mutate(choice)}>
-      {answer.isPending && answer.variables === choice ? c.inProgress : t.choices[choice]}
+      {answer.isPending && answer.variables === choice ? (
+        c.inProgress
+      ) : (
+        <>
+          {t.choices[choice]}
+          <ButtonKeys shortcut={keysOf(choice)} />
+        </>
+      )}
     </Button>
   );
   return (
@@ -2180,20 +2198,8 @@ function BotQuestionBlock({ conversationId, session, question, canAnswer, inline
   const q = t.botQuestion;
   const ready = canAnswer && !answer.isPending;
 
-  // 1, 2, 3… pick an option, as long as nobody types elsewhere (the session's pane only: one listener).
-  useEffect(() => {
-    if (inline || !ready || !options.length) return;
-    const onKey = (e: globalThis.KeyboardEvent) => {
-      const target = e.target as HTMLElement;
-      if (e.metaKey || e.ctrlKey || e.altKey || target.closest("input, textarea, [contenteditable]")) return;
-      const option = options[Number(e.key) - 1];
-      if (!option) return;
-      e.preventDefault();
-      answer.mutate(option.label);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [inline, ready, options, answer]);
+  // 1, 2, 3… pick an option, as long as nobody types elsewhere.
+  useDecisionKeys({ options: options.map((o) => () => answer.mutate(o.label)) }, ready && options.length > 0, inline);
 
   // As the bot's question in the thread (ChoiceCard): who it's for, the question alone (its context goes to the bot, not here),
   // then numbered rows that answer on click or with their key. The field below answers otherwise.
@@ -2281,6 +2287,19 @@ function QuestionBlock({
   const set = (question: string, change: Partial<Choice>) =>
     setChoices((all) => ({ ...all, [question]: { ...(all[question] ?? { picked: [], other: "" }), ...change } }));
   const complete = questions.every((q) => answerOf(choices[q.question]));
+  // ⌘↵ answers once every question has one, ⌘⌫ skips; with a single question, its digits pick its options (« Autre » last).
+  const only = questions.length === 1 ? questions[0] : undefined;
+  const onlyValues = only ? [...only.options.map((o) => o.label), OTHER_ANSWER] : [];
+  const pickOnly = (value: string) => () => {
+    if (!only) return;
+    const picked = choices[only.question]?.picked ?? [];
+    set(only.question, { picked: only.multiSelect ? (picked.includes(value) ? picked.filter((p) => p !== value) : [...picked, value]) : [value] });
+  };
+  useDecisionKeys(
+    { accept: complete ? () => answer.mutate(false) : undefined, reject: () => answer.mutate(true), options: onlyValues.map(pickOnly) },
+    canAnswer && !answer.isPending,
+    inline,
+  );
   return (
     <form
       className="contents"
@@ -2298,10 +2317,24 @@ function QuestionBlock({
           canAnswer && (
             <>
               <Button type="button" size="sm" variant="ghost" disabled={answer.isPending} onClick={() => answer.mutate(true)}>
-                {answer.isPending && answer.variables ? c.inProgress : t.question.skip}
+                {answer.isPending && answer.variables ? (
+                  c.inProgress
+                ) : (
+                  <>
+                    {t.question.skip}
+                    <ButtonKeys shortcut={shortcuts.reject} />
+                  </>
+                )}
               </Button>
               <Button type="submit" size="sm" disabled={!complete || answer.isPending} className="ml-auto">
-                {answer.isPending && !answer.variables ? c.inProgress : t.question.answer}
+                {answer.isPending && !answer.variables ? (
+                  c.inProgress
+                ) : (
+                  <>
+                    {t.question.answer}
+                    <ButtonKeys shortcut={shortcuts.accept} />
+                  </>
+                )}
               </Button>
             </>
           )
@@ -2314,7 +2347,7 @@ function QuestionBlock({
             const options = [...q.options.map((o) => ({ value: o.label, label: o.label, description: o.description })), { value: OTHER_ANSWER, label: t.question.other, description: undefined }];
             const id = (i: number) => `code-q${qi}-${i}`;
             const row = (o: (typeof options)[number], i: number, control: ReactNode) => (
-              <ChoiceOption key={o.value} id={id(i)} label={o.label} description={o.description}>
+              <ChoiceOption key={o.value} id={id(i)} label={o.label} description={o.description} shortcut={only && i < 9 ? String(i + 1) : undefined}>
                 {control}
               </ChoiceOption>
             );
@@ -2379,6 +2412,9 @@ function PlanBlock({ conversationId, session, approval, canAnswer, inline }: { c
       setFeedback("");
     },
   });
+  // ⌘↵ gives what can be done: approve, or once a change is written, send it back to planning; ⌘⌫ sends it back.
+  const revising = !!feedback.trim();
+  useDecisionKeys({ accept: () => answer.mutate(!revising), reject: () => answer.mutate(false) }, canAnswer && !answer.isPending, inline);
   return (
     <DecisionShell
       inline={inline}
@@ -2388,11 +2424,25 @@ function PlanBlock({ conversationId, session, approval, canAnswer, inline }: { c
       footer={
         canAnswer ? (
           <>
-            <Button size="sm" variant="outline" disabled={answer.isPending} onClick={() => answer.mutate(false)} className="ml-auto">
-              {answer.isPending && !answer.variables ? c.inProgress : t.plan.revise}
+            <Button size="sm" variant={revising ? "default" : "outline"} disabled={answer.isPending} onClick={() => answer.mutate(false)} className="ml-auto">
+              {answer.isPending && !answer.variables ? (
+                c.inProgress
+              ) : (
+                <>
+                  {t.plan.revise}
+                  <ButtonKeys shortcut={revising ? shortcuts.accept : shortcuts.reject} />
+                </>
+              )}
             </Button>
-            <Button size="sm" disabled={answer.isPending || !!feedback.trim()} onClick={() => answer.mutate(true)}>
-              {answer.isPending && answer.variables ? c.inProgress : t.plan.approve}
+            <Button size="sm" disabled={answer.isPending || revising} onClick={() => answer.mutate(true)}>
+              {answer.isPending && answer.variables ? (
+                c.inProgress
+              ) : (
+                <>
+                  {t.plan.approve}
+                  {!revising && <ButtonKeys shortcut={shortcuts.accept} />}
+                </>
+              )}
             </Button>
           </>
         ) : (

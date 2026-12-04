@@ -1,6 +1,5 @@
 import { useMutation } from "@tanstack/react-query";
 import { ChatIntegrationIcon, CheckIcon, ChevronDownIcon, ShieldCheckIcon, TerminalIcon } from "@/components/icons";
-import { useEffect } from "react";
 import { Button } from "@/components/ui/button";
 import { ButtonGroup } from "@/components/ui/button-group";
 import { CardContent } from "@/components/ui/card";
@@ -10,6 +9,8 @@ import { api, conversationPath, type AgentSummary, type PendingApproval } from "
 import { defineMessages, useT } from "@/i18n";
 import { common } from "@agora/core/i18n";
 import { clearApproval } from "@/lib/realtime";
+import { ButtonKeys } from "@/components/Shortcuts";
+import { shortcuts, useDecisionKeys } from "@/lib/shortcuts";
 
 const messages = defineMessages({
   en: {
@@ -54,23 +55,26 @@ export function ApprovalCard(props: { conversationId: string; turnId: string; bo
   const choices = [...approval.choices.filter((c) => c !== "deny"), ...approval.choices.filter((c) => c === "deny")];
   const broader = choices.filter((c) => c !== "deny" && c !== "once");
 
-  useEffect(() => {
-    if (!canAnswer) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey || answer.isPending) return;
-      if ((e.target as HTMLElement).closest?.("input, textarea, select, [contenteditable]")) return;
-      const choice = choices[Number(e.key) - 1];
-      if (!choice) return;
-      e.preventDefault();
-      answer.mutate(choice);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  });
+  const pick = (c: PendingApproval["choices"][number]) => () => answer.mutate(c);
+  useDecisionKeys(
+    {
+      accept: choices.includes("once") ? pick("once") : undefined,
+      reject: choices.includes("deny") ? pick("deny") : undefined,
+      options: choices.map(pick),
+    },
+    canAnswer && !answer.isPending,
+  );
 
   const button = (c: PendingApproval["choices"][number], variant: "default" | "secondary") => (
-    <Button key={c} variant={variant} disabled={answer.isPending} onClick={() => answer.mutate(c)} title={`${choices.indexOf(c) + 1}`}>
-      {answer.isPending && answer.variables === c ? co.inProgress : c === "once" ? t.allow : t.choices[c]}
+    <Button key={c} variant={variant} disabled={answer.isPending} onClick={() => answer.mutate(c)}>
+      {answer.isPending && answer.variables === c ? (
+        co.inProgress
+      ) : (
+        <>
+          {c === "once" ? t.allow : t.choices[c]}
+          <ButtonKeys shortcut={c === "once" ? shortcuts.accept : c === "deny" ? shortcuts.reject : { key: String(choices.indexOf(c) + 1) }} />
+        </>
+      )}
     </Button>
   );
 
