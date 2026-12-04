@@ -5,6 +5,8 @@ import { InputGroup, InputGroupAddon, InputGroupButton } from "@/components/ui/i
 import { Spinner } from "@/components/ui/spinner";
 import { defineMessages, useT } from "@/i18n";
 import { cn } from "@/lib/utils";
+import { ShortcutTooltip } from "@/components/Shortcuts";
+import { shortcuts, useStopKey } from "@/lib/shortcuts";
 
 const messages = defineMessages({
   en: { more: "Attach, options", attachFiles: "Attach files", send: "Send", stop: "Stop", stopping: "Stopping…" },
@@ -99,16 +101,22 @@ export function SendButton({
   stopLabel?: string;
 }) {
   const t = useT(messages);
+  // ⌘⇧⌫ stops it whenever it is offered, the stop button showing or not.
+  const anchor = useRef<HTMLButtonElement>(null);
+  useStopKey(anchor, () => onStop?.(), !!onStop && !stopping);
   if (onStop && !canSend) {
     const label = stopping ? t.stopping : (stopLabel ?? t.stop);
     return (
-      <InputGroupButton variant="default" size="icon-sm" className="rounded-full" aria-label={label} title={label} disabled={stopping} onClick={onStop}>
-        {stopping ? <Spinner /> : <StopIcon />}
-      </InputGroupButton>
+      <ShortcutTooltip label={label} shortcut={shortcuts.stop}>
+        <InputGroupButton ref={anchor} variant="default" size="icon-sm" className="rounded-full" aria-label={label} disabled={stopping} onClick={onStop}>
+          {stopping ? <Spinner /> : <StopIcon />}
+        </InputGroupButton>
+      </ShortcutTooltip>
     );
   }
   return (
     <InputGroupButton
+      ref={anchor}
       type="submit"
       variant={canSend ? "default" : "secondary"}
       size="icon-sm"

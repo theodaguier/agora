@@ -1,43 +1,31 @@
 import { ArrowUpIcon, ChatQuestionIcon, CloseIcon } from "@/components/icons";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { CardContent, CardFooter } from "@/components/ui/card";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
-import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/components/ui/item";
+import { Item, ItemContent, ItemDescription, ItemGroup, ItemMedia, ItemTitle } from "@/components/ui/item";
+import { Kbd } from "@/components/ui/kbd";
+import { ShortcutTooltip } from "@/components/Shortcuts";
+import { shortcuts, useDecisionKeys } from "@/lib/shortcuts";
 import { BlockCard, BlockHeader } from "@/components/views/block";
 import type { Choices } from "@/lib/api";
 import { defineMessages, useT } from "@/i18n";
 
 const messages = defineMessages({
-  en: { dismiss: "Dismiss question", options: "Suggested answers", placeholder: "Or write your answer", own: "Your answer", send: "Send", key: (k: string) => `Key ${k}` },
-  fr: { dismiss: "Ignorer la question", options: "Réponses proposées", placeholder: "Ou écris ta réponse", own: "Ta réponse", send: "Envoyer", key: (k: string) => `Touche ${k}` },
+  en: { dismiss: "Dismiss question", options: "Suggested answers", placeholder: "Or write your answer", own: "Your answer", send: "Send" },
+  fr: { dismiss: "Ignorer la question", options: "Réponses proposées", placeholder: "Ou écris ta réponse", own: "Ta réponse", send: "Envoyer" },
 });
-
-const letters = "ABCD";
 
 /**
  * Multiple-choice question asked by the bot: one option, or a free-form answer. The options are plain
- * rows (no letter tiles); their A–D keys are said in each row's tooltip.
+ * rows led by their key, 1 to 9 as in the code sessions; ⌘⌫ dismisses the question.
  */
 export function ChoiceCard(props: { choices: Choices; onAnswer: (text: string) => void; onDismiss: () => void }) {
   const { choices, onAnswer, onDismiss } = props;
   const [custom, setCustom] = useState("");
   const t = useT(messages);
 
-  // A–D shortcuts, in the options' order, as long as the user isn't typing elsewhere.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement;
-      if (e.metaKey || e.ctrlKey || e.altKey || target.closest("input, textarea, [contenteditable]")) return;
-      const i = letters.indexOf(e.key.toUpperCase());
-      const option = choices.options[i];
-      if (!option) return;
-      e.preventDefault();
-      onAnswer(option.label);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [choices, onAnswer]);
+  useDecisionKeys({ reject: onDismiss, options: choices.options.map((o) => () => onAnswer(o.label)) });
 
   return (
     <BlockCard>
@@ -46,9 +34,11 @@ export function ChoiceCard(props: { choices: Choices; onAnswer: (text: string) =
         title={choices.question}
         description={choices.hint || undefined}
         action={
-          <Button variant="ghost" size="icon-sm" aria-label={t.dismiss} onClick={onDismiss}>
-            <CloseIcon />
-          </Button>
+          <ShortcutTooltip label={t.dismiss} shortcut={shortcuts.reject}>
+            <Button variant="ghost" size="icon-sm" aria-label={t.dismiss} onClick={onDismiss}>
+              <CloseIcon />
+            </Button>
+          </ShortcutTooltip>
         }
       />
       <CardContent>
@@ -59,8 +49,13 @@ export function ChoiceCard(props: { choices: Choices; onAnswer: (text: string) =
               key={o.label}
               size="sm"
               className="px-1.5 py-2 text-left hover:bg-muted"
-              render={<button type="button" title={t.key(letters[i]!)} aria-keyshortcuts={letters[i]} onClick={() => onAnswer(o.label)} />}
+              render={<button type="button" aria-keyshortcuts={i < 9 ? String(i + 1) : undefined} onClick={() => onAnswer(o.label)} />}
             >
+              {i < 9 && (
+                <ItemMedia className="self-start pointer-coarse:hidden">
+                  <Kbd>{i + 1}</Kbd>
+                </ItemMedia>
+              )}
               <ItemContent>
                 <ItemTitle>{o.label}</ItemTitle>
                 {o.description && <ItemDescription>{o.description}</ItemDescription>}

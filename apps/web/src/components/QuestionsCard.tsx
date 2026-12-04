@@ -12,6 +12,9 @@ import { Textarea } from "@/components/ui/textarea";
 import type { Questions } from "@/lib/api";
 import { defineMessages, useT } from "@/i18n";
 import { contentKeys } from "@/lib/utils";
+import { Kbd } from "@/components/ui/kbd";
+import { ButtonKeys } from "@/components/Shortcuts";
+import { shortcuts, useDecisionKeys } from "@/lib/shortcuts";
 
 const messages = defineMessages({
   en: {
@@ -58,6 +61,8 @@ export function QuestionsCard(props: { questions: Questions; onAnswer: (text: st
       .filter(Boolean);
     onAnswer(lines.join("\n\n"));
   };
+  // ⌘↵ sends the answers, ⌘⌫ dismisses the questions.
+  useDecisionKeys({ accept: submit, reject: onDismiss });
 
   return (
     <form
@@ -152,9 +157,11 @@ export function QuestionsCard(props: { questions: Questions; onAnswer: (text: st
         <BlockFooter>
           <Button type="button" variant="secondary" onClick={onDismiss}>
             {t.dismiss}
+            <ButtonKeys shortcut={shortcuts.reject} />
           </Button>
           <Button type="submit">
             {t.submit}
+            <ButtonKeys shortcut={shortcuts.accept} />
           </Button>
         </BlockFooter>
       </BlockCard>
@@ -163,7 +170,8 @@ export function QuestionsCard(props: { questions: Questions; onAnswer: (text: st
 }
 
 /** One answer, a shadcn choice card: the whole bordered row is the label of its control. */
-export function ChoiceOption({ id, label, description, children }: { id: string; label: string; description?: string; children: ReactNode }) {
+/** An option row; `shortcut`, the key that picks it, before its control. */
+export function ChoiceOption({ id, label, description, shortcut, children }: { id: string; label: string; description?: string; shortcut?: string; children: ReactNode }) {
   return (
     <FieldLabel htmlFor={id}>
       <Field orientation="horizontal">
@@ -171,6 +179,7 @@ export function ChoiceOption({ id, label, description, children }: { id: string;
           <FieldTitle>{label}</FieldTitle>
           {description && <FieldDescription>{description}</FieldDescription>}
         </FieldContent>
+        {shortcut && <Kbd className="pointer-coarse:hidden">{shortcut}</Kbd>}
         {children}
       </Field>
     </FieldLabel>

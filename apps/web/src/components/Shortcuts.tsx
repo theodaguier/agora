@@ -56,6 +56,12 @@ const messages = defineMessages({
     nextTab: "Next tab",
     previousTab: "Previous tab",
     goToTab: "Tab 1 to 8, 9 for the last",
+    decisions: "Decisions",
+    accept: "Validate the main action",
+    reject: "Refuse or dismiss",
+    pickOption: "Pick an option",
+    stop: "Stop the agent",
+    mode: "Change the session's mode",
   },
   fr: {
     palette: "Palette de commandes",
@@ -94,6 +100,12 @@ const messages = defineMessages({
     nextTab: "Onglet suivant",
     previousTab: "Onglet précédent",
     goToTab: "Onglet 1 à 8, 9 pour le dernier",
+    decisions: "Décisions",
+    accept: "Valider l'action principale",
+    reject: "Refuser ou ignorer",
+    pickOption: "Choisir une option",
+    stop: "Arrêter l'agent",
+    mode: "Changer le mode de la session",
   },
 });
 
@@ -149,6 +161,22 @@ export function ShortcutKeys({ shortcut }: { shortcut: Shortcut }) {
     <KbdGroup>
       {shortcutKeys(shortcut).map((k) => (
         <Kbd key={k}>{k}</Kbd>
+      ))}
+    </KbdGroup>
+  );
+}
+
+/**
+ * Keys of an action inside its button, after its label, as in Cursor (« Autoriser ⌘↵ »): the keycaps
+ * take the button's own text colour, so they read on every variant. None on touch screens.
+ */
+export function ButtonKeys({ shortcut }: { shortcut: Shortcut }) {
+  return (
+    <KbdGroup className="-mr-1.5 pointer-coarse:hidden">
+      {shortcutKeys(shortcut).map((k) => (
+        <Kbd key={k} className="bg-current/10 text-current/70">
+          {k}
+        </Kbd>
       ))}
     </KbdGroup>
   );
@@ -280,6 +308,15 @@ function Help({ open }: { open: boolean }) {
   const enter: Shortcut = { key: "Enter" };
   const sections: { title: string; rows: [string, Shortcut][] }[] = [
     {
+      title: t.decisions,
+      rows: [
+        [t.accept, shortcuts.accept],
+        [t.reject, shortcuts.reject],
+        [t.pickOption, { key: "1–9" }],
+        [t.stop, shortcuts.stop],
+      ],
+    },
+    {
       title: t.navigation,
       rows: [
         [t.palette, shortcuts.palette],
@@ -308,6 +345,7 @@ function Help({ open }: { open: boolean }) {
         [t.newLine, { ...enter, shift: true }],
         [t.mention, { key: "@" }],
         [t.command, { key: "/" }],
+        [t.mode, { key: "Tab", shift: true }],
         [t.cancelReply, { key: "Escape" }],
       ],
     },
