@@ -368,7 +368,7 @@ function DesktopSidebar() {
                 <span>{t.home}</span>
               </SidebarMenuButton>
               {waiting > 0 && (
-                <SidebarMenuBadge aria-label={t.waitingHome(waiting)} className="rounded-full bg-brand px-1.5 font-medium text-white peer-data-active/menu-button:text-white">
+                <SidebarMenuBadge aria-label={t.waitingHome(waiting)} className="rounded-full bg-brand px-1.5 font-medium text-white peer-hover/menu-button:text-white peer-data-active/menu-button:text-white">
                   {waiting}
                 </SidebarMenuBadge>
               )}
