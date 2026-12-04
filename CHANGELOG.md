@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.109.1 — 2026-12-04
+
+### Fixes
+- **web**: keep the Accueil badge count white on hover (#248)
+
 ## v0.109.0 — 2026-12-04
 
 ### Features
