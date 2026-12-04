@@ -46,7 +46,8 @@ import { typesForProfile } from "./integrations";
 import { viewPrompt, withViewAction } from "./views";
 import { PREVIEW_PROMPT, savePreviews } from "./previews";
 import { mediaPrompt, outboxDir, saveBotFiles } from "./bot-files";
-import type { CodeSessionRef, ViewAction } from "@agora/core";
+import { withVideoContext } from "./video";
+import type { CodeSessionRef, StoredVideoRef, TemplateRef, ViewAction } from "@agora/core";
 import { hasReadableVault, VAULT_PROMPT } from "./vaults";
 import { IMESSAGE_SIGN_IN_PROMPT, isImessageChat } from "./imessage";
 import { assignMailbox, decideMail, forwardedMailNote, mailPrompt, pendingMailPrompt } from "./mail-inbound";
@@ -478,7 +479,7 @@ async function loadAttachments(ids: string[], conversationId: string) {
     .where(and(eq(attachment.conversationId, conversationId), inArray(attachment.id, ids)));
 }
 
-type TriggerData = ({ attachments?: { id: string }[]; invocations?: Invocation[]; mentions?: string[]; viewAction?: ViewAction; via?: string; email?: { from?: string } } & NonNullable<Quoting>) | null;
+type TriggerData = ({ attachments?: { id: string }[]; invocations?: Invocation[]; mentions?: string[]; viewAction?: ViewAction; via?: string; email?: { from?: string }; video?: StoredVideoRef; template?: TemplateRef } & NonNullable<Quoting>) | null;
 
 async function localeOf(userId: string | null) {
   if (!userId) return null;
@@ -606,7 +607,7 @@ async function runTurn(turn: Turn) {
       : `Nouveaux messages du groupe depuis ta dernière intervention :\n\n${history}\n\n---\n\n${ask}`;
     // Skills invoked for this bot with "/".
     const invoked = (data?.invocations ?? []).filter((v) => v.kind !== "routine" && v.agentId === agentId);
-    text = withViewAction(await withInvocations(bot.hermesProfile, text, invoked), data?.viewAction);
+    text = await withVideoContext(withViewAction(await withInvocations(bot.hermesProfile, text, invoked), data?.viewAction), conversationId, data);
     system = await groupSystem({
       title: conv.title ?? "sans nom",
       selfName: bot.name,
@@ -616,7 +617,7 @@ async function runTurn(turn: Turn) {
       locale: await localeOf(trigger.authorUserId ?? turn.requestedBy),
     });
   } else {
-    text = withViewAction(await withInvocations(bot.hermesProfile, withQuote(trigger.text, data), data?.invocations ?? []), data?.viewAction);
+    text = await withVideoContext(withViewAction(await withInvocations(bot.hermesProfile, withQuote(trigger.text, data), data?.invocations ?? []), data?.viewAction), conversationId, data);
     // Forwarded to the bot's address: the person sent a mail, not a chat message (mail-inbound.ts).
     if (data?.via === "email") text = `${forwardedMailNote(data.email?.from)}\n\n${text}`;
     text = (await outOfSessionContext(conversationId, trigger.createdAt)) + text;

@@ -111,8 +111,10 @@ export function ChatMessage(props: {
   forwarded?: { authorName: string };
   mentionables: Mentionable[];
   onQuote?: (id: string) => void;
+  /** More chips beside the invocations (a moment of a video, a template). */
+  chips?: ReactNode;
 }) {
-  const { mine, lead, text, attachments = [], invocations = [], replyTo, forwarded, mentionables, onQuote } = props;
+  const { mine, lead, text, attachments = [], invocations = [], replyTo, forwarded, mentionables, onQuote, chips } = props;
   const t = useT(messages);
   if (!mine)
     return (
@@ -130,8 +132,9 @@ export function ChatMessage(props: {
       className={cn("flex min-w-0 flex-col gap-1.5", mine ? "items-end" : "items-start", attachments.length > 0 && "mt-1")}
       style={mine ? addressedAccent(text, mentionables) : undefined}
     >
-      {invocations.length > 0 && (
+      {(invocations.length > 0 || chips) && (
         <div className="flex flex-wrap justify-end gap-1.5">
+          {chips}
           {invocations.map((v) => (
             <Badge key={invocationKey(v)} variant="outline">
               {v.kind === "skill" ? <PackageIcon /> : v.kind === "routine" ? <ClockIcon /> : <PlugIcon />}

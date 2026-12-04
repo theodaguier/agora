@@ -463,6 +463,13 @@
       "when": 1796341186616,
       "tag": "0065_code_session_list_columns",
       "breakpoints": true
+    },
+    {
+      "idx": 66,
+      "version": "7",
+      "when": 1796343218403,
+      "tag": "0066_video_template",
+      "breakpoints": true
     }
   ]
 }

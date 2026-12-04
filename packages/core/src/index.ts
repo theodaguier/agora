@@ -29,6 +29,7 @@ export * from "./server";
 export * from "./previews";
 export * from "./artifact-kit";
 export * from "./media";
+export * from "./video";
 export * from "./devices";
 export * from "./model-names";
 export * from "./agent-colors";

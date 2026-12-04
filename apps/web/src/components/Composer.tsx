@@ -1,7 +1,7 @@
 import { rankByQuery } from "@agora/core";
 import { useQuery } from "@tanstack/react-query";
 import { useRouteContext } from "@tanstack/react-router";
-import { ChartIcon, ClockIcon, CloseIcon, FilesIcon, LayersIcon, ModelsIcon, PackageIcon, PlugIcon, PlusIcon, RedoIcon, SettingsIcon, TrashIcon } from "@/components/icons";
+import { ChartIcon, ClockIcon, CloseIcon, FilesIcon, LayersIcon, MaximizeIcon, ModelsIcon, PackageIcon, PlugIcon, PlusIcon, RedoIcon, SettingsIcon, TrashIcon } from "@/components/icons";
 import { useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref, type RefObject } from "react";
 import { Badge } from "@/components/ui/badge";
 import { InputGroupAddon, InputGroupButton, InputGroupTextarea } from "@/components/ui/input-group";
@@ -26,6 +26,9 @@ import { QuoteBlock } from "./MessageParts";
 import { ModelPicker } from "./ModelPicker";
 import { AttachButton, ComposerBar, ComposerBox, SendButton, composerField, type AttachHandle } from "./ComposerFrame";
 import { SlashMenu, type SlashItem } from "./SlashMenu";
+import { TemplateMenuItems, TemplatesDialog } from "./video/VideoTemplates";
+import { useVideoTemplates } from "@/lib/video";
+import type { VideoTemplate } from "@/lib/api";
 import { toastError } from "@/lib/feedback";
 
 const messages = defineMessages({
@@ -50,6 +53,7 @@ const messages = defineMessages({
     newBody: "The bot will forget everything said in this thread. Messages stay visible.",
     newAction: "Start over",
     remove: (name: string) => `Remove ${name}`,
+    removeMoment: "Don't attach this moment",
   },
   fr: {
     tooLarge: "Fichier trop lourd (2 Go max)",
@@ -72,8 +76,12 @@ const messages = defineMessages({
     newBody: "Le bot oubliera tout ce qui s'est dit dans ce fil. Les messages restent affichés.",
     newAction: "Recommencer",
     remove: (name: string) => `Retirer ${name}`,
+    removeMoment: "Ne pas joindre ce moment",
   },
 });
+
+/** What the message is about, beside the editor: a moment, a zone, a format (shown as chips, each removable). */
+export type ComposerContextChip = { key: string; label: string; icon: "clock" | "zone" | "format" };
 
 export type ComposerHandle = {
   addFiles: (files: FileList | File[]) => void;
@@ -96,7 +104,10 @@ type Props = {
   botTools: boolean;
   /** Bots that can be called with "@": the group's, or in a direct conversation your other bots, which the bot passes the message to. */
   mentionables?: AgentSummary[];
-  onSend: (text: string, attachments: (Attachment & { previewUrl?: string })[], invocations: Invocation[], mentions: string[]) => void;
+  onSend: (text: string, attachments: (Attachment & { previewUrl?: string })[], invocations: Invocation[], mentions: string[], extra: { templateId?: string }) => void;
+  /** Beside the video editor: what the message will point at. */
+  contextChips?: ComposerContextChip[];
+  onRemoveContext?: (key: string) => void;
   onTyping?: () => void;
   /** Message being answered, shown above the field until sent or cancelled. */
   replyTo?: ReplyTo | null;
@@ -212,7 +223,7 @@ export function usePendingFiles(conversationId: string, t: { tooLarge: string; u
   return { files, clearFiles, addFiles, removeFile };
 }
 
-export function Composer({ conversationId, placeholder, botTools, mentionables = noMentionables, onSend, onTyping, replyTo, onCancelReply, onStop, stopLabel, recipientId, ref }: Props) {
+export function Composer({ conversationId, placeholder, botTools, mentionables = noMentionables, onSend, onTyping, replyTo, onCancelReply, onStop, stopLabel, recipientId, contextChips = [], onRemoveContext, ref }: Props) {
   const tr = useT(replyMessages);
   const { user } = useRouteContext({ from: "/app" });
   const [text, setText] = useDraft(`${user.id}:chat:${conversationId}`);
@@ -222,6 +233,10 @@ export function Composer({ conversationId, placeholder, botTools, mentionables =
   const [dismissed, setDismissed] = useState(false);
   const [modelOpen, setModelOpen] = useState(false);
   const [contextOpen, setContextOpen] = useState(false);
+  /** A video template the message starts from (« + » › Modèles). */
+  const [template, setTemplate] = useState<VideoTemplate | null>(null);
+  const [library, setLibrary] = useState(false);
+  const templates = useVideoTemplates(botTools);
   const area = useRef<HTMLTextAreaElement>(null);
   const overlay = useRef<HTMLDivElement>(null);
   const picker = useRef<AttachHandle>(null);
@@ -337,7 +352,7 @@ export function Composer({ conversationId, placeholder, botTools, mentionables =
 
   const uploading = files.some((f) => f.status === "uploading");
   const ready = files.filter((f) => f.status === "done" && f.attachment);
-  const canSend = !uploading && (text.trim() !== "" || ready.length > 0 || invocations.length > 0);
+  const canSend = !uploading && (text.trim() !== "" || ready.length > 0 || invocations.length > 0 || !!template);
 
   const send = () => {
     if (!canSend) return;
@@ -349,11 +364,13 @@ export function Composer({ conversationId, placeholder, botTools, mentionables =
       ready.map((f) => ({ ...f.attachment!, previewUrl: f.previewUrl })),
       invocations,
       mentions,
+      { templateId: template?.id },
     );
     // The pending message retained its previews synchronously in onSend.
     setText("");
     clearFiles();
     setInvocations([]);
+    setTemplate(null);
   };
 
 
@@ -375,6 +392,30 @@ export function Composer({ conversationId, placeholder, botTools, mentionables =
             status={token.trigger !== "/" ? undefined : commandsFailed ? "error" : slash && commandsPending ? "loading" : undefined}
           />}
         <ComposerBox>
+          {(contextChips.length > 0 || template) && (
+            <InputGroupAddon align="block-start" className="flex-wrap">
+              {contextChips.map((c) => (
+                <Badge key={c.key} variant="secondary" className="tabular-nums">
+                  {c.icon === "clock" ? <ClockIcon /> : c.icon === "zone" ? <MaximizeIcon /> : <LayersIcon />}
+                  {c.label}
+                  {onRemoveContext && (
+                    <InputGroupButton size="icon-xs" aria-label={t.removeMoment} onClick={() => onRemoveContext(c.key)}>
+                      <CloseIcon />
+                    </InputGroupButton>
+                  )}
+                </Badge>
+              ))}
+              {template && (
+                <Badge variant="secondary">
+                  <LayersIcon />
+                  {template.name}
+                  <InputGroupButton size="icon-xs" aria-label={t.remove(template.name)} onClick={() => setTemplate(null)}>
+                    <CloseIcon />
+                  </InputGroupButton>
+                </Badge>
+              )}
+            </InputGroupAddon>
+          )}
           {invocations.length > 0 && (
             <InputGroupAddon align="block-start" className="flex-wrap">
               {invocations.map((v) => (
@@ -483,7 +524,23 @@ export function Composer({ conversationId, placeholder, botTools, mentionables =
             />
           </div>
           <ComposerBar
-            start={<AttachButton ref={picker} onFiles={addFiles} />}
+            start={
+              <AttachButton
+                ref={picker}
+                onFiles={addFiles}
+                menu={
+                  botTools && templates.length ? (
+                    <TemplateMenuItems
+                      onPick={(x) => {
+                        setTemplate(x);
+                        area.current?.focus();
+                      }}
+                      onAll={() => setLibrary(true)}
+                    />
+                  ) : undefined
+                }
+              />
+            }
             end={
               <>
                 {botTools && <ModelPicker conversationId={conversationId} open={modelOpen} onOpenChange={setModelOpen} />}
@@ -494,6 +551,16 @@ export function Composer({ conversationId, placeholder, botTools, mentionables =
           />
         </ComposerBox>
       </form>
+      {botTools && (
+        <TemplatesDialog
+          open={library}
+          onOpenChange={setLibrary}
+          onUse={(x) => {
+            setTemplate(x);
+            requestAnimationFrame(() => area.current?.focus());
+          }}
+        />
+      )}
     </>
   );
 }

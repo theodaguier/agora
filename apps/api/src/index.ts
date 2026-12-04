@@ -9,6 +9,7 @@ import { version } from "./version";
 import { admin } from "./routes/admin";
 import { agents } from "./routes/agents";
 import { artifacts, sharedArtifacts } from "./routes/artifacts";
+import { videoTemplates } from "./routes/video-templates";
 import { attachments } from "./routes/attachments";
 import { conversations, resumeQueues } from "./routes/conversations";
 import { codeSessions, internalCode, mySessions } from "./routes/code-sessions";
@@ -108,6 +109,7 @@ const app = new Hono()
   .route("/agents", agents)
   .route("/bot-requests", botRequests)
   .route("/artifacts", artifacts)
+  .route("/video-templates", videoTemplates)
   // Share links (`/s/<token>`, rewritten by Caddy / Vite): public when the artifact is shared by link.
   .route("/s", sharedArtifacts)
   .route("/attachments", attachments)

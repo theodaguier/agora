@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
 import { type AnyPgColumn, boolean, customType, date, doublePrecision, index, integer, jsonb, pgTable, primaryKey, text, timestamp, unique, uniqueIndex } from "drizzle-orm/pg-core";
-import type { UiMode, AbsenceKind, ProjectBotAccess, ProjectContextAuthor, ProjectResource, ProjectStatus, ArtifactShareMode, BotWebhookStatus, CodeAccount, CodeCommand, CodeEngine, CodeGit, CodeIssue, CodeMergeMethod, CodePriority, CodeSessionStatus, CodeStep, CodeTodo, CodeUsage, CodeWorktree, GitHubMergeRequestStatus, IntegrationType, McpEnvField, VaultItemKind, VaultKind, VaultRequestKind, VaultRequestStatus, WeeklyHours } from "@agora/core";
+import type { UiMode, AbsenceKind, ProjectBotAccess, ProjectContextAuthor, ProjectResource, ProjectStatus, ArtifactShareMode, VideoManifest, VideoVariable, BotWebhookStatus, CodeAccount, CodeCommand, CodeEngine, CodeGit, CodeIssue, CodeMergeMethod, CodePriority, CodeSessionStatus, CodeStep, CodeTodo, CodeUsage, CodeWorktree, GitHubMergeRequestStatus, IntegrationType, McpEnvField, VaultItemKind, VaultKind, VaultRequestKind, VaultRequestStatus, WeeklyHours } from "@agora/core";
 import type { ImplicitCall } from "../group";
 
 const bytea = customType<{ data: Buffer }>({ dataType: () => "bytea" });
@@ -626,6 +626,35 @@ export const artifact = pgTable(
     ...timestamps,
   },
   (t) => [unique("artifact_conversation_slug").on(t.conversationId, t.slug)],
+);
+
+/**
+ * A video template: made from a video in the editor, it keeps what changes from one video to the
+ * next (`variables`, each one variable or kept as it is) and where the bot renders it from (the
+ * source video's manifest). A message starting from it (data.template) gives the bot all of it.
+ * Every member of the instance sees the templates; their author or an admin deletes them.
+ */
+export const videoTemplate = pgTable(
+  "video_template",
+  {
+    id: text("id").primaryKey(),
+    name: text("name").notNull(),
+    createdBy: text("created_by").references(() => user.id, { onDelete: "set null" }),
+    /** The conversation the source video was sent in. */
+    conversationId: text("conversation_id").references(() => conversation.id, { onDelete: "set null" }),
+    /** The source video (it may be deleted since: the template keeps its manifest and path). */
+    attachmentId: text("attachment_id"),
+    sourceName: text("source_name").notNull(),
+    sourcePath: text("source_path"),
+    manifest: jsonb("manifest").$type<VideoManifest>(),
+    variables: jsonb("variables").$type<(VideoVariable & { variable: boolean })[]>().default([]).notNull(),
+    formats: jsonb("formats").$type<string[]>().default([]).notNull(),
+    duration: doublePrecision("duration").default(0).notNull(),
+    /** A frame of the video, as a small JPEG data URL (shown in the library). */
+    poster: text("poster"),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (t) => [index("video_template_created_idx").on(t.createdAt)],
 );
 
 /** A version of an artifact: the HTML file of the conversation its reply saved (deleted with it). */

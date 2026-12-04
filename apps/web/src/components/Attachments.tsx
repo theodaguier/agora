@@ -10,10 +10,12 @@ import { fileKind, isAudio, isImage, isVideo } from "@/lib/files";
 import { formatSize } from "@/lib/format";
 import { FileTile } from "@/components/FileTile";
 import { cn } from "@/lib/utils";
+import { isHiddenFile, useVideoOpener } from "@/lib/video";
+import { shortClock } from "@agora/core";
 
 const shownMessages = defineMessages({
-  en: { download: (name: string) => `Download ${name}`, downloadShort: "Download", failed: "Failed", remove: (name: string) => `Remove ${name}`, close: "Close", play: "Play", pause: "Pause", seek: "Position", fullscreen: "Full screen", gone: "File not found" },
-  fr: { download: (name: string) => `Télécharger ${name}`, downloadShort: "Télécharger", failed: "Échec", remove: (name: string) => `Retirer ${name}`, close: "Fermer", play: "Lire", pause: "Pause", seek: "Position", fullscreen: "Plein écran", gone: "Fichier introuvable" },
+  en: { download: (name: string) => `Download ${name}`, downloadShort: "Download", failed: "Failed", remove: (name: string) => `Remove ${name}`, close: "Close", play: "Play", pause: "Pause", seek: "Position", fullscreen: "Full screen", gone: "File not found", openEditor: "Open in the editor", versionAndLength: (v: number | null, d: string) => (v ? `Version ${v}, ${d}` : d) },
+  fr: { download: (name: string) => `Télécharger ${name}`, downloadShort: "Télécharger", failed: "Échec", remove: (name: string) => `Retirer ${name}`, close: "Fermer", play: "Lire", pause: "Pause", seek: "Position", fullscreen: "Plein écran", gone: "Fichier introuvable", openEditor: "Ouvrir dans l’éditeur", versionAndLength: (v: number | null, d: string) => (v ? `Version ${v}, ${d}` : d) },
 });
 
 type Shown = Attachment & { previewUrl?: string };
@@ -200,14 +202,34 @@ function Progress({ time, duration, onSeek, label, className }: { time: number; 
  * while it waits, a white play button and its length in a corner; on hover a bar with play, time,
  * where it is and fullscreen. A file that can't be read is shown as a file, not a black box.
  */
-function VideoTile({ a, className, videoClassName }: { a: Shown; className?: string; /** Its size limits: the video keeps its own proportions within them. */ videoClassName?: string }) {
+function VideoTile({ a, className, videoClassName, bare }: { a: Shown; className?: string; /** Its size limits: the video keeps its own proportions within them. */ videoClassName?: string; /** Without the editor's foot (the tile inside it). */ bare?: boolean }) {
   const t = useT(shownMessages);
   const m = useMedia<HTMLVideoElement>();
   const box = useRef<HTMLDivElement>(null);
   const [broken, setBroken] = useState(false);
   const started = m.started;
   const src = a.previewUrl ?? attachmentUrl(a.id);
+  const opener = useVideoOpener();
   if (broken) return <Unplayable a={a} />;
+  // In a conversation wide enough for the editor: the video gets a foot, its name and « Ouvrir dans l'éditeur ».
+  if (opener && !bare && !a.previewUrl) {
+    const label = opener.label(a.id);
+    return (
+      <div className={cn("flex w-fit max-w-full flex-col overflow-hidden border bg-card", className)}>
+        <VideoTile a={a} videoClassName={videoClassName} bare />
+        <div className="flex items-center gap-3 py-2.5 pr-3 pl-4">
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-sm font-medium">{label?.title ?? a.name}</p>
+            <p className="text-xs text-muted-foreground tabular-nums">{t.versionAndLength(label?.version ?? null, shortClock(m.duration))}</p>
+          </div>
+          <Button size="sm" onClick={() => opener.open(a.id)}>
+            {t.openEditor}
+          </Button>
+        </div>
+        <video ref={m.ref} src={`${src}#t=0.1`} preload="metadata" {...m.events} className="hidden" />
+      </div>
+    );
+  }
   return (
     <div ref={box} className={cn("group/video relative w-fit max-w-full overflow-hidden bg-black", className)}>
       {/* « #t=0.1 »: the browser paints the first frame instead of black. */}
@@ -355,7 +377,9 @@ function AudioCard({ a, className }: { a: Shown; className?: string }) {
 }
 
 /** The attachments by how they are shown; a file saved without a type is known by its extension. */
-function sortShown(items: Shown[]) {
+function sortShown(all: Shown[]) {
+  // A video's manifest is for the editor, not a file to read.
+  const items = all.filter((a) => !isHiddenFile(a));
   const kind = (a: Shown) => {
     if (isImage(a.mime)) return "image";
     if (isVideo(a.mime)) return "video";

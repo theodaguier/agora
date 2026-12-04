@@ -91,6 +91,12 @@ import { useMentionables } from "@/lib/people";
 import { shortcuts, useShortcut } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 import { openBeside, readSize, tabPath, useTabPlace, writeSize, type TabPlace } from "@/lib/workspace";
+import { VideoEditor, type EditorContext, type VideoEditorHandle } from "@/components/video/VideoEditor";
+import { useVideoItems, videoFamily, VideoOpenContext, type VideoOpener } from "@/lib/video";
+import { timecode, type VideoRef } from "@agora/core";
+import { ClockIcon, LayersIcon, MaximizeIcon } from "@/components/icons";
+import { Badge } from "@/components/ui/badge";
+import { uploadAttachment } from "@/lib/api";
 
 /** Distance from the bottom under which the conversation still follows new messages. */
 const STICK_PX = 80;
@@ -134,6 +140,9 @@ const authorKey = (a: Author) => (a ? `${a.kind}:${a.id}` : "event");
 
 const strings = defineMessages({
   en: {
+    atMoment: (tc: string) => `At ${tc}`,
+    zone: "Zone",
+    formatOnly: (f: string) => `${f} only`,
     byMail: ", by mail",
     mailFrom: (from: string) => `, mail from ${from}`,
     sendFailed: "Message not sent. Try again.",
@@ -165,6 +174,9 @@ const strings = defineMessages({
     openProfile: (name: string) => `See ${name}'s profile and tasks`,
   },
   fr: {
+    atMoment: (tc: string) => `À ${tc}`,
+    zone: "Zone",
+    formatOnly: (f: string) => `${f} seulement`,
     byMail: ", par mail",
     mailFrom: (from: string) => `, mail de ${from}`,
     sendFailed: "Message non envoyé. Réessaie.",
@@ -562,7 +574,7 @@ function useWindowFileDrop(root: RefObject<HTMLElement | null>, place: TabPlace,
 }
 
 /** Side panels' widths when first opened (then as last resized, per kind). */
-const SIDE_WIDTHS = { info: 320, search: 320, files: 320, pins: 320, screen: 560, code: 600, preview: 520 } as const;
+const SIDE_WIDTHS = { info: 320, search: 320, files: 320, pins: 320, screen: 560, code: 600, preview: 520, video: 820 } as const;
 type SideKind = keyof typeof SIDE_WIDTHS;
 
 /** The conversation route (mobile: one screen at a time; on desktop, the workspace shows it in a tab). */
@@ -619,7 +631,7 @@ export function ConversationView({ conversationId, focus }: { conversationId: st
    * closed, it keeps its tabs for the next time it opens. `previewKey`: an HTML mockup (`<turnId>:<index>`,
    * see findPreview), in the side panel's place too.
    */
-  const { panel, codeSession, codeTabs, previewKey } = useConversationSide(user.id, conversationId);
+  const { panel, codeSession, codeTabs, previewKey, videoKey = null } = useConversationSide(user.id, conversationId);
   const sideSetter =
     <K extends keyof ConversationSide>(key: K) =>
     (action: SetStateAction<ConversationSide[K]>) =>
@@ -628,10 +640,12 @@ export function ConversationView({ conversationId, focus }: { conversationId: st
   const setCodeSession = sideSetter("codeSession");
   const setCodeTabs = sideSetter("codeTabs");
   const setPreviewKey = sideSetter("previewKey");
+  const setVideoKey = sideSetter("videoKey");
   useEffect(() => {
     if (panel) {
       setCodeSession(null);
       setPreviewKey(null);
+      setVideoKey(null);
     }
   }, [panel]);
   /** Brings a session to the front of the panel, in a tab of its own (a new one each time for `new`). */
@@ -639,6 +653,7 @@ export function ConversationView({ conversationId, focus }: { conversationId: st
     const tab = id === NEW_CODE_SESSION ? newCodeSessionId() : id;
     setPanel(null);
     setPreviewKey(null);
+    setVideoKey(null);
     setCodeTabs((tabs) => (tabs.includes(tab) ? tabs : [...tabs, tab]));
     setCodeSession(tab);
   };
@@ -651,8 +666,20 @@ export function ConversationView({ conversationId, focus }: { conversationId: st
   const openPreview = (key: string) => {
     setPanel(null);
     setCodeSession(null);
+    setVideoKey(null);
     setPreviewKey(key);
   };
+  /** A video in the editor, beside the thread (left of it, the thread on the right as in Figma « 2 · Éditeur »). */
+  const openVideo = (attachmentId: string) => {
+    setPanel(null);
+    setCodeSession(null);
+    setPreviewKey(null);
+    setVideoKey(attachmentId);
+  };
+  const editor = useRef<VideoEditorHandle>(null);
+  const [videoContext, setVideoContext] = useState<EditorContext | null>(null);
+  /** Chips removed from the composer, with what they showed then: they come back once it changes. */
+  const [removedChips, setRemovedChips] = useState<Record<string, string>>({});
   const preview = previewKey ? findPreview(previewKey, turns, messages) : null;
   // Room for a panel beside the thread: this conversation's width, the screen's until it is measured.
   const screenWide = useWide();
@@ -782,11 +809,11 @@ export function ConversationView({ conversationId, focus }: { conversationId: st
       }
     : null;
 
-  const send = async (text: string, attachments: Sending["attachments"], invocations: Invocation[], mentions: string[], reply?: ReplyTo, viewAction?: ViewAction) => {
+  const send = async (text: string, attachments: Sending["attachments"], invocations: Invocation[], mentions: string[], reply?: ReplyTo, viewAction?: ViewAction, extra: { video?: VideoRef; templateId?: string } = {}) => {
     for (const attachment of attachments) pendingPreviews.adopt(attachment.previewUrl);
     // A bot is replying: the message waits above the composer, and goes once the bots are done.
     if (turns.length && !viewAction) {
-      const input = { text, attachmentIds: attachments.map((a) => a.id), invocations, mentions, replyTo: reply?.id };
+      const input = { text, attachmentIds: attachments.map((a) => a.id), invocations, mentions, replyTo: reply?.id, ...extra };
       try {
         const res = await api<{ queued?: QueuedMessageDto[]; sent?: Message }>(conversationPath(conversationId, "/queue"), { method: "POST", body: JSON.stringify(input) });
         if (res.queued) qc.setQueryData(queueQuery(conversationId).queryKey, res.queued);
@@ -812,6 +839,7 @@ export function ConversationView({ conversationId, focus }: { conversationId: st
         mentions,
         replyTo: reply?.id,
         viewAction,
+        ...extra,
       });
       qc.setQueryData<Message[]>(messagesQuery(conversationId).queryKey, (old) => old && insertMessage(old, message));
       setSending((xs) => xs.map((x) => (x.key === key ? { ...x, id: message.id } : x)));
@@ -893,9 +921,21 @@ export function ConversationView({ conversationId, focus }: { conversationId: st
   const sessionPulls = new Set((convSessions ?? []).flatMap((cs) => (cs.git?.repo && cs.git.pr ? [`${cs.git.repo.toLowerCase()}#${cs.git.pr.number}`] : [])));
   const shownSessions = new Set([...messages.flatMap((m) => m.data?.codeSessions ?? []), ...turns.flatMap((t) => t.codeSessions ?? [])].map((s) => s.id));
 
-  const sideKind: SideKind | null = codeSession ? "code" : previewKey ? "preview" : panel && conv ? panel : null;
+  const sideKind: SideKind | null = codeSession ? "code" : previewKey ? "preview" : videoKey && wide ? "video" : panel && conv ? panel : null;
   const sideView =
-    codeSession ? (
+    sideKind === "video" && videoKey ? (
+      <VideoEditor
+        ref={editor}
+        conversationId={conversationId}
+        attachmentId={videoKey}
+        messages={messages}
+        busy={turns.length > 0}
+        onSelect={setVideoKey}
+        onClose={() => setVideoKey(null)}
+        onContext={setVideoContext}
+        onRequest={(text, ref) => void send(text, [], [], [], undefined, undefined, { video: ref })}
+      />
+    ) : codeSession ? (
       <CodeSessionPanel
         conversationId={conversationId}
         tabs={codeTabs}
@@ -948,6 +988,68 @@ export function ConversationView({ conversationId, focus }: { conversationId: st
         onDetach={panel === "screen" ? (beside?.(tabPath.screen(conversationId), () => setPanel(null)) ?? undefined) : undefined}
       />
     ) : null;
+
+  /* ---------- the video editor's side of the composer ---------- */
+  const videoItems = useVideoItems(messages);
+  const videoOpener: VideoOpener | null = wide
+    ? {
+        open: openVideo,
+        label: (id) => {
+          const fam = videoFamily(videoItems, id);
+          if (!fam.current) return null;
+          const numbered = fam.versions.length > 1 || !!fam.current.manifest?.version;
+          return { title: fam.current.manifest?.title ?? fam.current.attachment.name, version: numbered ? (fam.version?.version ?? null) : null };
+        },
+      }
+    : null;
+  const ctxRef = sideKind === "video" ? videoContext?.ref : undefined;
+  const ctxFps = videoContext?.fps ?? 60;
+  const chipSignature = (key: string) =>
+    !ctxRef ? "" : key === "moment" ? `${ctxRef.attachmentId}:${ctxRef.start}:${ctxRef.end ?? ""}` : key === "zone" ? JSON.stringify(ctxRef.zone ?? null) : `${ctxRef.format ?? ""}`;
+  const chipShown = (key: string) => removedChips[key] === undefined || removedChips[key] !== chipSignature(key);
+  const contextChips = ctxRef
+    ? [
+        ...(chipShown("moment")
+          ? [{ key: "moment", icon: "clock" as const, label: ctxRef.end !== undefined ? `${timecode(ctxRef.start, ctxFps)} – ${timecode(ctxRef.end, ctxFps)}` : t.atMoment(timecode(ctxRef.start, ctxFps)) }]
+          : []),
+        ...(ctxRef.zone && chipShown("zone") && chipShown("moment") ? [{ key: "zone", icon: "zone" as const, label: t.zone }] : []),
+        ...(ctxRef.format && chipShown("format") && chipShown("moment") ? [{ key: "format", icon: "format" as const, label: t.formatOnly(ctxRef.format) }] : []),
+      ]
+    : [];
+  /** What the next message points at: the editor's moment, without the chips taken off. */
+  const effectiveRef = (): VideoRef | undefined => {
+    if (!ctxRef || !chipShown("moment")) return undefined;
+    const { zone, format, ...rest } = ctxRef;
+    return { ...rest, ...(zone && chipShown("zone") && { zone }), ...(format && chipShown("format") && { format }) };
+  };
+  /** A message written in the editor: its moment and zone, or the template it starts from, as chips above it. */
+  const messageChips = (m: Message) => {
+    const v = m.data?.video;
+    const tpl = m.data?.template;
+    if (!v && !tpl) return undefined;
+    return (
+      <>
+        {v && !v.whole && (
+          <Badge variant="outline" className="cursor-pointer tabular-nums" onClick={() => wide && openVideo(v.attachmentId)}>
+            <ClockIcon />
+            {v.end !== undefined ? `${timecode(v.start)} – ${timecode(v.end)}` : timecode(v.start)}
+          </Badge>
+        )}
+        {v?.zone && (
+          <Badge variant="outline">
+            <MaximizeIcon />
+            {t.zone}
+          </Badge>
+        )}
+        {tpl && (
+          <Badge variant="outline">
+            <LayersIcon />
+            {tpl.name}
+          </Badge>
+        )}
+      </>
+    );
+  };
 
   // A shell block's « Exécuter »: the bot runs it with its own terminal (its approvals apply) and reads the result.
   const runCommand = (command: string, language: string) =>
@@ -1118,6 +1220,7 @@ export function ConversationView({ conversationId, focus }: { conversationId: st
                         forwarded={m.data?.forwarded}
                         mentionables={mentions}
                         onQuote={jumpTo}
+                        chips={messageChips(m)}
                       />
                     </MessageRow>
                     ) : (
@@ -1147,6 +1250,7 @@ export function ConversationView({ conversationId, focus }: { conversationId: st
                         forwarded={m.data?.forwarded}
                         mentionables={mentions}
                         onQuote={jumpTo}
+                        chips={messageChips(m)}
                       />
                     </MessageRow>
                       </Post>
@@ -1324,9 +1428,22 @@ export function ConversationView({ conversationId, focus }: { conversationId: st
             botTools={!!directBot}
             mentionables={group ? conv.agents : relayBots}
             recipientId={directPerson?.id}
-            onSend={(text, attachments, invocations, mentions) => {
-              send(text, attachments, invocations, mentions, replyTo ?? undefined);
+            contextChips={contextChips}
+            onRemoveContext={(key) => setRemovedChips((r) => ({ ...r, [key]: chipSignature(key) }))}
+            onSend={(text, attachments, invocations, mentions, { templateId }) => {
+              const reply = replyTo ?? undefined;
               setReplyTo(null);
+              const video = effectiveRef();
+              if (!video) return void send(text, attachments, invocations, mentions, reply, undefined, { templateId });
+              // The frame on screen goes with it, the zone drawn on it: the bot sees what is pointed at.
+              void (async () => {
+                const frame = await editor.current?.capture().catch(() => null);
+                editor.current?.reset();
+                const shot = frame
+                  ? await uploadAttachment(conversationId, new File([frame], `${timecode(video.start).replaceAll(":", "-")}.jpg`, { type: "image/jpeg" })).catch(() => null)
+                  : null;
+                await send(text, shot ? [...attachments, shot] : attachments, invocations, mentions, reply, undefined, { video, templateId });
+              })();
             }}
             onTyping={onTyping}
             replyTo={replyTo}
@@ -1344,6 +1461,7 @@ export function ConversationView({ conversationId, focus }: { conversationId: st
 
   return (
     <ConversationFilesProvider messages={messages}>
+      <VideoOpenContext.Provider value={videoOpener}>
       <WideProvider value={wide}>
         {/* A conversation with a bot is dressed in its colour (your bubbles, send, primary buttons). */}
         <div ref={measured.ref} className="flex h-full min-w-0 flex-1" style={directBot ? ({ "--bot": agentAccent(directBot.avatar.color), "--bot-foreground": "#fff" } as CSSProperties) : undefined}>
@@ -1351,10 +1469,27 @@ export function ConversationView({ conversationId, focus }: { conversationId: st
             // The thread and its side panel, the line between them dragged to share the width.
             <ResizablePanelGroup orientation="horizontal" className="min-w-0 flex-1">
               {/* The panel's box scrolls (overflow: auto): anything overflowing let the whole thread slide up under the tab bar. Clipped, it can't scroll. */}
+              {/* The editor left of the thread; the thread keeps its place in the tree, so it isn't mounted again (nor scrolled back to the top). */}
+              {sideKind === "video" && sideView && (
+                <>
+                  <ResizablePanel
+                    key="video"
+                    id={`video-${conversationId}`}
+                    defaultSize={readSize("side.video", SIDE_WIDTHS.video)}
+                    minSize={520}
+                    maxSize="80%"
+                    groupResizeBehavior="preserve-pixel-size"
+                    onResize={(size, _, prev) => prev && writeSize("side.video", size.inPixels)}
+                  >
+                    {sideView}
+                  </ResizablePanel>
+                  <ResizableHandle />
+                </>
+              )}
               <ResizablePanel id={`thread-${conversationId}`} minSize={320} style={NO_SCROLL}>
                 {thread}
               </ResizablePanel>
-              {sideKind && sideView && (
+              {sideKind && sideKind !== "video" && sideView && (
                 <>
                   <ResizableHandle />
                   <ResizablePanel
@@ -1380,6 +1515,7 @@ export function ConversationView({ conversationId, focus }: { conversationId: st
           )}
         </div>
       </WideProvider>
+      </VideoOpenContext.Provider>
     </ConversationFilesProvider>
   );
 }
