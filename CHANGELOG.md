@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.110.0 — 2026-12-04
+
+### Features
+- **home**: what is going on on the left, what waits for a decision on the right (#250)
+
 ## v0.109.1 — 2026-12-04
 
 ### Fixes
