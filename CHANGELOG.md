@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.115.0 — 2026-12-07
+
+### Features
+- code sessions run on your Mac or the server too, all in Orca (#255)
+
 ## v0.114.0 — 2026-12-07
 
 ### Features
