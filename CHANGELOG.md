@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.115.1 — 2026-12-07
+
+### Other
+- **web**: agents' figures no longer keep WebKit busy (#256)
+
 ## v0.115.0 — 2026-12-07
 
 ### Features
