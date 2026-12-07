@@ -5,7 +5,7 @@ runs it (apps/api/src/code-sessions.ts). Every step Claude Code takes shows up
 live in the conversation; its owner can write to it while it works, approve
 or deny the actions it asks about, and stop it.
 
-    claude_code_start(task, title, repo, branch, project, engine, model)   start, return right away
+    claude_code_start(task, title, repo, branch, project, engine, model, machine)   start, return right away
     claude_code_wait(session_id)                     wait for it (short tasks only)
     claude_code_send(session_id, message)            another instruction, return right away
     claude_code_stop(session_id)
@@ -138,7 +138,7 @@ def claude_code_start(args: dict, session_id: str = "", **_: Any) -> str:
     if not task:
         return _error("task is required")
     body = {"hermes_session": session_id, "task": task}
-    for key in ("title", "repo", "branch", "project", "engine", "model", "effort"):
+    for key in ("title", "repo", "branch", "project", "engine", "model", "effort", "machine"):
         if args.get(key):
             body[key] = str(args[key])
     try:
@@ -277,6 +277,12 @@ START = {
                 "description": "Name of a directory on the server (letters, digits, . _ -). When it holds a clone of a GitHub "
                                "repository, the session gets a worktree of that clone of its own, as with `repo`; otherwise the sessions "
                                "with the same project share the directory. Default: a new directory.",
+            },
+            "machine": {
+                "type": "string",
+                "description": "Name of a machine of Settings › Machines that takes code sessions, to run the session there instead of the server "
+                               "(in a worktree its Orca makes, on its own agent logins); `server` for the server. Default: the organization's "
+                               "default machine for sessions, else the server. Only when the owner asked for a machine.",
             },
             "engine": {
                 "type": "string",

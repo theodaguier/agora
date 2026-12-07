@@ -41,8 +41,11 @@ import { requireUser, type AppEnv } from "../middleware";
 import { allowedClaudeCodeModels } from "../models";
 import type { ModelInfo, Reasoning } from "../hermes";
 import { repoEnv, RepoEnvError, saveRepoEnv } from "../repo-env";
+import { listCodeMachines, MachineError, machineEngines, sessionMachine, type HostRow } from "../code-machine";
 
 const TEXT_MAX = 20_000;
+/** A bot asking for the server rather than a machine. */
+const SERVER = /^(server|serveur|agora)$/i;
 const MODE = z.enum(["default", "acceptEdits", "plan", "bypassPermissions"]);
 const ENGINE = z.enum(CODE_ENGINES as [CodeEngine, ...CodeEngine[]]);
 /** Files uploaded to the conversation (POST /conversations/:id/attachments), joined to an instruction. */
@@ -53,6 +56,27 @@ async function attachmentsOf(conversationId: string, ids: string[]) {
   if (!ids.length) return [];
   const rows = await db.select().from(schema.attachment).where(and(eq(schema.attachment.conversationId, conversationId), inArray(schema.attachment.id, ids)));
   return rows.length === new Set(ids).size ? ids.map((id) => rows.find((r) => r.id === id)!) : null;
+}
+
+/**
+ * The machine a new session runs on (code-machine.ts): the one asked for, else the default one of
+ * Settings › Machines when it has the engine; null: the server. `server`: the server, asked for.
+ */
+async function machineFor(engine: CodeEngine, asked: { id?: string | null; name?: string | null; server?: boolean }): Promise<{ host: HostRow | null } | { error: string; message: string }> {
+  if (asked.server) return { host: null };
+  const explicit = !!(asked.id || asked.name);
+  try {
+    const host = await sessionMachine(explicit ? asked : null);
+    if (host && !machineEngines(host).includes(engine)) {
+      if (explicit) return { error: "engine_not_on_machine", message: `${engine} isn't installed on ${host.name}. Pick another engine or machine.` };
+      // The default machine doesn't have it: the server does the work.
+      return { host: null };
+    }
+    return { host };
+  } catch (err) {
+    if (err instanceof MachineError) return { error: "unknown_machine", message: err.message };
+    throw err;
+  }
 }
 
 function failure(c: Context, err: unknown) {
@@ -91,13 +115,17 @@ export const codeSessions = new Hono<AppEnv>()
         effort: z.string().max(20).nullable().optional(),
         fast: z.boolean().optional(),
         mode: MODE.optional(),
+        /** The machine it runs on; null: the server; absent: the default one. */
+        hostId: z.string().max(100).nullable().optional(),
       })
       .refine((b) => b.task || b.attachmentIds.length)
       .safeParse(await c.req.json().catch(() => ({})));
     if (!body.success) return c.json({ error: "invalid" }, 400);
     const { engine } = body.data;
     if (!canUseEngine(me, engine)) return c.json({ error: "forbidden" }, 403);
-    if (!engineBin(engine)) return c.json({ error: "engine_not_installed" }, 400);
+    const where = await machineFor(engine, { id: body.data.hostId, server: body.data.hostId === null });
+    if ("error" in where) return c.json(where, 400);
+    if (!where.host && !engineBin(engine)) return c.json({ error: "engine_not_installed" }, 400);
     const files = await attachmentsOf(conv.conversation.id, body.data.attachmentIds);
     if (!files) return c.json({ error: "unknown_attachment" }, 400);
     const info = modelOf(await modelsOf(engine, me.id), body.data.model);
@@ -120,6 +148,7 @@ export const codeSessions = new Hono<AppEnv>()
       repo: body.data.repo,
       mode: body.data.mode,
       files,
+      host: where.host,
     }).then((s) => c.json(s), (err) => failure(c, err));
   })
 
@@ -129,6 +158,15 @@ export const codeSessions = new Hono<AppEnv>()
     const conv = await loadConversation(me.id, c.req.param("id")!);
     if (!conv) return c.json({ error: "not_found" }, 404);
     return c.json(availableEngines(me));
+  })
+
+  /** The machines a new session can run on (Settings › Machines), with the engines each one has. */
+  .get("/machines", async (c) => {
+    const me = c.get("user");
+    const conv = await loadConversation(me.id, c.req.param("id")!);
+    if (!conv) return c.json({ error: "not_found" }, 404);
+    if (!canUseCodeSessions(me)) return c.json([]);
+    return c.json(await listCodeMachines());
   })
 
   /** Models the owner may give a session on an engine (Claude Code's list minus the ones an admin blocked for them). */
@@ -449,13 +487,17 @@ export const internalCode = new Hono()
         effort: z.string().trim().max(20).optional(),
         repo: z.string().max(300).optional(),
         branch: z.string().max(200).optional(),
+        machine: z.string().trim().max(40).optional(),
       })
       .safeParse(await c.req.json().catch(() => ({})));
     if (!body.success) return c.json({ error: "invalid", detail: body.error.issues[0]?.message }, 400);
     const { engine } = body.data;
     const turn = await ownerTurn(body.data.hermes_session, engine);
     if ("error" in turn) return c.json(turn, 403);
-    if (!engineBin(engine)) return c.json({ error: "engine_not_installed", message: `${engine} is not installed on the server. Leave engine out for Claude Code.` }, 400);
+    const asked = body.data.machine;
+    const where = await machineFor(engine, { name: asked && !SERVER.test(asked) ? asked : null, server: !!asked && SERVER.test(asked) });
+    if ("error" in where) return c.json(where, 400);
+    if (!where.host && !engineBin(engine)) return c.json({ error: "engine_not_installed", message: `${engine} is not installed on the server. Leave engine out for Claude Code.` }, 400);
     const model = body.data.model ? await allowedModel(engine, turn.requestedBy, body.data.model) : undefined;
     if (model && "error" in model) return c.json(model, 400);
     const reasoning = { effort: body.data.effort || null, fast: false };
@@ -483,6 +525,7 @@ export const internalCode = new Hono()
       repo: body.data.repo,
       branch: body.data.branch,
       webhookId: turn.webhook ? await webhookOfDelivery(turn.webhook) : null,
+      host: where.host,
     }).then(
       async (s) => {
         // Its card goes into the bot's reply, where the bot is in its text; the turn just ended: a line of its own.

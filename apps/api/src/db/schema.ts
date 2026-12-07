@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
 import { type AnyPgColumn, boolean, customType, date, doublePrecision, index, integer, jsonb, pgTable, primaryKey, text, timestamp, unique, uniqueIndex } from "drizzle-orm/pg-core";
-import type { UiMode, AbsenceKind, ProjectBotAccess, ProjectContextAuthor, ProjectResource, ProjectStatus, ArtifactShareMode, VideoManifest, VideoVariable, BotWebhookStatus, CodeAccount, CodeCommand, CodeEngine, CodeGit, CodeIssue, CodeMergeMethod, CodePriority, CodeSessionStatus, CodeStep, CodeTodo, CodeUsage, CodeWorktree, GitHubMergeRequestStatus, IntegrationType, McpEnvField, VaultItemKind, VaultKind, VaultRequestKind, VaultRequestStatus, WeeklyHours } from "@agora/core";
+import type { UiMode, AbsenceKind, ProjectBotAccess, ProjectContextAuthor, ProjectResource, ProjectStatus, ArtifactShareMode, VideoManifest, VideoVariable, BotWebhookStatus, CodeAccount, CodeCommand, CodeEngine, CodeGit, CodeIssue, CodeMachineTools, CodeMergeMethod, CodePriority, CodeSessionStatus, CodeStep, CodeTodo, CodeUsage, CodeWorktree, GitHubMergeRequestStatus, IntegrationType, McpEnvField, VaultItemKind, VaultKind, VaultRequestKind, VaultRequestStatus, WeeklyHours } from "@agora/core";
 import type { ImplicitCall } from "../group";
 
 const bytea = customType<{ data: Buffer }>({ dataType: () => "bytea" });
@@ -537,6 +537,8 @@ export const codeSession = pgTable(
     /** The GitHub issue it works on, linked by the session itself (link_issue) or detached by its owner. */
     issue: jsonb("issue").$type<CodeIssue>(),
     cwd: text("cwd").notNull(),
+    /** The machine it runs on (Settings › Machines, code-machine.ts); null: the server. `cwd` is a path of that machine. */
+    hostId: text("host_id"),
     /** GitHub repository (owner/name) cloned into `cwd` at the start. */
     repo: text("repo"),
     /** Last state read of the clone (code-git.ts). */
@@ -1277,6 +1279,10 @@ export const sshHost = pgTable("ssh_host", {
   hostKeys: text("host_keys"),
   hostKeyFingerprint: text("host_key_fingerprint"),
   excludedAgentIds: jsonb("excluded_agent_ids").$type<string[]>().default([]).notNull(),
+  /** Code sessions may run on it (code-machine.ts), in worktrees its Orca makes. */
+  codeSessions: boolean("code_sessions").default(false).notNull(),
+  /** The agent CLIs and Orca found on it at its last check (probeCodeMachine). */
+  codeTools: jsonb("code_tools").$type<CodeMachineTools>(),
   lastUsedAt: timestamp("last_used_at"),
   createdBy: text("created_by").references(() => user.id, { onDelete: "set null" }),
   ...timestamps,

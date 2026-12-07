@@ -49,6 +49,11 @@ export const CODE_TOOLS = [
           description:
             "Name of a directory on the server (letters, digits, . _ -). When it holds a clone of a GitHub repository, the session gets a worktree of that clone of its own, as with `repo`; otherwise the sessions with the same project share the directory. Default: a new directory.",
         },
+        machine: {
+          type: "string",
+          description:
+            "Name of a machine of Settings › Machines that takes code sessions, to run the session there instead of the server (in a worktree its Orca makes, on its own agent logins); `server` for the server. Default: the organization's default machine for sessions, else the server. Only when the owner asked for a machine.",
+        },
         engine: {
           type: "string",
           enum: ["claude", "codex", "cursor"],
@@ -167,7 +172,7 @@ export async function codeToolCall(session: string, name: string, args: Json, al
       const task = str(args.task);
       if (!task) throw new Error("task is required");
       const body: Json = { hermes_session: session, task };
-      for (const key of ["title", "repo", "branch", "project", "engine", "model", "effort"]) if (str(args[key])) body[key] = str(args[key]);
+      for (const key of ["title", "repo", "branch", "project", "engine", "model", "effort", "machine"]) if (str(args[key])) body[key] = str(args[key]);
       const r = await call(code, "POST", "/sessions", body);
       return args.wait ? wait(r.session_id, minutes(args), r) : report(r);
     }

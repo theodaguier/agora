@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { SSH_NAME, type SshHostDto, type SshLogEntry, type SshProbe, type SshTestResult } from "@agora/core";
+import { CODE_ENGINE_NAMES, SSH_NAME, type CodeMachineTools, type SshHostDto, type SshLogEntry, type SshProbe, type SshTestResult } from "@agora/core";
 import { common } from "@agora/core/i18n";
 import { FormLabel } from "@/components/FormLabel";
 import { PlusIcon, ServerIcon } from "@/components/icons";
@@ -13,6 +13,7 @@ import { Field, FieldDescription, FieldGroup, FieldLegend, FieldSet } from "@/co
 import { Input } from "@/components/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
 import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/components/ui/item";
+import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { defineMessages, useT } from "@/i18n";
 import { api } from "@/lib/api";
@@ -87,6 +88,14 @@ const messages = defineMessages({
     logEmpty: "Never used.",
     session: "code session",
     done: "Done",
+    code: "Code sessions",
+    codeHelp: "Sessions can run here, each in its own worktree.",
+    codeDefault: "Default machine",
+    codeDefaultHelp: "New sessions run here when no machine is picked.",
+    codeAgents: (names: string) => `Agents found: ${names}.`,
+    codeNoAgent: "No agent found yet.",
+    codeCheck: "Check again",
+    codeChecking: "Checking the machine…",
   },
   fr: {
     title: "Machines SSH",
@@ -146,6 +155,14 @@ const messages = defineMessages({
     logEmpty: "Jamais utilisée.",
     session: "session de code",
     done: "Terminé",
+    code: "Sessions de code",
+    codeHelp: "Les sessions peuvent y tourner, chacune dans son propre worktree.",
+    codeDefault: "Machine par défaut",
+    codeDefaultHelp: "Les nouvelles sessions y tournent quand aucune machine n'est choisie.",
+    codeAgents: (names: string) => `Agents trouvés : ${names}.`,
+    codeNoAgent: "Aucun agent trouvé pour l'instant.",
+    codeCheck: "Vérifier à nouveau",
+    codeChecking: "Vérification de la machine…",
   },
 });
 
@@ -424,6 +441,7 @@ function MachinePane({ host, onSaved, onRemoved }: { host?: SshHostDto; onSaved:
           )}
         </Card>
       </form>
+      {host?.hostKeyFingerprint && <CodeSessions host={host} />}
       {host?.hostKeyFingerprint && (
         <Card>
           <CardContent>
@@ -457,6 +475,71 @@ function MachinePane({ host, onSaved, onRemoved }: { host?: SshHostDto; onSaved:
         </Card>
       )}
     </SettingsPage>
+  );
+}
+
+const codeSettingsQuery = { queryKey: ["admin", "ssh", "code-settings"], queryFn: () => api<{ defaultHostId: string | null }>("/admin/ssh/code-settings") };
+
+/**
+ * Code sessions on this machine (apps/api code-machine.ts): switched on once the server checked it has
+ * what they need (refused otherwise, with why), and the machine new sessions go to by default.
+ */
+function CodeSessions({ host }: { host: SshHostDto }) {
+  const t = useT(messages);
+  const qc = useQueryClient();
+  const { data: settings } = useQuery(codeSettingsQuery);
+  const isDefault = settings?.defaultHostId === host.id;
+  const refresh = () => Promise.all([qc.invalidateQueries({ queryKey: hostsQuery.queryKey }), qc.invalidateQueries({ queryKey: codeSettingsQuery.queryKey })]);
+  const setDefault = useMutation({
+    mutationFn: (on: boolean) => api("/admin/ssh/code-settings", { method: "PUT", body: JSON.stringify({ defaultHostId: on ? host.id : null }) }),
+    onSettled: refresh,
+  });
+  const toggle = useMutation({
+    mutationFn: (on: boolean) => api<SshHostDto>(`/admin/ssh/${host.id}`, { method: "PATCH", body: JSON.stringify({ codeSessions: on }) }),
+    onSuccess: (saved) => {
+      // Off: it is no longer where new sessions go.
+      if (!saved.codeSessions && isDefault) setDefault.mutate(false);
+    },
+    onSettled: refresh,
+    meta: { error: false, loading: t.codeChecking },
+  });
+  const check = useMutation({
+    mutationFn: () => api<CodeMachineTools>(`/admin/ssh/${host.id}/code-check`, { method: "POST" }),
+    onSettled: refresh,
+    meta: { error: false, loading: t.codeChecking },
+  });
+  const tools = host.codeTools;
+  const agents = (["claude", "codex", "cursor"] as const).filter((e) => tools?.[e]).map((e) => CODE_ENGINE_NAMES[e]);
+  const checked = tools ? `${agents.length ? t.codeAgents(agents.join(", ")) : t.codeNoAgent}` : undefined;
+  return (
+    <SettingsCard>
+      <Item size="xs" role="listitem" className="flex-nowrap">
+        <ItemContent className="min-w-0">
+          <ItemTitle>{t.code}</ItemTitle>
+          <ItemDescription>{[t.codeHelp, host.codeSessions && checked].filter(Boolean).join(" ")}</ItemDescription>
+          <ErrorText error={toggle.error ?? check.error} />
+        </ItemContent>
+        <ItemActions>
+          {host.codeSessions && (
+            <Button variant="ghost" size="sm" disabled={check.isPending} onClick={() => check.mutate()}>
+              {t.codeCheck}
+            </Button>
+          )}
+          <Switch aria-label={t.code} checked={host.codeSessions} disabled={toggle.isPending} onCheckedChange={(on) => toggle.mutate(on)} />
+        </ItemActions>
+      </Item>
+      {host.codeSessions && (
+        <Item size="xs" role="listitem" className="flex-nowrap">
+          <ItemContent className="min-w-0">
+            <ItemTitle>{t.codeDefault}</ItemTitle>
+            <ItemDescription>{t.codeDefaultHelp}</ItemDescription>
+          </ItemContent>
+          <ItemActions>
+            <Switch aria-label={t.codeDefault} checked={isDefault} disabled={setDefault.isPending} onCheckedChange={(on) => setDefault.mutate(on)} />
+          </ItemActions>
+        </Item>
+      )}
+    </SettingsCard>
   );
 }
 

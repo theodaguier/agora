@@ -46,7 +46,8 @@ export class Transcript {
   private tasks = new Map<string, string>();
 
   constructor(
-    private cwd: string,
+    /** Its directory, for short paths (changed once the session's worktree is made on its machine). */
+    public cwd: string,
     steps: CodeStep[] = [],
     public todos: CodeTodo[] = [],
   ) {

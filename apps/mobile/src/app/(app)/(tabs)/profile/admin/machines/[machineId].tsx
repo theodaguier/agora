@@ -5,7 +5,7 @@ import * as Clipboard from "expo-clipboard";
 import { Stack, useLocalSearchParams, useRouter, type Href } from "expo-router";
 import { Button, Description, FieldError, ListGroup, Typography } from "heroui-native";
 import { useState } from "react";
-import { AdminGate, ErrorAlert, FieldRow, FormInput, FormTextArea, Intro, LoadingRows, Section, SettingsRow, SettingsScroll, useAdminToast } from "@/components/admin/ui";
+import { AdminGate, ErrorAlert, FieldRow, FormInput, FormTextArea, Intro, LoadingRows, Section, SettingsRow, SettingsScroll, SwitchRow, useAdminToast } from "@/components/admin/ui";
 import { machineHref, machinesMessages, probeState, sshStatusQuery, useTestMachine } from "@/components/admin/machines";
 import { EmptyState } from "@/components/empty-state";
 import { headerIcon } from "@/components/header-button";
@@ -141,6 +141,7 @@ function MachineForm({ host }: { host?: SshHostDto }) {
 
         <AgentTargets legend={t.bots} hint={t.botsHelp} value={allowed} onChange={(ids) => setExcluded(agents.filter((a) => !ids.includes(a.id)).map((a) => a.id))} />
 
+        {host?.hostKeyFingerprint && <CodeSessions host={host} />}
         {host?.hostKeyFingerprint && <PublicKey host={host} />}
         {host && <UsageLog host={host} />}
       </SettingsScroll>
@@ -212,6 +213,38 @@ function UsageLog({ host }: { host: SshHostDto }) {
           </ListGroup.Item>
         );
       })}
+    </Section>
+  );
+}
+
+const codeSettingsQuery = { queryKey: ["admin", "ssh", "code-settings"], queryFn: () => api<{ defaultHostId: string | null }>("/admin/ssh/code-settings") };
+
+/** CodeSessions of apps/web/src/components/admin/Machines.tsx: code sessions on this machine, and the default one. */
+function CodeSessions({ host }: { host: SshHostDto }) {
+  const t = machinesMessages;
+  const qc = useQueryClient();
+  const toast = useAdminToast();
+  const { data: settings } = useQuery(codeSettingsQuery);
+  const isDefault = settings?.defaultHostId === host.id;
+  const refresh = () => Promise.all([qc.invalidateQueries({ queryKey: sshHostsQuery.queryKey }), qc.invalidateQueries({ queryKey: codeSettingsQuery.queryKey })]);
+  const setDefault = useMutation({
+    mutationFn: (on: boolean) => api("/admin/ssh/code-settings", { method: "PUT", body: JSON.stringify({ defaultHostId: on ? host.id : null }) }),
+    onSettled: refresh,
+    onError: (e) => toast.failed(e),
+  });
+  // Switched on once the server checked the machine has what sessions need; refused otherwise, with why.
+  const toggle = useMutation({
+    mutationFn: (on: boolean) => api<SshHostDto>(`/admin/ssh/${encodeURIComponent(host.id)}`, { method: "PATCH", body: JSON.stringify({ codeSessions: on }) }),
+    onSuccess: (saved) => {
+      if (!saved.codeSessions && isDefault) setDefault.mutate(false);
+    },
+    onSettled: refresh,
+    onError: (e) => toast.failed(e),
+  });
+  return (
+    <Section>
+      <SwitchRow title={t.code} description={t.codeHelp} value={host.codeSessions} disabled={toggle.isPending} onChange={(on) => toggle.mutate(on)} />
+      {host.codeSessions && <SwitchRow title={t.codeDefault} description={t.codeDefaultHelp} value={isDefault} disabled={setDefault.isPending} onChange={(on) => setDefault.mutate(on)} />}
     </Section>
   );
 }

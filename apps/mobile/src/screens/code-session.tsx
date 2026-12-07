@@ -356,6 +356,7 @@ function DetailsMenu({ conversationId, session, owner }: { conversationId: strin
   const lines = ([
     { label: t.engine, value: CODE_ENGINE_NAMES[session.engine], icon: "terminal" },
     !owner && session.model ? { label: t.model, value: modelName(session.model), icon: "cpu" } : null,
+    session.machine ? { label: t.machine, value: session.machine.name, icon: "server.rack" } : null,
     owner && session.account?.email ? { label: t.account, value: session.account.email, icon: "person" } : null,
     u ? { label: t.usage, value: `${t.estimated(format.cost(u.costUsd))}, ${usageTime(u)}`, icon: "chart.bar", note: t.costNote } : null,
   ] as (Line | null)[]).filter((x): x is Line => x !== null);

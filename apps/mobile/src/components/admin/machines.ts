@@ -58,6 +58,10 @@ export const machinesMessages = defineMessages({
     logEmpty: "Never used.",
     session: "code session",
     missing: "This machine no longer exists.",
+    code: "Code sessions",
+    codeHelp: "Sessions can run on this machine, each in a worktree of its own, on the agents installed there.",
+    codeDefault: "Default machine",
+    codeDefaultHelp: "New sessions run here when no machine is picked.",
   },
   fr: {
     title: "Machines SSH",
@@ -109,6 +113,10 @@ export const machinesMessages = defineMessages({
     logEmpty: "Jamais utilisée.",
     session: "session de code",
     missing: "Cette machine n'existe plus.",
+    code: "Sessions de code",
+    codeHelp: "Les sessions peuvent tourner sur cette machine, chacune dans son propre worktree, avec les agents qui y sont installés.",
+    codeDefault: "Machine par défaut",
+    codeDefaultHelp: "Les nouvelles sessions y tournent quand aucune machine n'est choisie.",
   },
 });
 
