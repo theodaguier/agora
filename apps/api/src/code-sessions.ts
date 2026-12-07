@@ -1865,6 +1865,15 @@ async function inheritSkills(r: Row, profiles: string[]) {
 }
 
 /** No session is working in the directory `dir`: the branch checked out there can be taken. */
+/**
+ * The branch's worktree on a machine (orcaWorktree) is a session's, not working: given up. A worktree no
+ * session has (one its owner opened in Orca) is never taken.
+ */
+async function sessionIdleAt(dir: string) {
+  const [owner] = await db.select({ id: schema.codeSession.id }).from(schema.codeSession).where(eq(schema.codeSession.cwd, dir)).limit(1);
+  return !!owner && idleAt(dir);
+}
+
 async function idleAt(dir: string) {
   const target = await realpath(dir).catch(() => dir);
   for (const s of live.values()) {
@@ -1882,7 +1891,15 @@ async function execute(s: Live, id: number): Promise<void> {
     // The server's Orca makes it (server-orca.ts), in the repository's clone the sessions already share.
     const { repo, branch } = s.prepare;
     try {
-      const made = await orcaWorktree(serverTarget, { repo, branch, title: r.title, token: await githubToken(repo), helper: HELPER, author: await authorOf(r.requestedBy) });
+      const made = await orcaWorktree(serverTarget, {
+        repo,
+        branch,
+        title: r.title,
+        token: await githubToken(repo),
+        helper: HELPER,
+        author: await authorOf(r.requestedBy),
+        release: sessionIdleAt,
+      });
       r.cwd = made.path;
       s.transcript.cwd = made.path;
       const credentials = await writeCredentials(made.path, await repoEnv(repo));
@@ -2202,7 +2219,15 @@ async function prepareOnMachine(s: Live, host: HostRow) {
   if (s.prepare) {
     const { repo, branch } = s.prepare;
     try {
-      const made = await orcaWorktree(host, { repo, branch, title: r.title, token: await githubToken(repo), helper: HELPER, author: await authorOf(r.requestedBy) });
+      const made = await orcaWorktree(host, {
+        repo,
+        branch,
+        title: r.title,
+        token: await githubToken(repo),
+        helper: HELPER,
+        author: await authorOf(r.requestedBy),
+        release: sessionIdleAt,
+      });
       r.cwd = made.path;
       s.transcript.cwd = made.path;
       const credentials = await onPlace(place, async () => writeCredentials(made.path, await repoEnv(repo)));
