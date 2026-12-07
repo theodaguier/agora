@@ -52,7 +52,7 @@ export const CODE_TOOLS = [
         machine: {
           type: "string",
           description:
-            "Name of a machine of Settings › Machines that takes code sessions, to run the session there instead of the server (in a worktree its Orca makes, on its own agent logins); `server` for the server. Default: the organization's default machine for sessions, else the server. Only when the owner asked for a machine.",
+            "Where the session runs: `server` (Agora's server), `local` (the owner's own Mac, while their Agora desktop app is open), or the name of a machine of Settings › Machines that takes code sessions. On a machine it works in a worktree its Orca makes, on its own agent logins. Default: the organization's default machine for sessions, else the server. Only when the owner asked where.",
         },
         engine: {
           type: "string",

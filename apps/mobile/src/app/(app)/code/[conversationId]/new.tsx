@@ -120,7 +120,7 @@ export default function NewCodeSessionSheet() {
             <SettingsRow label={t.machine}>
               <OptionPicker
                 value={machine}
-                options={[{ value: SERVER, label: t.server }, ...machines.map((m) => ({ value: m.id, label: m.name }))]}
+                options={[{ value: SERVER, label: t.server }, ...machines.map((m) => ({ value: m.id, label: m.device ? t.myMac : m.name }))]}
                 onChange={setPickedMachine}
                 label={t.machine}
               />

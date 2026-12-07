@@ -23,6 +23,13 @@ RUN arch="$(dpkg --print-architecture)" \
  && install -m 0755 "/tmp/gh_${GH_VERSION}_linux_${arch}/bin/gh" /usr/local/bin/gh \
  && rm -rf "/tmp/gh_${GH_VERSION}_linux_${arch}" \
  && gh --version
+# Orca's Linux server (orca.dev, apps/api server-orca.ts): the API runs `orca serve` beside itself; the
+# sessions that run here get their worktrees from it, and people pair their own Orca with it to see them.
+ARG ORCA_VERSION=1.4.295
+RUN arch="$(dpkg --print-architecture | sed 's/amd64/x64/')" \
+ && curl -fsSL "https://github.com/stablyai/orca/releases/download/v${ORCA_VERSION}/orca-server-linux-${arch}.tar.gz" | tar -xz -C /opt \
+ && ln -s "/opt/orca-server-${ORCA_VERSION}-linux-${arch}/bin/orca-ide" /usr/local/bin/orca \
+ && orca --help > /dev/null
 # Machines SSH (apps/api ssh.ts): ssh, ssh-agent, ssh-keygen and ssh-keyscan for the API, and ssh, scp,
 # sftp and rsync for the code sessions.
 RUN (command -v ssh-agent && command -v rsync) >/dev/null \

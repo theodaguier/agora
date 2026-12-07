@@ -44,6 +44,8 @@ type Bridge = {
   ws: ServerWebSocket<SocketData>;
   userId: string;
   tunnels: Map<string, Tunnel>;
+  /** A port of 127.0.0.1 whose connections reach this Mac's own SSH server (code sessions on it, code-device.ts). */
+  ssh: TCPSocketListener<StreamData> | null;
   streams: Map<number, Socket<StreamData>>;
   next: number;
   waiting: Map<string, (s: Started) => void>;
@@ -115,6 +117,31 @@ function armIdle(b: Bridge, conversationId: string) {
     closeTunnel(b, conversationId);
   }, IDLE_MS);
   t.idle.unref?.();
+}
+
+/** A local port whose every connection becomes a stream to `target` on the Mac (a conversation's Chrome, or "ssh"). */
+function listenFor(b: Bridge, target: string, onOpen?: () => void) {
+  return Bun.listen<StreamData>({
+    hostname: "127.0.0.1",
+    port: 0,
+    socket: {
+      open(sock) {
+        const id = b.next++;
+        sock.data = { id, queue: [] };
+        b.streams.set(id, sock);
+        b.ws.send(frame(OPEN, id, new TextEncoder().encode(target)));
+        onOpen?.();
+      },
+      data(sock, bytes) {
+        b.ws.send(frame(DATA, sock.data.id, bytes));
+      },
+      drain: flush,
+      close(sock) {
+        if (b.streams.delete(sock.data.id)) b.ws.send(frame(CLOSE, sock.data.id));
+      },
+      error() {},
+    },
+  });
 }
 
 function tunnel(b: Bridge, conversationId: string, record: string): Tunnel {
@@ -211,7 +238,37 @@ export function upgradeLocalBrowser(req: Request, server: Server<SocketData>): R
   return new Response("upgrade required", { status: 426 });
 }
 
+/* ---------- the Mac's SSH server, for code sessions (code-device.ts) ---------- */
+
+/** What the Mac's app says of itself once connected, and what it answers. */
+export type DeviceMessage = { type: "hello"; user?: string; sshd?: boolean } | { type: "authorized"; ok?: boolean; error?: string };
+let deviceHandler: ((userId: string, msg: DeviceMessage) => void) | null = null;
+let deviceGone: ((userId: string) => void) | null = null;
+/** Who hears of the Macs (code-device.ts): set once at startup, kept out of here to avoid an import cycle. */
+export function onDeviceMessages(handler: (userId: string, msg: DeviceMessage) => void, gone: (userId: string) => void) {
+  deviceHandler = handler;
+  deviceGone = gone;
+}
+
+/** The person's Mac is connected (their desktop app is open). */
+export const deviceConnected = (userId: string) => bridges.has(userId);
+
+/** A port of 127.0.0.1 reaching the person's Mac's SSH server, opened once per connection; null when their app isn't open. */
+export function deviceSshPort(userId: string): number | null {
+  const b = bridges.get(userId);
+  if (!b) return null;
+  b.ssh ??= listenFor(b, "ssh");
+  return b.ssh.port;
+}
+
+/** A message to the person's app. */
+export function sendToDevice(userId: string, msg: Record<string, unknown>) {
+  bridges.get(userId)?.ws.send(JSON.stringify(msg));
+}
+
 function drop(b: Bridge) {
+  b.ssh?.stop(true);
+  b.ssh = null;
   for (const id of [...b.tunnels.keys()]) closeTunnel(b, id);
   for (const sock of b.streams.values()) sock.end();
   b.streams.clear();
@@ -225,7 +282,7 @@ export const localBrowserSocket = {
   idleTimeout: 120,
   open(ws: ServerWebSocket<SocketData>) {
     const previous = bridges.get(ws.data.userId);
-    const b: Bridge = { ws, userId: ws.data.userId, tunnels: new Map(), streams: new Map(), next: 1, waiting: new Map() };
+    const b: Bridge = { ws, userId: ws.data.userId, tunnels: new Map(), ssh: null, streams: new Map(), next: 1, waiting: new Map() };
     ws.data.bridge = b;
     bridges.set(b.userId, b);
     if (previous) {
@@ -242,6 +299,7 @@ export const localBrowserSocket = {
         if (msg.type === "started" && typeof msg.conversation === "string") b.waiting.get(msg.conversation)?.(msg);
         // That Chrome quit on the Mac: the screen goes blank, the next turn starts it again.
         if (msg.type === "stopped" && typeof msg.conversation === "string") closeTunnel(b, msg.conversation);
+        if (msg.type === "hello" || msg.type === "authorized") deviceHandler?.(b.userId, msg);
       } catch {
         // Not ours.
       }
@@ -264,6 +322,9 @@ export const localBrowserSocket = {
     const b = ws.data.bridge;
     if (!b) return;
     drop(b);
-    if (bridges.get(b.userId) === b) bridges.delete(b.userId);
+    if (bridges.get(b.userId) === b) {
+      bridges.delete(b.userId);
+      deviceGone?.(b.userId);
+    }
   },
 };

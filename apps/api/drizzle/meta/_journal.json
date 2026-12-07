@@ -477,6 +477,13 @@
       "when": 1796634407125,
       "tag": "0067_code_session_machine",
       "breakpoints": true
+    },
+    {
+      "idx": 68,
+      "version": "7",
+      "when": 1796642880932,
+      "tag": "0068_ssh_host_device",
+      "breakpoints": true
     }
   ]
 }

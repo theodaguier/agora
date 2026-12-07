@@ -43,6 +43,11 @@ services:
       HERMES_DASHBOARD_HOST: 127.0.0.1
       HERMES_DASHBOARD_PORT: "9129"
       HERMES_DASHBOARD_SESSION_TOKEN: ${HERMES_DASHBOARD_TOKEN:?HERMES_DASHBOARD_TOKEN is missing}
+    # Orca's server runs in the api container, which shares this network (apps/api server-orca.ts):
+    # published on ORCA_BIND only (a Tailscale address, for people to pair their Orca with it);
+    # 127.0.0.1 by default, reachable from nowhere else.
+    ports:
+      - "${ORCA_BIND:-127.0.0.1}:${ORCA_PORT:-6768}:${ORCA_PORT:-6768}"
     volumes:
       - hermes-data:/opt/data
       # Same path as in the api image: the wiki plugin's links resolve there.
@@ -97,6 +102,11 @@ services:
       # Owner of the Claude Code and Codex subscriptions signed in from Settings › Models;
       # empty: those engines and the Claude Code sessions stay off (infra/DEPLOY.md).
       CLAUDE_CODE_OWNER_EMAIL: ${CLAUDE_CODE_OWNER_EMAIL:-}
+      # Orca's server beside the API (apps/api server-orca.ts): the address people's Orca reaches it
+      # on (with ORCA_BIND above), its port; ORCA_SERVE=off for none.
+      ORCA_PAIRING_ADDRESS: ${ORCA_PAIRING_ADDRESS:-}
+      ORCA_PORT: ${ORCA_PORT:-6768}
+      ORCA_SERVE: ${ORCA_SERVE:-}
     volumes:
       - hermes-data:/opt/data
     depends_on:

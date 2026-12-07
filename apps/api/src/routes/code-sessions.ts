@@ -46,6 +46,8 @@ import { listCodeMachines, MachineError, machineEngines, sessionMachine, type Ho
 const TEXT_MAX = 20_000;
 /** A bot asking for the server rather than a machine. */
 const SERVER = /^(server|serveur|agora)$/i;
+/** A bot asking for its owner's own Mac (code-device.ts). */
+const LOCAL = /^(local|mac|my mac|mon mac|device)$/i;
 const MODE = z.enum(["default", "acceptEdits", "plan", "bypassPermissions"]);
 const ENGINE = z.enum(CODE_ENGINES as [CodeEngine, ...CodeEngine[]]);
 /** Files uploaded to the conversation (POST /conversations/:id/attachments), joined to an instruction. */
@@ -62,11 +64,11 @@ async function attachmentsOf(conversationId: string, ids: string[]) {
  * The machine a new session runs on (code-machine.ts): the one asked for, else the default one of
  * Settings › Machines when it has the engine; null: the server. `server`: the server, asked for.
  */
-async function machineFor(engine: CodeEngine, asked: { id?: string | null; name?: string | null; server?: boolean }): Promise<{ host: HostRow | null } | { error: string; message: string }> {
+async function machineFor(engine: CodeEngine, userId: string, asked: { id?: string | null; name?: string | null; server?: boolean; local?: boolean }): Promise<{ host: HostRow | null } | { error: string; message: string }> {
   if (asked.server) return { host: null };
-  const explicit = !!(asked.id || asked.name);
+  const explicit = !!(asked.id || asked.name || asked.local);
   try {
-    const host = await sessionMachine(explicit ? asked : null);
+    const host = await sessionMachine(explicit ? asked : null, userId);
     if (host && !machineEngines(host).includes(engine)) {
       if (explicit) return { error: "engine_not_on_machine", message: `${engine} isn't installed on ${host.name}. Pick another engine or machine.` };
       // The default machine doesn't have it: the server does the work.
@@ -123,7 +125,7 @@ export const codeSessions = new Hono<AppEnv>()
     if (!body.success) return c.json({ error: "invalid" }, 400);
     const { engine } = body.data;
     if (!canUseEngine(me, engine)) return c.json({ error: "forbidden" }, 403);
-    const where = await machineFor(engine, { id: body.data.hostId, server: body.data.hostId === null });
+    const where = await machineFor(engine, me.id, { id: body.data.hostId, server: body.data.hostId === null });
     if ("error" in where) return c.json(where, 400);
     if (!where.host && !engineBin(engine)) return c.json({ error: "engine_not_installed" }, 400);
     const files = await attachmentsOf(conv.conversation.id, body.data.attachmentIds);
@@ -166,7 +168,7 @@ export const codeSessions = new Hono<AppEnv>()
     const conv = await loadConversation(me.id, c.req.param("id")!);
     if (!conv) return c.json({ error: "not_found" }, 404);
     if (!canUseCodeSessions(me)) return c.json([]);
-    return c.json(await listCodeMachines());
+    return c.json(await listCodeMachines(me.id));
   })
 
   /** Models the owner may give a session on an engine (Claude Code's list minus the ones an admin blocked for them). */
@@ -495,7 +497,11 @@ export const internalCode = new Hono()
     const turn = await ownerTurn(body.data.hermes_session, engine);
     if ("error" in turn) return c.json(turn, 403);
     const asked = body.data.machine;
-    const where = await machineFor(engine, { name: asked && !SERVER.test(asked) ? asked : null, server: !!asked && SERVER.test(asked) });
+    const where = await machineFor(engine, turn.requestedBy, {
+      name: asked && !SERVER.test(asked) && !LOCAL.test(asked) ? asked : null,
+      server: !!asked && SERVER.test(asked),
+      local: !!asked && LOCAL.test(asked),
+    });
     if ("error" in where) return c.json(where, 400);
     if (!where.host && !engineBin(engine)) return c.json({ error: "engine_not_installed", message: `${engine} is not installed on the server. Leave engine out for Claude Code.` }, 400);
     const model = body.data.model ? await allowedModel(engine, turn.requestedBy, body.data.model) : undefined;

@@ -3,7 +3,9 @@ import type { Subprocess } from "bun";
 import type { CodeMachineChoice, CodeMachineTools } from "@agora/core";
 import { githubEnv, githubToken, type GitPlace } from "./code-git";
 import { db, schema } from "./db";
+import { deviceConnected } from "./local-browser";
 import { childEnv } from "./harden";
+import { workspace } from "./claude-code";
 import { openSsh, SshError, type SshAccess } from "./ssh";
 
 /**
@@ -37,12 +39,14 @@ const held = new Map<string, Held>();
 /** The machine's ssh access, opened once and let go IDLE_MS after its last use. */
 async function withAccess<T>(h: HostRow, fn: (access: SshAccess) => Promise<T>): Promise<T> {
   if (!h.hostKeys) throw new MachineError(`${h.name} was never tested: its host key isn't pinned.`);
-  let entry = held.get(h.id);
+  // Keyed by its address too: a Mac's tunnel (code-device.ts) gets another port at each connection.
+  const key = `${h.id}@${h.host}:${h.port}`;
+  let entry = held.get(key);
   if (!entry) {
     entry = { access: openSsh([h]), timer: null, uses: 0 };
-    held.set(h.id, entry);
+    held.set(key, entry);
     // It failed to open: the next use tries again.
-    entry.access.catch(() => held.get(h.id) === entry && held.delete(h.id));
+    entry.access.catch(() => held.get(key) === entry && held.delete(key));
   }
   if (entry.timer) clearTimeout(entry.timer);
   entry.timer = null;
@@ -54,8 +58,8 @@ async function withAccess<T>(h: HostRow, fn: (access: SshAccess) => Promise<T>):
     e.uses--;
     if (!e.uses) {
       e.timer = setTimeout(() => {
-        if (held.get(h.id) !== e || e.uses) return;
-        held.delete(h.id);
+        if (held.get(key) !== e || e.uses) return;
+        held.delete(key);
         void e.access.then((a) => a.dispose()).catch(() => {});
       }, IDLE_MS);
       e.timer.unref?.();
@@ -90,12 +94,36 @@ export const q = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`;
  * often is).
  */
 export const remoteCommand = (script: string) =>
-  `exec "\${SHELL:-/bin/sh}" -lc ${q(`PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; export PATH; ${script}`)}`;
+  `exec "\${SHELL:-/bin/sh}" -lc ${q(`PATH="${USER_BINS}:$PATH"; export PATH; ${script}`)}`;
+
+/**
+ * Where agent CLIs get installed for a user, which an interactive shell's .zshrc often adds (npm's
+ * prefix, bun, volta, cargo): never run interactively, its output would mix with the agent's.
+ */
+const USER_BINS = ["$HOME/.local/bin", "$HOME/.npm-global/bin", "$HOME/.bun/bin", "$HOME/.volta/bin", "$HOME/.cargo/bin", "/opt/homebrew/bin", "/usr/local/bin"].join(":");
 
 export type RemoteOut = { code: number | null; stdout: string; stderr: string };
 
+/**
+ * Agora's own server as a target of the Orca helpers below (server-orca.ts): its Orca makes the
+ * worktrees of the sessions that run here, the rest of those sessions stays as it always was.
+ */
+export const SERVER_ID = "server";
+export const serverTarget = { id: SERVER_ID, name: "Agora", host: "127.0.0.1", port: 0, username: "", hostKeys: "local", codeTools: null, deviceUserId: null } as unknown as HostRow;
+
 /** Runs a shell script on the machine and waits for it. `stdin`: written to it, then closed. */
 export async function runOn(h: HostRow, script: string, opts: { stdin?: string | Uint8Array<ArrayBuffer>; timeoutMs?: number } = {}): Promise<RemoteOut> {
+  if (h.id === SERVER_ID) {
+    const proc = Bun.spawn(["/bin/sh", "-c", script], {
+      env: childEnv(),
+      stdin: opts.stdin !== undefined ? new Blob([opts.stdin]) : "ignore",
+      stdout: "pipe",
+      stderr: "pipe",
+      timeout: opts.timeoutMs ?? 120_000,
+    });
+    const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+    return { code: proc.signalCode ? null : code, stdout, stderr };
+  }
   return withAccess(h, async (access) => {
     const proc = Bun.spawn([...sshArgs(access, h, true), remoteCommand(script)], {
       env: access.env(childEnv()),
@@ -173,8 +201,8 @@ export async function homeOf(h: HostRow) {
   return home;
 }
 
-/** Where Agora keeps its sessions' files on the machine. */
-export const machineRoot = async (h: HostRow) => `${await homeOf(h)}/.agora`;
+/** Where Agora keeps its sessions' files on the machine (on the server: its sessions' workspace, where their clones already are). */
+export const machineRoot = async (h: HostRow) => (h.id === SERVER_ID ? workspace() : `${await homeOf(h)}/.agora`);
 
 /* ---------- which machines ---------- */
 
@@ -184,12 +212,24 @@ export async function machineOf(id: string | null | undefined): Promise<HostRow 
   return h ?? null;
 }
 
-/** A machine sessions may run on: tested (host key pinned) and given to code sessions. */
-export async function codeMachine(selector: { id?: string | null; name?: string | null }): Promise<HostRow> {
-  const where = selector.id ? eq(schema.sshHost.id, selector.id) : selector.name ? eq(schema.sshHost.name, selector.name.trim().toLowerCase()) : null;
+/**
+ * A machine sessions may run on: tested (host key pinned) and given to code sessions. `local`: the
+ * person's own Mac (code-device.ts), only theirs and only while their app is open.
+ */
+export async function codeMachine(selector: { id?: string | null; name?: string | null; local?: boolean }, userId?: string | null): Promise<HostRow> {
+  const where = selector.local && userId
+    ? eq(schema.sshHost.deviceUserId, userId)
+    : selector.id
+      ? eq(schema.sshHost.id, selector.id)
+      : selector.name
+        ? eq(schema.sshHost.name, selector.name.trim().toLowerCase())
+        : null;
   if (!where) throw new MachineError("No machine given.");
   const [h] = await db.select().from(schema.sshHost).where(where);
+  if (!h && selector.local) throw new MachineError("Your Mac isn't connected: open the Agora desktop app on it (Remote Login on).");
   if (!h) throw new MachineError(`No machine named "${selector.name ?? selector.id}".`);
+  if (h.deviceUserId && h.deviceUserId !== userId) throw new MachineError(`No machine named "${selector.name ?? selector.id}".`);
+  if (h.deviceUserId && !deviceConnected(h.deviceUserId)) throw new MachineError("Your Mac isn't connected: open the Agora desktop app on it.");
   if (!h.codeSessions) throw new MachineError(`${h.name} doesn't take code sessions (Settings › Machines).`);
   if (!h.hostKeys) throw new MachineError(`${h.name} was never tested.`);
   return h;
@@ -252,6 +292,20 @@ type OrcaWorktree = { id: string; path: string; branch: string; displayName?: st
 
 /** One Orca CLI call on the machine, its JSON result; fails with Orca's own message. */
 export async function orca<T = any>(h: HostRow, args: string[], timeoutMs = 120_000): Promise<T> {
+  try {
+    return await orcaOnce<T>(h, args, timeoutMs);
+  } catch (err) {
+    // The server's Orca is supervised by the API (server-orca.ts): nothing to open there.
+    if (!(err instanceof OrcaNotRunning) || h.id === SERVER_ID) throw err;
+    // Not running (someone's Mac where the app is closed): opened, then asked again.
+    await runOn(h, "orca open --json", { timeoutMs: 90_000 });
+    return orcaOnce<T>(h, args, timeoutMs);
+  }
+}
+
+class OrcaNotRunning extends MachineError {}
+
+async function orcaOnce<T>(h: HostRow, args: string[], timeoutMs: number): Promise<T> {
   const out = await runOn(h, `orca ${args.map(q).join(" ")} --json`, { timeoutMs });
   let parsed: any = null;
   try {
@@ -262,7 +316,7 @@ export async function orca<T = any>(h: HostRow, args: string[], timeoutMs = 120_
   if (!parsed?.ok) {
     const why = parsed?.error?.message ?? parsed?.error?.code ?? (lastLines(out.stderr || out.stdout) || `exit ${out.code}`);
     if (/command not found|orca: not found/i.test(out.stderr)) throw new MachineError(`Orca isn't installed on ${h.name}.`);
-    if (/runtime_unavailable|Start the Orca app|not reachable/i.test(String(why))) throw new MachineError(`Orca isn't running on ${h.name}: start it (orca open, or orca serve as a service).`);
+    if (/runtime_unavailable|Start the Orca app|not reachable|runtime metadata/i.test(`${parsed?.error?.code ?? ""} ${why}`)) throw new OrcaNotRunning(`Orca isn't running on ${h.name}: start it (orca open, or orca serve as a service).`);
     throw new MachineError(`Orca on ${h.name}: ${why}`);
   }
   return parsed.result as T;
@@ -450,16 +504,30 @@ export async function saveCodeMachineSettings(next: { defaultHostId: string | nu
   await db.insert(schema.setting).values({ key: SETTING, value, updatedBy: userId }).onConflictDoUpdate({ target: schema.setting.key, set: { value, updatedBy: userId } });
 }
 
-/** The machines a new session can start on, with the engines each one has. */
-export async function listCodeMachines(): Promise<CodeMachineChoice[]> {
+/**
+ * The machines a new session of this person can start on, with the engines each one has: the
+ * organization's, and their own Mac (first) while their desktop app is open.
+ */
+export async function listCodeMachines(userId: string): Promise<CodeMachineChoice[]> {
   const [rows, { defaultHostId }] = await Promise.all([db.select().from(schema.sshHost).where(eq(schema.sshHost.codeSessions, true)).orderBy(schema.sshHost.name), codeMachineSettings()]);
-  return rows.map((h) => ({ id: h.id, name: h.name, engines: [...machineEngines(h)], default: h.id === defaultHostId, ready: !!h.hostKeys && !!h.codeTools?.orcaReady }));
+  return rows
+    .filter((h) => !h.deviceUserId || h.deviceUserId === userId)
+    .map((h) => ({
+      id: h.id,
+      name: h.name,
+      device: !!h.deviceUserId,
+      engines: [...machineEngines(h)],
+      default: h.id === defaultHostId,
+      // Its Orca opens when a session needs it (orca()): installed is enough on one's own Mac.
+      ready: !!h.hostKeys && (h.deviceUserId ? deviceConnected(h.deviceUserId) && !!h.codeTools?.orca : !!h.codeTools?.orcaReady),
+    }))
+    .sort((a, b) => Number(b.device) - Number(a.device));
 }
 
 /** The machine a session starts on: the one asked for, else the default one (null: the server). */
-export async function sessionMachine(asked: { id?: string | null; name?: string | null } | null): Promise<HostRow | null> {
-  if (asked?.id || asked?.name) return codeMachine(asked);
+export async function sessionMachine(asked: { id?: string | null; name?: string | null; local?: boolean } | null, userId: string | null): Promise<HostRow | null> {
+  if (asked?.id || asked?.name || asked?.local) return codeMachine(asked, userId);
   const { defaultHostId } = await codeMachineSettings();
   if (!defaultHostId) return null;
-  return codeMachine({ id: defaultHostId }).catch(() => null);
+  return codeMachine({ id: defaultHostId }, userId).catch(() => null);
 }

@@ -2,7 +2,7 @@ import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "n
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { SSH_NAME, type SshHostDto, type SshLogEntry, type SshProbe, type SshTestResult } from "@agora/core";
-import { and, desc, eq, inArray, isNotNull } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, isNull } from "drizzle-orm";
 import { z } from "zod";
 import { db, schema } from "./db";
 import { browserExitHostId } from "./browser-settings";
@@ -283,7 +283,8 @@ export async function openTunnel(h: HostRow, port: number, purpose: string): Pro
 /** The machines a bot may reach (tested ones only: their host key is pinned; not the browsers' exit, whose key may open a tunnel only). */
 export async function hostsFor(agentId: string | null): Promise<HostRow[]> {
   const exit = await browserExitHostId().catch(() => null);
-  const rows = (await db.select().from(sshHost).where(isNotNull(sshHost.hostKeys)).orderBy(sshHost.name)).filter((h) => h.id !== exit);
+  // Someone's own Mac (code-device.ts) is theirs alone, never a bot's.
+  const rows = (await db.select().from(sshHost).where(and(isNotNull(sshHost.hostKeys), isNull(sshHost.deviceUserId))).orderBy(sshHost.name)).filter((h) => h.id !== exit);
   return agentId ? rows.filter((h) => !h.excludedAgentIds.includes(agentId)) : rows;
 }
 
@@ -383,7 +384,7 @@ export async function addHostForAgent(actor: Actor, input: { name?: unknown; hos
 /** An agent tests a machine it may use, tested or not; a first success pins its host key. */
 export async function testHostForAgent(actor: Actor, name: string): Promise<{ result: SshTestResult; host: HostRow | null }> {
   const [h] = await db.select().from(sshHost).where(eq(sshHost.name, name));
-  if (!h || h.id === (await browserExitHostId().catch(() => null)) || (actor.agentId && h.excludedAgentIds.includes(actor.agentId))) throw new SshError(`No machine named "${name}" for this bot.`, 404);
+  if (!h || h.deviceUserId || h.id === (await browserExitHostId().catch(() => null)) || (actor.agentId && h.excludedAgentIds.includes(actor.agentId))) throw new SshError(`No machine named "${name}" for this bot.`, 404);
   const result = await testHost(h.id);
   const [fresh] = result.ok ? await db.select().from(sshHost).where(eq(sshHost.id, h.id)) : [];
   return { result, host: fresh ?? null };
@@ -392,7 +393,7 @@ export async function testHostForAgent(actor: Actor, name: string): Promise<{ re
 /* ---------- administration ---------- */
 
 export async function listHosts(): Promise<SshHostDto[]> {
-  return (await db.select().from(sshHost).orderBy(sshHost.name)).map(dto);
+  return (await db.select().from(sshHost).where(isNull(sshHost.deviceUserId)).orderBy(sshHost.name)).map(dto);
 }
 
 async function getHost(id: string) {
@@ -555,7 +556,7 @@ export async function probe(host: string, port: number, timeoutMs = 5000): Promi
 
 /** Every machine's server status, probed in parallel. */
 export async function hostsStatus(): Promise<Record<string, SshProbe>> {
-  const rows = await db.select({ id: sshHost.id, host: sshHost.host, port: sshHost.port }).from(sshHost);
+  const rows = await db.select({ id: sshHost.id, host: sshHost.host, port: sshHost.port }).from(sshHost).where(isNull(sshHost.deviceUserId));
   const results = await Promise.all(rows.map(async (h) => [h.id, await probe(h.host, h.port)] as const));
   return Object.fromEntries(results);
 }

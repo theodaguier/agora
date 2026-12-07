@@ -1279,6 +1279,11 @@ export const sshHost = pgTable("ssh_host", {
   hostKeys: text("host_keys"),
   hostKeyFingerprint: text("host_key_fingerprint"),
   excludedAgentIds: jsonb("excluded_agent_ids").$type<string[]>().default([]).notNull(),
+  /**
+   * A person's own Mac, reached through their desktop app while it is open (code-device.ts): theirs
+   * alone, out of Settings › Machines and of the bots' SSH. `host`/`port` are the app's tunnel of the moment.
+   */
+  deviceUserId: text("device_user_id").references(() => user.id, { onDelete: "cascade" }),
   /** Code sessions may run on it (code-machine.ts), in worktrees its Orca makes. */
   codeSessions: boolean("code_sessions").default(false).notNull(),
   /** The agent CLIs and Orca found on it at its last check (probeCodeMachine). */

@@ -8,6 +8,11 @@
 //! conversation's Chrome DevTools port on 127.0.0.1. That port never leaves the Mac otherwise.
 //! Each conversation gets its own Chrome profile (its own sign-ins, kept between launches), as on the
 //! server. One can turn it off in the Agora menu.
+//!
+//! The same socket makes this Mac a place for its owner's code sessions (apps/api code-device.ts): the
+//! app says who runs it and whether Remote Login is on, adds the key Agora sends to ~/.ssh/authorized_keys
+//! with `from="127.0.0.1,::1"` (usable only through this tunnel), and connects "ssh" streams to the
+//! Mac's own SSH server. Agora then drives the session as on any machine, in this Mac's Orca.
 
 use futures_util::{SinkExt, StreamExt};
 use std::{
@@ -259,6 +264,52 @@ fn text(value: serde_json::Value) -> Message {
   Message::Text(value.to_string().into())
 }
 
+/// The account running the app, and whether this Mac's SSH server (Remote Login) answers.
+fn hello() -> serde_json::Value {
+  let user = std::env::var("USER").unwrap_or_default();
+  let sshd = StdTcpStream::connect_timeout(&([127, 0, 0, 1], 22).into(), Duration::from_millis(500)).is_ok();
+  serde_json::json!({ "type": "hello", "user": user, "sshd": sshd })
+}
+
+/// The key of this Mac's machine in Agora, as Agora makes them (an ed25519 key named agora-<machine>).
+fn valid_key(key: &str) -> bool {
+  let parts: Vec<&str> = key.split(' ').collect();
+  parts.len() == 3
+    && parts[0] == "ssh-ed25519"
+    && !parts[1].is_empty()
+    && parts[1].chars().all(|c| c.is_ascii_alphanumeric() || c == '+' || c == '/' || c == '=')
+    && parts[2].starts_with("agora-")
+    && parts[2].chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+}
+
+/// Adds Agora's key to ~/.ssh/authorized_keys, once, usable only from this Mac itself (the tunnel).
+fn authorize(key: &str) -> Result<(), String> {
+  if !valid_key(key) {
+    return Err("invalid key".into());
+  }
+  let home = std::env::var_os("HOME").map(PathBuf::from).ok_or("no home")?;
+  let dir = home.join(".ssh");
+  fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+  let file = dir.join("authorized_keys");
+  let current = fs::read_to_string(&file).unwrap_or_default();
+  let material = key.split(' ').nth(1).unwrap_or_default();
+  if !current.lines().any(|l| l.split_whitespace().any(|w| w == material)) {
+    let mut next = current.clone();
+    if !next.is_empty() && !next.ends_with('\n') {
+      next.push('\n');
+    }
+    next.push_str(&format!("from=\"127.0.0.1,::1\",restrict,port-forwarding {key}\n"));
+    fs::write(&file, next).map_err(|e| e.to_string())?;
+  }
+  #[cfg(unix)]
+  {
+    use std::os::unix::fs::PermissionsExt;
+    let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(0o700));
+    let _ = fs::set_permissions(&file, fs::Permissions::from_mode(0o600));
+  }
+  Ok(())
+}
+
 /// One stream: connects to the Chrome's port, then copies both ways until either side closes.
 fn open_stream(id: u32, port: u16, events: mpsc::UnboundedSender<Event>) -> mpsc::UnboundedSender<Vec<u8>> {
   let (tx, mut rx) = mpsc::unbounded_channel::<Vec<u8>>();
@@ -298,6 +349,8 @@ fn open_stream(id: u32, port: u16, events: mpsc::UnboundedSender<Event>) -> mpsc
 async fn run(app: AppHandle, url: String, events_tx: mpsc::UnboundedSender<Event>, mut events: mpsc::UnboundedReceiver<Event>) {
   let Ok((ws, _)) = tokio_tungstenite::connect_async(url.as_str()).await else { return };
   let (mut sink, mut source) = ws.split();
+  // Who runs this Mac, for its owner's code sessions on it.
+  let _ = sink.send(text(hello())).await;
   let mut streams: HashMap<u32, mpsc::UnboundedSender<Vec<u8>>> = HashMap::new();
   let mut ping = tokio::time::interval(Duration::from_secs(30));
   let mut watch = tokio::time::interval(Duration::from_secs(5));
@@ -312,7 +365,8 @@ async fn run(app: AppHandle, url: String, events_tx: mpsc::UnboundedSender<Event
             match bytes[0] {
               OPEN => {
                 let conversation = String::from_utf8_lossy(payload).to_string();
-                let port = state(&app).chromes.lock().unwrap().get(&conversation).map(|c| c.port);
+                // This Mac's own SSH server, for a code session on it.
+                let port = if conversation == "ssh" { Some(22) } else { state(&app).chromes.lock().unwrap().get(&conversation).map(|c| c.port) };
                 match port {
                   Some(port) => { streams.insert(id, open_stream(id, port, events_tx.clone())); }
                   None => { let _ = sink.send(frame(CLOSE, id, &[])).await; }
@@ -325,6 +379,15 @@ async fn run(app: AppHandle, url: String, events_tx: mpsc::UnboundedSender<Event
           }
           Message::Text(t) => {
             let Ok(msg) = serde_json::from_str::<serde_json::Value>(t.as_str()) else { continue };
+            if msg.get("type").and_then(|t| t.as_str()) == Some("authorize") {
+              let key = msg.get("publicKey").and_then(|k| k.as_str()).unwrap_or_default().trim().to_string();
+              let reply = match authorize(&key) {
+                Ok(()) => serde_json::json!({ "type": "authorized", "ok": true }),
+                Err(error) => serde_json::json!({ "type": "authorized", "ok": false, "error": error }),
+              };
+              let _ = sink.send(text(reply)).await;
+              continue;
+            }
             let Some(conversation) = msg.get("conversation").and_then(|c| c.as_str()).map(str::to_string) else { continue };
             match msg.get("type").and_then(|t| t.as_str()) {
               Some("start") => {
