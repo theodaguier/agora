@@ -4,6 +4,7 @@ import { SCREEN_DEVICES, type ScreenViewport } from "@agora/core";
 import { browserProxy } from "./browser-exit";
 import { env } from "./env";
 import { installHermesPlugin, restartGateway } from "./hermes-admin";
+import { keepLocalBrowser, localBrowser } from "./local-browser";
 
 /**
  * Agent screen: live view of the browser a Hermes agent drives.
@@ -438,6 +439,7 @@ function armIdle(conversationId: string, prefix: string) {
 export function keepBrowser(conversationId: string) {
   const dir = screenDir();
   if (dir && idle.has(conversationId)) armIdle(conversationId, join(dir, `agora-${conversationId}-screen`));
+  keepLocalBrowser(conversationId);
 }
 
 /**
@@ -451,6 +453,12 @@ export async function conversationBrowser(conversationId: string): Promise<strin
   let pending = starting.get(conversationId);
   if (!pending) {
     pending = (async () => {
+      // On its member's Mac (local-browser.ts) when the conversation is theirs alone and their desktop app is open.
+      const mac = await screenEnv(conversationId, "local");
+      if (mac.AGORA_SCREEN) {
+        const local = await localBrowser(conversationId, mac.AGORA_SCREEN).catch((err) => (console.error("screen: local browser", err), null));
+        if (local) return local;
+      }
       const bin = await launcher();
       const screen = await screenEnv(conversationId, "screen");
       if (!bin || !screen.AGORA_SCREEN) return null;

@@ -79,8 +79,9 @@ fn is_agora(url: &Url) -> bool {
     .is_some_and(|body| body.get("ok") == Some(&serde_json::Value::Bool(true)))
 }
 
-/// What the instance's pages may ask of the app: move the window, its Dock badge, notifications.
-/// Nothing else of the machine is reachable from a remote page.
+/// What the instance's pages may ask of the app: move the window, its Dock badge, notifications, and
+/// hand over the ticket that lends this Mac's browser to the agents (local_browser.rs). Nothing else of
+/// the machine is reachable from a remote page.
 pub fn allow_ipc(app: &AppHandle, url: &Url) -> tauri::Result<()> {
   let origin = url.origin().ascii_serialization();
   let state = state(app);
@@ -98,7 +99,9 @@ pub fn allow_ipc(app: &AppHandle, url: &Url) -> tauri::Result<()> {
       .permission("core:window:allow-start-dragging")
       .permission("core:window:allow-internal-toggle-maximize")
       .permission("core:window:allow-set-badge-count")
-      .permission("notification:default"),
+      .permission("notification:default")
+      .permission("allow-local-browser-wanted")
+      .permission("allow-local-browser-connect"),
   )
 }
 

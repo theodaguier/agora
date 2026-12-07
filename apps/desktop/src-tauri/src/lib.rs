@@ -3,6 +3,7 @@
 //! is always the one that goes with its API. The app adds what a browser tab lacks: a window of its
 //! own, notifications, the Dock badge, links that open in the browser.
 
+mod local_browser;
 mod menu;
 mod server;
 mod traffic_lights;
@@ -124,10 +125,17 @@ pub fn run() {
     .plugin(tauri_plugin_notification::init())
     .plugin(tauri_plugin_opener::init())
     .manage(server::State::default())
+    .manage(local_browser::State::default())
     .menu(menu::build)
     .on_menu_event(menu::handle)
-    .invoke_handler(tauri::generate_handler![server::current_server, server::connect])
+    .invoke_handler(tauri::generate_handler![
+      server::current_server,
+      server::connect,
+      local_browser::local_browser_wanted,
+      local_browser::local_browser_connect
+    ])
     .setup(|app| {
+      local_browser::init(app.handle());
       main_window(app.handle())?;
       Ok(())
     })
@@ -144,8 +152,14 @@ pub fn run() {
     .expect("error while building Agora")
     .run(|app, event| {
       // The Dock icon clicked with no window on screen.
-      if let RunEvent::Reopen { has_visible_windows: false, .. } = event {
-        show_main(app);
+      match event {
+        RunEvent::Reopen { has_visible_windows: false, .. } => show_main(app),
+        // The agents' Chrome windows this app opened close with it.
+        RunEvent::Exit => {
+          local_browser::disconnect(app);
+          local_browser::stop_all(app);
+        }
+        _ => {}
       }
     });
 }
