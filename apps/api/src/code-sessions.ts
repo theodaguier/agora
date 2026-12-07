@@ -20,7 +20,8 @@ import { cliEnv } from "./host";
 import { addHostForAgent, hostsFor, openSshForRun, sshNote, testHostForAgent, type SshAccess } from "./ssh";
 import { readLines } from "./lines";
 import { defineMessages, tr } from "./i18n";
-import { killOn, machineGithubAccess, machinePlace, machineRoot, MachineError, mustOn, orcaWorktree, q, remoteEngineBin, removeOrcaWorktree, reverseTunnel, runOn, setOrcaCard, spawnOn, writeOn, type HostRow, type OrcaCardStatus } from "./code-machine";
+import { serverOrcaReady } from "./server-orca";
+import { serverTarget, killOn, machineGithubAccess, machinePlace, machineRoot, MachineError, mustOn, orcaWorktree, q, remoteEngineBin, removeOrcaWorktree, reverseTunnel, runOn, setOrcaCard, spawnOn, writeOn, type HostRow, type OrcaCardStatus } from "./code-machine";
 import { postEvent } from "./messages";
 import { ARTIFACT_PAGE_RULES, postArtifact } from "./previews";
 import { INLINE_IMAGE, MAX_INLINE_IMAGES, type AttachmentRow } from "./prompt";
@@ -151,7 +152,8 @@ async function knowMachineNames() {
 /** The session's machine, loaded once; null on the server. */
 async function hostOf(s: Live): Promise<HostRow | null> {
   if (!s.row.hostId) return null;
-  if (s.host) return s.host;
+  // Someone's Mac: its tunnel's port changes with each connection of their app, read again each time.
+  if (s.host && !s.host.deviceUserId) return s.host;
   const [h] = await db.select().from(schema.sshHost).where(eq(schema.sshHost.id, s.row.hostId));
   if (!h) throw new CodeSessionError("gone", "Its machine was removed from Settings › Machines.");
   s.host = h;
@@ -168,8 +170,10 @@ const placeOf = async (s: Live) => {
 /** Its worktree's card in the machine's Orca, kept in step with it. */
 function orcaCard(s: Live, status: OrcaCardStatus, comment?: string) {
   const r = s.row;
-  if (!s.host || !r.worktree || r.worktree.removedAt || r.cwd.includes("/pending-")) return;
-  setOrcaCard(s.host, r.cwd, status, comment);
+  // Its machine's Orca, or the server's when that one made its worktree.
+  const target = s.host ?? (r.worktree?.orca ? serverTarget : null);
+  if (!target || !r.worktree || r.worktree.removedAt || r.cwd.includes("/pending-")) return;
+  setOrcaCard(target, r.cwd, status, comment);
 }
 
 const FLUSH_MS = 150;
@@ -1163,6 +1167,8 @@ export async function removeCodeSessionWorktree(id: string, by: string, conversa
   if (s.running || s.gitBusy) throw new CodeSessionError("busy");
   const host = await hostOf(s);
   if (host) return removeMachineWorktree(s, host, by);
+  // Made by the server's Orca: Orca removes it.
+  if (wt.orca) return removeMachineWorktree(s, serverTarget, by);
   const root = await workspace();
   // Never anything outside the worktrees' directory.
   if (!r.cwd.startsWith(worktreesDir(root) + sep)) throw new CodeSessionError("invalid", "This session has no worktree.");
@@ -1246,6 +1252,8 @@ export async function deleteCodeSession(id: string, conversationId?: string) {
   if (host) {
     if (r.worktree && !r.worktree.removedAt && !r.cwd.includes("/pending-")) await removeOrcaWorktree(host, r.cwd).catch((err) => console.error("code session: delete worktree", err));
     await runOn(host, `rm -rf ${q(uploadsDir(await machineRoot(host), id))}`).catch(() => {});
+  } else if (r.worktree?.orca && !r.worktree.removedAt) {
+    await removeOrcaWorktree(serverTarget, r.cwd).catch((err) => console.error("code session: delete worktree", err));
   } else if (r.worktree && !r.worktree.removedAt && r.repo && r.cwd.startsWith(worktreesDir(root) + sep)) {
     await removeWorktree(r.worktree.clone ?? cloneDir(root, r.repo), r.cwd).catch((err) => console.error("code session: delete worktree", err));
   }
@@ -1856,6 +1864,26 @@ async function execute(s: Live, id: number): Promise<void> {
   const host = await hostOf(s);
   if (host) {
     if (!(await prepareOnMachine(s, host))) return;
+  } else if (s.prepare && (!s.prepare.clone || s.prepare.clone === cloneDir(await workspace(), s.prepare.repo)) && (await serverOrcaReady())) {
+    // The server's Orca makes it (server-orca.ts), in the repository's clone the sessions already share.
+    const { repo, branch } = s.prepare;
+    try {
+      const made = await orcaWorktree(serverTarget, { repo, branch, title: r.title, token: await githubToken(repo), helper: HELPER, author: await authorOf(r.requestedBy) });
+      r.cwd = made.path;
+      s.transcript.cwd = made.path;
+      const credentials = await writeCredentials(made.path, await repoEnv(repo));
+      gitStep(s, "clone", true, [tr(machineMessages).made(serverTarget.name, made.path, made.branch), credentials].filter(Boolean).join(" "), null);
+      s.prepare = null;
+      if (r.worktree) r.worktree = { ...r.worktree, branch: made.branch, removedAt: null, clone: made.clone, orca: true };
+      await save(s);
+    } catch (err) {
+      if (!(err instanceof MachineError) && !(err instanceof GitError)) throw err;
+      gitStep(s, "clone", false, err.message, null);
+      s.held.push(...s.outbox.splice(0));
+      return settle(s, "failed");
+    }
+    await refreshGit(s);
+    touch(s, [], true);
   } else if (s.prepare) {
     const { repo, branch, clone } = s.prepare;
     try {
@@ -2101,9 +2129,11 @@ async function driveClaude(s: Live, id: number, proc: Subprocess<"pipe", "pipe",
     notice(s, "stopped");
     return settle(s, "stopped");
   }
-  // Written but never taken into account (the process ended first): they go to the next run.
-  if (s.unread.length) s.outbox.unshift(...s.unread.splice(0));
-  if (result?.isError || (!result && code !== 0)) {
+  const failed = result?.isError || (!result && code !== 0);
+  // Written but never taken into account (the process ended first): they go to the next run. When it
+  // failed, they wait for the next instruction: started again now, a process that dies at once would loop.
+  if (s.unread.length) (failed ? s.held : s.outbox).unshift(...s.unread.splice(0));
+  if (failed) {
     const detail = result?.text || (await new Response(proc.stderr).text().catch(() => "")).trim() || `exit code ${code}`;
     notice(s, "error", clip(detail, 1_000));
     return settle(s, "failed");
@@ -2148,6 +2178,8 @@ async function sessionExistsOn(host: HostRow, id: string) {
 async function prepareOnMachine(s: Live, host: HostRow) {
   const r = s.row;
   const place = machinePlace(host);
+  // Its worktree was never made (the API restarted meanwhile, which forgets what was to be prepared).
+  if (!s.prepare && r.repo && r.worktree && !r.worktree.removedAt && r.cwd.includes("/pending-")) s.prepare = { repo: r.repo, branch: r.worktree.branch, clone: null };
   if (s.prepare) {
     const { repo, branch } = s.prepare;
     try {
@@ -2157,7 +2189,7 @@ async function prepareOnMachine(s: Live, host: HostRow) {
       const credentials = await onPlace(place, async () => writeCredentials(made.path, await repoEnv(repo)));
       gitStep(s, "clone", true, [tr(machineMessages).made(host.name, made.path, made.branch), credentials].filter(Boolean).join(" "), null);
       s.prepare = null;
-      if (r.worktree) r.worktree = { ...r.worktree, branch: made.branch, removedAt: null, clone: made.clone };
+      if (r.worktree) r.worktree = { ...r.worktree, branch: made.branch, removedAt: null, clone: made.clone, orca: true };
       await save(s);
     } catch (err) {
       if (!(err instanceof MachineError) && !(err instanceof GitError)) throw err;

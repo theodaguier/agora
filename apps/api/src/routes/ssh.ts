@@ -4,6 +4,7 @@ import { turnOfHermesSession } from "../bot-runner";
 import { requireAdmin, requireUser, type AppEnv } from "../middleware";
 import { addHostForAgent, botHosts, createHost, deleteHost, forgetHostKey, hostInput, hostLog, hostPatch, hostsStatus, listHosts, probe, runOnHost, SshError, testHost, testHostForAgent, updateHost } from "../ssh";
 import { sshInternalToken } from "../ssh-plugin";
+import { serverOrcaInfo } from "../server-orca";
 import { codeMachineSettings, MachineError, machineEngines, machineOf, probeCodeMachine, saveCodeMachineSettings } from "../code-machine";
 
 const fail = (c: Context, err: unknown) => {
@@ -25,6 +26,8 @@ export const sshHosts = new Hono<AppEnv>()
     return c.json({ error: "internal" }, 500);
   })
   .get("/", async (c) => c.json(await listHosts()))
+  /** Orca on Agora's own server (server-orca.ts): whether it runs, and the link that pairs one's Orca with it. */
+  .get("/server-orca", async (c) => c.json(await serverOrcaInfo()))
   /** The machine new code sessions start on when none is asked for (null: the server). */
   .get("/code-settings", async (c) => c.json(await codeMachineSettings()))
   .put("/code-settings", async (c) => {

@@ -2708,7 +2708,7 @@ function MachineSub({ machines, value, onSelect }: { machines: CodeMachineChoice
       <DropdownMenuSubTrigger>
         <ServerIcon />
         <span className="flex-1">{t.machine}</span>
-        <span className="max-w-36 truncate text-muted-foreground">{current?.name ?? t.server}</span>
+        <span className="max-w-36 truncate text-muted-foreground">{current ? (current.device ? t.myMac : current.name) : t.server}</span>
       </DropdownMenuSubTrigger>
       <DropdownMenuSubContent className="w-64">
         <DropdownMenuRadioGroup value={value ?? SERVER} onValueChange={(v) => onSelect(v === SERVER ? null : String(v))}>
@@ -2719,7 +2719,7 @@ function MachineSub({ machines, value, onSelect }: { machines: CodeMachineChoice
           {machines.map((m) => (
             <DropdownMenuRadioItem key={m.id} value={m.id} disabled={!m.ready}>
               <MonitorIcon />
-              <span className="flex-1 truncate">{m.name}</span>
+              <span className="flex-1 truncate">{m.device ? t.myMac : m.name}</span>
               {(m.default || !m.ready) && <span className="text-muted-foreground">{m.ready ? t.machineDefault : t.machineOff}</span>}
             </DropdownMenuRadioItem>
           ))}

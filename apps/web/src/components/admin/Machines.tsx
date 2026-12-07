@@ -95,6 +95,13 @@ const messages = defineMessages({
     codeAgents: (names: string) => `Agents found: ${names}.`,
     codeNoAgent: "No agent found yet.",
     codeCheck: "Check again",
+    server: "Agora's server",
+    serverReady: "Orca runs here: the server's sessions get their worktrees from it.",
+    serverOff: "Orca doesn't run on the server: its sessions' worktrees are made by git.",
+    pairTitle: "See its sessions in Orca",
+    pairHelp: "In your Orca, add an environment with this link: the sessions that run on the server show there, with their terminals and files.",
+    pairMissing: "Orca on the server is only reachable from the server itself. Set ORCA_BIND and ORCA_PAIRING_ADDRESS (an address only your machines reach, a Tailscale IP) in infra/.env, then restart.",
+    link: "Pairing link",
     codeChecking: "Checking the machine…",
   },
   fr: {
@@ -162,6 +169,13 @@ const messages = defineMessages({
     codeAgents: (names: string) => `Agents trouvés : ${names}.`,
     codeNoAgent: "Aucun agent trouvé pour l'instant.",
     codeCheck: "Vérifier à nouveau",
+    server: "Serveur d'Agora",
+    serverReady: "Orca tourne ici : les sessions du serveur ont leur worktree par lui.",
+    serverOff: "Orca ne tourne pas sur le serveur : les worktrees de ses sessions sont faits par git.",
+    pairTitle: "Voir ses sessions dans Orca",
+    pairHelp: "Dans ton Orca, ajoute un environnement avec ce lien : les sessions qui tournent sur le serveur y apparaissent, avec leurs terminaux et leurs fichiers.",
+    pairMissing: "L'Orca du serveur n'est joignable que depuis le serveur. Renseigne ORCA_BIND et ORCA_PAIRING_ADDRESS (une adresse que seules tes machines joignent, une IP Tailscale) dans infra/.env, puis redémarre.",
+    link: "Lien d'appairage",
     codeChecking: "Vérification de la machine…",
   },
 });
@@ -196,10 +210,15 @@ export function Machines() {
           <Loading />
         ) : error ? (
           <LoadError error={error} />
-        ) : !hosts?.length ? (
-          <p className="px-2 text-ui text-muted-foreground">{t.empty}</p>
         ) : (
           <div role="list" className="flex flex-col gap-px">
+            <button type="button" role="listitem" aria-current={selected === SERVER || undefined} className={paneRow(selected === SERVER)} onClick={() => select(SERVER)}>
+              <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground [&_svg]:size-3.5">
+                <ServerIcon />
+              </span>
+              <RowText title={t.server} preview={window.location.host} />
+            </button>
+            {!hosts?.length && <p className="px-2 pt-2 text-ui text-muted-foreground">{t.empty}</p>}
             {hosts.map((h) => (
               <button key={h.id} type="button" role="listitem" aria-current={selected === h.id || undefined} className={paneRow(selected === h.id)} onClick={() => select(h.id)}>
                 <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground [&_svg]:size-3.5">
@@ -219,7 +238,9 @@ export function Machines() {
   );
 
   const detail =
-    selected === NEW ? (
+    selected === SERVER ? (
+      <ServerPane />
+    ) : selected === NEW ? (
       <MachinePane key={NEW} onSaved={(h) => select(h.id)} onRemoved={() => select(undefined)} />
     ) : host ? (
       <MachinePane key={host.id} host={host} onSaved={() => {}} onRemoved={() => select(undefined)} />
@@ -233,6 +254,8 @@ export function Machines() {
 }
 
 const NEW = "new";
+/** Agora's own server, pinned first in the list. */
+const SERVER = "server";
 
 /** Tests a machine; the toast says how it went (the first success pins its host key). */
 function useTest() {
@@ -471,6 +494,46 @@ function MachinePane({ host, onSaved, onRemoved }: { host?: SshHostDto; onSaved:
         <Card>
           <CardContent>
             <UsageLog host={host} />
+          </CardContent>
+        </Card>
+      )}
+    </SettingsPage>
+  );
+}
+
+/** Agora's own server: its Orca, and the link that pairs one's own Orca with it (apps/api server-orca.ts). */
+function ServerPane() {
+  const t = useT(messages);
+  const { data } = useQuery({ queryKey: ["admin", "ssh", "server-orca"], queryFn: () => api<{ installed: boolean; ready: boolean; endpoint: string | null; pairingUrl: string | null }>("/admin/ssh/server-orca") });
+  const local = !data?.endpoint || /\/\/(127\.0\.0\.1|localhost|0\.0\.0\.0)[:/]/.test(data.endpoint);
+  return (
+    <SettingsPage>
+      <IdentityHeader
+        media={
+          <span className="flex size-14 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground [&_svg]:size-6">
+            <ServerIcon />
+          </span>
+        }
+        name={t.server}
+        line={data ? (data.ready ? t.serverReady : t.serverOff) : t.checking}
+      />
+      {data?.ready && (
+        <Card>
+          <CardContent>
+            <FieldSet className="min-w-0">
+              <FieldLegend variant="label">{t.pairTitle}</FieldLegend>
+              <FieldDescription>{data.pairingUrl && !local ? t.pairHelp : t.pairMissing}</FieldDescription>
+              {data.pairingUrl && !local && (
+                <InputGroup>
+                  <InputGroupInput readOnly aria-label={t.link} value={data.pairingUrl} onFocus={(e) => e.currentTarget.setSelectionRange(0, 0)} className="font-mono text-xs" />
+                  <InputGroupAddon align="inline-end">
+                    <InputGroupButton size="sm" onClick={() => copyText(data.pairingUrl!)}>
+                      {t.copy}
+                    </InputGroupButton>
+                  </InputGroupAddon>
+                </InputGroup>
+              )}
+            </FieldSet>
           </CardContent>
         </Card>
       )}

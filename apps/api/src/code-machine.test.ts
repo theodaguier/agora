@@ -19,7 +19,7 @@ describe("commands sent to a machine", () => {
 
   test("the usual install directories come first on PATH", () => {
     const r = asSshd(remoteCommand('printf %s "$PATH"'));
-    expect(r.out.startsWith(`${process.env.HOME}/.local/bin:/opt/homebrew/bin:/usr/local/bin:`)).toBe(true);
+    expect(r.out.startsWith(`${process.env.HOME}/.local/bin:${process.env.HOME}/.npm-global/bin:`)).toBe(true);
   });
 
   test("a run: its environment file sourced, its pid written, then the command itself", () => {

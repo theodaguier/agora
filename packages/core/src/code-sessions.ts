@@ -85,7 +85,13 @@ export type CodeSessionMachine = {
 };
 
 /** A machine a new session can be started on: the engines it has, and whether it is the default one. */
-export type CodeMachineChoice = CodeSessionMachine & { engines: CodeEngine[]; default: boolean; ready: boolean };
+export type CodeMachineChoice = CodeSessionMachine & {
+  engines: CodeEngine[];
+  default: boolean;
+  ready: boolean;
+  /** The person's own Mac, through their desktop app (« Mon Mac »). */
+  device: boolean;
+};
 
 export type CodeWorktree = {
   /** The branch it works on (the one checked out when it was deleted). */
@@ -94,6 +100,8 @@ export type CodeWorktree = {
   removedAt: string | null;
   /** The clone it is a worktree of, on the server: the repository's own, or a project directory an earlier session cloned it into. */
   clone?: string;
+  /** Made by an Orca (its machine's, or the server's): Orca removes it, and shows it with its card. */
+  orca?: boolean;
 };
 
 /** One CI check of a pull request's head commit (a GitHub check run or a commit status). */

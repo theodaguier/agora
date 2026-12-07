@@ -45,6 +45,8 @@ import { wiki } from "./routes/wiki";
 import { internalVault, vaults } from "./routes/vaults";
 import { browserAdmin, localBrowserRoute } from "./routes/browser";
 import { localBrowserSocket, upgradeLocalBrowser, type SocketData } from "./local-browser";
+import { startCodeDevices } from "./code-device";
+import { startServerOrca } from "./server-orca";
 import { internalSsh, sshHosts } from "./routes/ssh";
 import { setupMemory } from "./memory";
 import { setupScreen } from "./screen";
@@ -213,6 +215,8 @@ recoverTurns()
 startCodeWake();
 recoverCodeSessions().catch((err) => console.error("code sessions: recovery", err));
 startCodeSessionSweep();
+startCodeDevices();
+startServerOrca();
 void syncSessionSearch();
 
 export default {
