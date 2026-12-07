@@ -403,6 +403,61 @@ export function setOrcaCard(h: HostRow, path: string, status: OrcaCardStatus, co
 
 const cards = new Map<string, Promise<unknown>>();
 
+/* ---------- the agent, seen by Orca ---------- */
+
+/** Orca's data folder on the machine, where its agent hooks are (their endpoint, and its Claude plugin); null without them. */
+const orcaData = new Map<string, Promise<string | null>>();
+function orcaDataDir(h: HostRow) {
+  let known = orcaData.get(h.id);
+  if (!known) {
+    known = runOn(
+      h,
+      // Linux (the server, XDG), macOS (the app's Application Support), or where it was moved to.
+      `for d in "\${ORCA_USER_DATA_PATH:-}" "\${XDG_CONFIG_HOME:-$HOME/.config}/orca" "$HOME/Library/Application Support/orca"; do if [ -n "$d" ] && [ -r "$d/agent-hooks/endpoint.env" ] && [ -d "$d/claude-hook-plugin/orca-status-hooks" ]; then printf %s "$d"; exit 0; fi; done; exit 1`,
+      { timeoutMs: 20_000 },
+    )
+      .then((out) => (out.code === 0 && out.stdout.startsWith("/") ? out.stdout : null))
+      .catch(() => null);
+    orcaData.set(h.id, known);
+    // Looked for again later when not found (Orca installed, or its hooks turned on, meanwhile).
+    void known.then((dir) => dir || setTimeout(() => orcaData.get(h.id) === known && orcaData.delete(h.id), 10 * 60_000).unref?.());
+  }
+  return known;
+}
+
+type OrcaTerminal = { handle: string; tabId: string; leafId?: string; paneKey?: string; worktreeId: string; worktreePath?: string; title?: string };
+
+/**
+ * The session's Claude Code as Orca shows it. Agora runs it outside Orca's terminals: Orca knows an
+ * agent only by the terminal pane its status hooks report to, so without this it shows nothing of
+ * it (or the state of another agent of the worktree). The run reports to a terminal of the worktree
+ * named after the session, made once and found again by that name: its row in Orca says working,
+ * waiting, done, with the last prompt and answer. Returns the hooks' environment and Orca's Claude
+ * plugin that carries them (the runs load no user settings, where Orca also puts them); null when
+ * the machine's Orca has no agent hooks.
+ */
+export async function orcaAgentPane(h: HostRow, cwd: string, title: string): Promise<{ env: Record<string, string>; plugin: string } | null> {
+  const dir = await orcaDataDir(h);
+  if (!dir) return null;
+  const name = title.replace(/\s+/g, " ").trim().slice(0, 60) || "Agent";
+  const { terminals } = await orca<{ terminals: OrcaTerminal[] }>(h, ["terminal", "list", "--worktree", `path:${cwd}`]);
+  let pane = terminals.find((t) => t.title === name && (!t.worktreePath || t.worktreePath === cwd));
+  if (!pane) pane = (await orca<{ terminal: OrcaTerminal }>(h, ["terminal", "create", "--worktree", `path:${cwd}`, "--title", name])).terminal;
+  const paneKey = pane?.paneKey ?? (pane?.leafId ? `${pane.tabId}:${pane.leafId}` : null);
+  if (!pane || !paneKey) return null;
+  return {
+    env: {
+      ORCA_PANE_KEY: paneKey,
+      ORCA_TAB_ID: pane.tabId,
+      ORCA_WORKTREE_ID: pane.worktreeId,
+      ORCA_AGENT_HOOK_ENDPOINT: `${dir}/agent-hooks/endpoint.env`,
+      // Its permissions stay Agora's: Orca never answers them in the agent's place.
+      ORCA_HOOK_ASYNC: "1",
+    },
+    plugin: `${dir}/claude-hook-plugin/orca-status-hooks`,
+  };
+}
+
 /* ---------- the gateway, seen from the machine ---------- */
 
 /**

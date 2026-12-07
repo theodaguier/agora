@@ -21,7 +21,7 @@ import { addHostForAgent, hostsFor, openSshForRun, sshNote, testHostForAgent, ty
 import { readLines } from "./lines";
 import { defineMessages, tr } from "./i18n";
 import { serverOrcaReady } from "./server-orca";
-import { serverTarget, killOn, machineGithubAccess, machinePlace, machineRoot, MachineError, mustOn, orcaWorktree, q, remoteEngineBin, removeOrcaWorktree, reverseTunnel, runOn, setOrcaCard, spawnOn, writeOn, type HostRow, type OrcaCardStatus } from "./code-machine";
+import { serverTarget, killOn, machineGithubAccess, machinePlace, machineRoot, MachineError, mustOn, orcaAgentPane, orcaWorktree, q, remoteEngineBin, removeOrcaWorktree, reverseTunnel, runOn, setOrcaCard, spawnOn, writeOn, type HostRow, type OrcaCardStatus } from "./code-machine";
 import { postEvent } from "./messages";
 import { ARTIFACT_PAGE_RULES, postArtifact } from "./previews";
 import { INLINE_IMAGE, MAX_INLINE_IMAGES, type AttachmentRow } from "./prompt";
@@ -174,6 +174,20 @@ function orcaCard(s: Live, status: OrcaCardStatus, comment?: string) {
   const target = s.host ?? (r.worktree?.orca ? serverTarget : null);
   if (!target || !r.worktree || r.worktree.removedAt || r.cwd.includes("/pending-")) return;
   setOrcaCard(target, r.cwd, status, comment);
+}
+
+/**
+ * Its Claude Code as an agent of the Orca that made its worktree (its machine's, or the server's):
+ * the status hooks' environment and plugin of a terminal named after it (code-machine.ts
+ * orcaAgentPane). Null without an Orca worktree, or when that Orca can't show it.
+ */
+async function orcaAgent(s: Live, host: HostRow | null) {
+  const r = s.row;
+  if (!r.worktree?.orca || r.worktree.removedAt || r.cwd.includes("/pending-")) return null;
+  return orcaAgentPane(host ?? serverTarget, r.cwd, r.title).catch((err) => {
+    console.error("code session: orca agent", err instanceof Error ? err.message : err);
+    return null;
+  });
 }
 
 const FLUSH_MS = 150;
@@ -1984,7 +1998,10 @@ async function execute(s: Live, id: number): Promise<void> {
     ...(appended ? ["--append-system-prompt", appended] : []),
     ...mcp.args,
   ];
-  if (host) return runClaudeOnMachine(s, id, host, args, mcp, connectors.servers.length > 0, own.length > 0);
+  // Shown as an agent in the Orca that made its worktree, with its real state.
+  const seen = await orcaAgent(s, host);
+  if (seen) args.push("--plugin-dir", seen.plugin);
+  if (host) return runClaudeOnMachine(s, id, host, args, mcp, connectors.servers.length > 0, own.length > 0, seen?.env);
   // git and gh reach GitHub with a token renewed while the process lives (githubAccess).
   // The browsers it launches show on the conversation's screen.
   const github = await githubAccess(githubDir(await workspace(), r.id, id), r.repo);
@@ -1994,6 +2011,7 @@ async function execute(s: Live, id: number): Promise<void> {
     ...(await sessionEnv(r, ports)),
     // Its question waits for the bot longer than an MCP call usually does.
     ...(s.bot && { MCP_TOOL_TIMEOUT: String(QUESTION_MS + 60_000) }),
+    ...seen?.env,
   };
   // The account this run uses, shown in the panel (the active one of Settings › Models).
   const accountId = await activeClaudeAccountId();
@@ -2253,7 +2271,16 @@ async function launchOnMachine(
 }
 
 /** A Claude Code run on the machine: the same arguments as on the server, its connectors' config copied there. */
-async function runClaudeOnMachine(s: Live, id: number, host: HostRow, args: string[], mcp: { args: string[]; dispose: () => Promise<void> }, connectors: boolean, sdk: boolean) {
+async function runClaudeOnMachine(
+  s: Live,
+  id: number,
+  host: HostRow,
+  args: string[],
+  mcp: { args: string[]; dispose: () => Promise<void> },
+  connectors: boolean,
+  sdk: boolean,
+  orcaEnv: Record<string, string> = {},
+) {
   const r = s.row;
   const dir = runDirOf(await machineRoot(host), r.id, id);
   const files: { path: string; content: string }[] = [];
@@ -2274,7 +2301,7 @@ async function runClaudeOnMachine(s: Live, id: number, host: HostRow, args: stri
     touch(s, [], true);
     proc = await launchOnMachine(s, id, host, {
       argv,
-      env: { ...(token && { CLAUDE_CODE_OAUTH_TOKEN: token }), ...(s.bot && { MCP_TOOL_TIMEOUT: String(QUESTION_MS + 60_000) }) },
+      env: { ...(token && { CLAUDE_CODE_OAUTH_TOKEN: token }), ...(s.bot && { MCP_TOOL_TIMEOUT: String(QUESTION_MS + 60_000) }), ...orcaEnv },
       connectors,
       files,
       cleanup: mcp.dispose,
