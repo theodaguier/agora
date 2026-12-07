@@ -1,5 +1,6 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { mkdir, readdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
-import { isAbsolute, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import type { CodeCheck, CodeChecks, CodeGit, CodeGitFile, CodeIssue, CodeMergeMethod, CodePullRequest, CodeRepo } from "@agora/core";
 import { childEnv } from "./harden";
 import { integrationConfig } from "./app-integrations";
@@ -149,7 +150,7 @@ function known(token: string, source: TokenSource) {
  * Credential helper of the clones: answers git with the token of a session's file (githubAccess),
  * else the one of its environment. Git runs it through the shell, which expands the variables when it asks.
  */
-const HELPER = `!f() { test "$1" = get || return 0; t=; test -n "$AGORA_GH_TOKEN_FILE" && t=$(cat "$AGORA_GH_TOKEN_FILE" 2>/dev/null); test -n "$t" || t=$GH_TOKEN; test -n "$t" && printf 'username=x-access-token\\npassword=%s\\n' "$t"; }; f`;
+export const HELPER = `!f() { test "$1" = get || return 0; t=; test -n "$AGORA_GH_TOKEN_FILE" && t=$(cat "$AGORA_GH_TOKEN_FILE" 2>/dev/null); test -n "$t" || t=$GH_TOKEN; test -n "$t" && printf 'username=x-access-token\\npassword=%s\\n' "$t"; }; f`;
 
 /** Environment of git, gh and Claude Code for a session: the token, and never a prompt for credentials. */
 export const githubEnv = (token: string | null): Record<string, string> => ({
@@ -203,7 +204,40 @@ export async function githubAccess(dir: string, repo: string | null) {
 /** `raw`: stdout untouched (porcelain formats start with a meaningful space). */
 type Run = { ok: boolean; out: string; err: string; raw: string };
 
+/**
+ * Where the directories of the calls run in it are: another machine than the server, for a session
+ * running there (code-machine.ts). Its git commands, and the few files read and written here (the
+ * credentials, info/exclude, new files' lines), go to that machine.
+ */
+export type GitPlace = {
+  git: (cwd: string, args: string[], token: string | null, timeoutMs: number) => Promise<{ code: number | null; stdout: string; stderr: string }>;
+  read: (path: string) => Promise<string | null>;
+  write: (path: string, text: string) => Promise<void>;
+};
+
+const place = new AsyncLocalStorage<GitPlace>();
+
+/** Runs `fn` with its git and file operations on `where` (null: the server). */
+export const onPlace = <T>(where: GitPlace | null, fn: () => Promise<T>): Promise<T> => (where ? place.run(where, fn) : fn());
+
+const readText = (path: string) => {
+  const p = place.getStore();
+  return p ? p.read(path) : readFile(path, "utf8").catch(() => null);
+};
+
+async function writeText(path: string, text: string, mode?: number) {
+  const p = place.getStore();
+  if (p) return p.write(path, text);
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(path, text, mode !== undefined ? { mode } : undefined);
+}
+
 async function git(cwd: string, args: string[], token: string | null = null, timeoutMs = 60_000): Promise<Run> {
+  const remote = place.getStore();
+  if (remote) {
+    const r = await remote.git(cwd, args, token, timeoutMs).catch((err) => ({ code: 1, stdout: "", stderr: String(err instanceof Error ? err.message : err) }));
+    return { ok: r.code === 0, out: r.stdout.trim(), err: r.stderr.trim(), raw: r.stdout };
+  }
   let proc: ReturnType<typeof Bun.spawn<"ignore", "pipe", "pipe">>;
   try {
     // No optional locks: reading the state while Claude Code works in the clone must not get in its way.
@@ -291,6 +325,7 @@ function serial<T>(key: string, fn: () => Promise<T>): Promise<T> {
 async function isOwnTree(cwd: string) {
   const r = await git(cwd, ["rev-parse", "--show-toplevel"]);
   if (!r.ok) return false;
+  if (place.getStore()) return r.out.replace(/\/+$/, "") === cwd.replace(/\/+$/, "");
   const [top, dir] = await Promise.all([realpath(r.out).catch(() => r.out), realpath(cwd).catch(() => cwd)]);
   return top === dir;
 }
@@ -430,7 +465,7 @@ export async function writeCredentials(cwd: string, text: string) {
   }
   if (!file) return t.credentialsTracked;
   await excludeFromGit(cwd, file);
-  await writeFile(join(cwd, file), `${CREDENTIALS_HEAD}\n${text}`, { mode: 0o600 });
+  await writeText(join(cwd, file), `${CREDENTIALS_HEAD}\n${text}`, 0o600);
   return t.credentials(file);
 }
 
@@ -461,10 +496,9 @@ export async function excludePaths(cwd: string, files: string[]) {
   const exclude = isAbsolute(path) ? path : join(cwd, path);
   const patterns = files.map((f) => `/${prefix}${f.replace(/^\/+/, "")}`);
   const run = (excluding.get(exclude) ?? Promise.resolve()).catch(() => {}).then(async () => {
-    const next = withExcludes(await readFile(exclude, "utf8").catch(() => ""), patterns);
+    const next = withExcludes((await readText(exclude)) ?? "", patterns);
     if (next === null) return;
-    await mkdir(join(exclude, ".."), { recursive: true });
-    await writeFile(exclude, next);
+    await writeText(exclude, next);
   });
   excluding.set(exclude, run);
   try {
@@ -881,7 +915,7 @@ async function changedFiles(cwd: string, hasHead: boolean): Promise<CodeGitFile[
     files
       .filter((f) => f.state === "added" && f.added === null)
       .map(async (f) => {
-        const text = await Bun.file(`${cwd}/${f.path}`).text().catch(() => null);
+        const text = await readText(`${cwd}/${f.path}`);
         if (text !== null && !text.includes("\0")) {
           f.added = text ? text.split("\n").length - (text.endsWith("\n") ? 1 : 0) : 0;
           f.removed = 0;

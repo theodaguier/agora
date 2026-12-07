@@ -4,12 +4,12 @@ import { mkdir, readdir, readFile, realpath, rm } from "node:fs/promises";
 import { basename, isAbsolute, join, resolve, sep } from "node:path";
 import type { Subprocess } from "bun";
 import { CODE_ENGINE_NAMES, CODE_PRIORITIES, codeEngineModes, codeInstructionText, type CodeApproval, type CodeIssue, type CodePriority, type CodePullRequest, type CodeEngine, type CodeApprovalAnswer, type CodeCommand, type CodeFile, type CodeGitAction, type CodePermissionMode, type CodeQuestion, type CodeSession, type CodeSessionDetail, type CodeSessionStatus, type CodeStep, type CodeUsage } from "@agora/core";
-import { activateClaudeAccount, activeClaudeAccountId, claudeCodeEnv, claudeProfiles } from "./claude-accounts";
+import { activateClaudeAccount, activeClaudeAccountId, claudeAccessToken, claudeCodeEnv, claudeProfiles } from "./claude-accounts";
 import { reasoningArgs, resultUsage, sessionExists, workspace, type ClaudeResult } from "./claude-code";
 import type { Reasoning } from "./hermes";
 import { engineBin, headlessEngine, type HeadlessEngine } from "./code-engines";
 import * as gitOps from "./code-git";
-import { GitError, githubAccess, parseRepo, prepareWorktree, readGit, reattachBranch, removeWorktree, sessionBranch, writeCredentials } from "./code-git";
+import { GitError, githubAccess, githubToken, HELPER, onPlace, parseRepo, prepareWorktree, readGit, reattachBranch, removeWorktree, sessionBranch, writeCredentials } from "./code-git";
 import { clip, isMode, planTitle, Transcript } from "./code-steps";
 import { db, schema } from "./db";
 import { env } from "./env";
@@ -19,6 +19,8 @@ import { publishToConversation } from "./events";
 import { cliEnv } from "./host";
 import { addHostForAgent, hostsFor, openSshForRun, sshNote, testHostForAgent, type SshAccess } from "./ssh";
 import { readLines } from "./lines";
+import { defineMessages, tr } from "./i18n";
+import { killOn, machineGithubAccess, machinePlace, machineRoot, MachineError, mustOn, orcaWorktree, q, remoteEngineBin, removeOrcaWorktree, reverseTunnel, runOn, setOrcaCard, spawnOn, writeOn, type HostRow, type OrcaCardStatus } from "./code-machine";
 import { postEvent } from "./messages";
 import { ARTIFACT_PAGE_RULES, postArtifact } from "./previews";
 import { INLINE_IMAGE, MAX_INLINE_IMAGES, type AttachmentRow } from "./prompt";
@@ -78,6 +80,8 @@ type PendingQuestion = {
 
 type Live = {
   row: Row;
+  /** The machine it runs on (`row.hostId`), loaded once; null: the server. */
+  host: HostRow | null;
   transcript: Transcript;
   /** A run is under way, from the instruction to its result (the process may not be there yet). */
   running: boolean;
@@ -136,6 +140,37 @@ type Live = {
 };
 
 const live = new Map<string, Live>();
+
+/** The machines' names, for the summaries: a list doesn't load each session's machine. */
+const machineNames = new Map<string, string>();
+
+async function knowMachineNames() {
+  for (const h of await db.select({ id: schema.sshHost.id, name: schema.sshHost.name }).from(schema.sshHost)) machineNames.set(h.id, h.name);
+}
+
+/** The session's machine, loaded once; null on the server. */
+async function hostOf(s: Live): Promise<HostRow | null> {
+  if (!s.row.hostId) return null;
+  if (s.host) return s.host;
+  const [h] = await db.select().from(schema.sshHost).where(eq(schema.sshHost.id, s.row.hostId));
+  if (!h) throw new CodeSessionError("gone", "Its machine was removed from Settings › Machines.");
+  s.host = h;
+  machineNames.set(h.id, h.name);
+  return h;
+}
+
+/** Where its git commands and files run (code-git.ts onPlace): its machine, or the server (null). */
+const placeOf = async (s: Live) => {
+  const h = await hostOf(s);
+  return h ? machinePlace(h) : null;
+};
+
+/** Its worktree's card in the machine's Orca, kept in step with it. */
+function orcaCard(s: Live, status: OrcaCardStatus, comment?: string) {
+  const r = s.row;
+  if (!s.host || !r.worktree || r.worktree.removedAt || r.cwd.includes("/pending-")) return;
+  setOrcaCard(s.host, r.cwd, status, comment);
+}
 
 const FLUSH_MS = 150;
 const SAVE_MS = 2_000;
@@ -198,6 +233,7 @@ function summary(s: Live): CodeSession {
     parked: r.parkedAt != null,
     issue: r.issue ?? null,
     cwd: r.cwd,
+    machine: r.hostId ? { id: r.hostId, name: machineNames.get(r.hostId) ?? s.host?.name ?? "?" } : null,
     repo: r.repo,
     git: r.git,
     worktree: r.worktree,
@@ -251,6 +287,7 @@ function lastInstruction(steps: CodeStep[]): CodeSession["instruction"] {
 function fromRow(row: Row): Live {
   return {
     row,
+    host: null,
     transcript: new Transcript(row.cwd, row.steps, row.todos),
     running: false,
     proc: null,
@@ -293,6 +330,7 @@ async function load(id: string, conversationId?: string): Promise<Live> {
     // Loaded meanwhile by another request.
     s = live.get(id) ?? fromRow(row);
     live.set(id, s);
+    if (row.hostId) await hostOf(s).catch((err) => console.error("code session: machine", err));
   }
   if (conversationId && s.row.conversationId !== conversationId) throw new CodeSessionError("not_found");
   return s;
@@ -322,6 +360,7 @@ function listSummary(row: ListRow): CodeSession {
 
 /** A conversation's sessions, newest first, without their steps. */
 export async function listCodeSessions(conversationId: string): Promise<CodeSession[]> {
+  await knowMachineNames().catch(() => {});
   const rows = await db
     .select(listFields)
     .from(schema.codeSession)
@@ -333,6 +372,7 @@ export async function listCodeSessions(conversationId: string): Promise<CodeSess
 /** The latest sessions of these conversations, all together (the Sessions page): the last changed first. */
 export async function listCodeSessionsOf(conversationIds: string[], limit = 100): Promise<CodeSession[]> {
   if (!conversationIds.length) return [];
+  await knowMachineNames().catch(() => {});
   const rows = await db
     .select(listFields)
     .from(schema.codeSession)
@@ -452,6 +492,7 @@ async function save(s: Live) {
         effort: r.effort,
         fast: r.fast,
         permissions: r.permissions,
+        cwd: r.cwd,
         git: r.git,
         worktree: r.worktree,
         account: r.account,
@@ -474,6 +515,8 @@ async function save(s: Live) {
 async function settle(s: Live, status: CodeSessionStatus) {
   s.row.status = status;
   await refreshGit(s);
+  const card = statusOf(s.row) === "done" ? "completed" : "in-review";
+  orcaCard(s, card, { idle: s.row.result?.split("\n").find((l) => l.trim()), failed: "Échec : voir la session dans Agora", stopped: "Arrêtée", running: undefined, waiting: undefined, done: undefined }[status] ?? undefined);
   touch(s, [], true);
   await save(s);
   await flush(s);
@@ -548,7 +591,11 @@ async function refreshGit(s: Live) {
   if (s.row.worktree?.removedAt) return;
   const before = s.row.git?.pr ?? null;
   const texts = s.transcript.steps.flatMap((st) => (st.kind === "tool" ? [st.input ?? "", st.output ?? ""] : st.kind === "text" ? [st.text] : []));
-  s.row.git = await readGit(s.row.cwd, { repo: s.row.repo, pulls: gitOps.pullRequestLinks(texts) }).catch(
+  // Not made yet on its machine: nothing to read.
+  if (s.row.hostId && s.prepare) return;
+  const where = await placeOf(s).catch(() => undefined);
+  if (where === undefined) return;
+  s.row.git = await onPlace(where, () => readGit(s.row.cwd, { repo: s.row.repo, pulls: gitOps.pullRequestLinks(texts) })).catch(
     (err) => (console.error("code session: git state", err), s.row.git),
   );
   const pr = s.row.git?.pr;
@@ -610,6 +657,8 @@ export async function startCodeSession(opts: {
   files?: AttachmentRow[];
   /** The webhook whose call started the bot's turn (webhooks.ts): its rules follow the session. */
   webhookId?: string | null;
+  /** The machine it runs on (code-machine.ts codeMachine, checked by the caller); default: the server. */
+  host?: HostRow | null;
 }): Promise<CodeSession> {
   const task = opts.task.trim();
   const files = opts.files ?? [];
@@ -622,6 +671,8 @@ export async function startCodeSession(opts: {
   if (opts.repo?.trim() && !repo) throw new CodeSessionError("invalid", `Not a GitHub repository: ${opts.repo}. Expected owner/name or its URL.`);
   const id = crypto.randomUUID();
   const root = await workspace();
+  const host = opts.host ?? null;
+  if (host) return startOnMachine(opts, { id, root, host, task, files, project, model, engine, repo });
   // A project an earlier session cloned a repository into: its sessions get worktrees of that clone,
   // instead of all working in it at once.
   const projectDir = project ? join(root, "projects", project) : null;
@@ -669,6 +720,58 @@ export async function startCodeSession(opts: {
   return summary(s);
 }
 
+/**
+ * A session on a machine (code-machine.ts): its directory is the machine's. On a repository, the
+ * machine's Orca makes its worktree before the first run (its path is known then); otherwise it gets
+ * a directory of the machine's ~/.agora/projects.
+ */
+async function startOnMachine(
+  opts: Parameters<typeof startCodeSession>[0],
+  c: { id: string; root: string; host: HostRow; task: string; files: AttachmentRow[]; project: string | undefined; model: string | null; engine: CodeEngine; repo: string | null },
+): Promise<CodeSession> {
+  const { id, host, task, files, repo } = c;
+  const remoteRoot = await machineRoot(host).catch((err) => {
+    throw new CodeSessionError("invalid", err instanceof Error ? err.message : String(err));
+  });
+  const cwd = repo ? `${remoteRoot}/worktrees/pending-${id.slice(0, 8)}` : `${remoteRoot}/projects/${c.project || `session-${id.slice(0, 8)}`}`;
+  if (!repo) await mustOn(host, `mkdir -p ${q(cwd)}`).catch((err) => Promise.reject(new CodeSessionError("invalid", err instanceof Error ? err.message : String(err))));
+  // Named on the server: the title needs no files.
+  const named = opts.title.trim() ? null : await nameTask(c.root, task || files.map((f) => f.name).join(", "));
+  const title = opts.title.trim().slice(0, 200) || named?.title || (task.split("\n")[0] || files.map((f) => f.name).join(", ")).slice(0, 120);
+  const branch = repo ? opts.branch?.trim() || sessionBranch(title, id) : null;
+  const [row] = await db
+    .insert(schema.codeSession)
+    .values({
+      id,
+      conversationId: opts.conversationId,
+      agentId: opts.agentId,
+      requestedBy: opts.requestedBy,
+      webhookId: opts.webhookId ?? null,
+      title,
+      engine: c.engine,
+      status: "running",
+      cwd,
+      hostId: host.id,
+      repo,
+      worktree: repo && branch ? { branch, removedAt: null } : null,
+      model: c.model,
+      effort: opts.reasoning?.effort || null,
+      fast: !!opts.reasoning?.fast,
+      permissions: { allowedTools: [], dirs: [], ...(opts.mode && opts.mode !== DEFAULT_MODE && { mode: opts.mode }) },
+      steps: [],
+    })
+    .returning();
+  const s = fromRow(row!);
+  s.host = host;
+  machineNames.set(host.id, host.name);
+  if (named) recordQuickUsage(s.row, named.result);
+  if (repo && branch) s.prepare = { repo, branch, clone: null };
+  live.set(id, s);
+  if (opts.announce) await announceCodeSession(opts.conversationId, id, title, opts.botName);
+  instruct(s, await withFiles(c.root, id, { text: task, by: opts.by }, files, host));
+  return summary(s);
+}
+
 const TITLE_TIMEOUT_MS = 30_000;
 
 const TITLE_SYSTEM = [
@@ -694,7 +797,7 @@ export const announceCodeSession = (conversationId: string, sessionId: string, t
 export async function sendToCodeSession(id: string, text: string, by: string, conversationId?: string, files: AttachmentRow[] = [], opts: { queue?: boolean } = {}) {
   const s = await load(id, conversationId);
   if (!text.trim() && !files.length) throw new CodeSessionError("invalid");
-  const m = await withFiles(await workspace(), s.row.id, { text: text.trim(), by }, files);
+  const m = await withFiles(await workspace(), s.row.id, { text: text.trim(), by }, files, await hostOf(s));
   // Its owner writes while it works: the message waits for the end of the run (a question is answered at once).
   if (opts.queue && s.running && !s.stopping && !s.question) {
     s.queued.push({ ...m, id: crypto.randomUUID() });
@@ -758,17 +861,21 @@ const uploadsDir = (root: string, sessionId: string) => join(root, "uploads", se
  * The files joined to an instruction, copied into the session's uploads: Claude Code gets their paths
  * (to read them, or to put them into the project), and sees the images among them while they fit.
  */
-async function withFiles(root: string, sessionId: string, m: Instruction, files: AttachmentRow[]): Promise<Instruction> {
+async function withFiles(root: string, sessionId: string, m: Instruction, files: AttachmentRow[], host: HostRow | null = null): Promise<Instruction> {
   if (!files.length) return m;
   const dir = uploadsDir(root, sessionId);
   await mkdir(dir, { recursive: true });
+  // On a machine: copied there as well, where the session reads them.
+  const remoteDir = host ? uploadsDir(await machineRoot(host), sessionId) : null;
   const images: Json[] = [];
   const lines: string[] = [];
   let budget = MAX_INLINE_IMAGES;
   for (const f of files) {
     const path = join(dir, basename(f.path));
     await Bun.write(path, Bun.file(f.path));
-    lines.push(`- ${f.name} (${f.mime}, ${Math.ceil(f.size / 1024)} KB): ${path}`);
+    const remote = host && remoteDir ? `${remoteDir}/${basename(f.path)}` : null;
+    if (host && remote) await writeOn(host, remote, new Uint8Array(await Bun.file(path).arrayBuffer()), "644");
+    lines.push(`- ${f.name} (${f.mime}, ${Math.ceil(f.size / 1024)} KB): ${remote ?? path}`);
     if (INLINE_IMAGE.test(f.mime) && f.size <= budget) {
       budget -= f.size;
       images.push({ type: "image", source: { type: "base64", media_type: f.mime, data: Buffer.from(await Bun.file(path).arrayBuffer()).toString("base64") } });
@@ -990,13 +1097,14 @@ export async function runGitAction(id: string, req: GitRequest, by: string, conv
   s.gitBusy = true;
   const cwd = s.row.cwd;
   try {
-    const outcome = await {
+    const where = await placeOf(s);
+    const outcome = await onPlace(where, () => ({
       commit: async () => gitOps.commit(cwd, (req as Extract<GitRequest, { action: "commit" }>).message.trim() || (await writeCommitMessage(s))),
       push: () => gitOps.push(cwd),
       pull: () => gitOps.pull(cwd),
       pr: () => gitOps.openPullRequest(cwd, withIssue(req as Extract<GitRequest, { action: "pr" }>, s.row.issue)),
       merge: () => gitOps.mergePullRequest(cwd, (req as Extract<GitRequest, { action: "merge" }>).method),
-    }[req.action]();
+    })[req.action]());
     gitStep(s, req.action, true, outcome.text, by);
     if (outcome.pr && (outcome.opened || req.action === "merge")) {
       await postEvent(s.row.conversationId, {
@@ -1053,6 +1161,8 @@ export async function removeCodeSessionWorktree(id: string, by: string, conversa
   if (!wt || !r.repo) throw new CodeSessionError("invalid", "This session has no worktree.");
   if (wt.removedAt) return summary(s);
   if (s.running || s.gitBusy) throw new CodeSessionError("busy");
+  const host = await hostOf(s);
+  if (host) return removeMachineWorktree(s, host, by);
   const root = await workspace();
   // Never anything outside the worktrees' directory.
   if (!r.cwd.startsWith(worktreesDir(root) + sep)) throw new CodeSessionError("invalid", "This session has no worktree.");
@@ -1084,6 +1194,35 @@ export async function removeCodeSessionWorktree(id: string, by: string, conversa
   return summary(s);
 }
 
+/** Same, on its machine: Orca removes the worktree (the branch stays unless it is merged). */
+async function removeMachineWorktree(s: Live, host: HostRow, by: string) {
+  const r = s.row;
+  const wt = r.worktree!;
+  s.gitBusy = true;
+  try {
+    const proc = s.proc;
+    cool(s);
+    proc?.kill();
+    const branch = (await onPlace(machinePlace(host), () => readGit(r.cwd)).catch(() => null))?.branch ?? wt.branch;
+    if (!r.cwd.includes("/pending-")) await removeOrcaWorktree(host, r.cwd);
+    r.worktree = { ...wt, branch, removedAt: new Date().toISOString() };
+    s.prepare = s.outbox.length ? { repo: r.repo!, branch, clone: null } : null;
+    if (r.git) r.git = { ...r.git, changes: 0, files: [] };
+    gitStep(s, "worktree", true, tr(machineMessages).removed(host.name, branch), by);
+  } catch (err) {
+    if (!(err instanceof MachineError)) throw err;
+    gitStep(s, "worktree", false, err.message, by);
+    throw new CodeSessionError("git", err.message);
+  } finally {
+    s.gitBusy = false;
+    touch(s, [], true);
+    await save(s);
+    await flush(s);
+    if (s.outbox.length && !s.running) start(s);
+  }
+  return summary(s);
+}
+
 /**
  * Its owner deletes the session: its run stops, with what it left running, its worktree goes (the
  * branch stays in the clone), and its steps with it. Its cards stay in the conversation, without it.
@@ -1103,7 +1242,11 @@ export async function deleteCodeSession(id: string, conversationId?: string) {
   stopLeftovers((await sessionProcesses()).get(id) ?? []);
   live.delete(id);
   const root = await workspace();
-  if (r.worktree && !r.worktree.removedAt && r.repo && r.cwd.startsWith(worktreesDir(root) + sep)) {
+  const host = s.host ?? (await hostOf(s).catch(() => null));
+  if (host) {
+    if (r.worktree && !r.worktree.removedAt && !r.cwd.includes("/pending-")) await removeOrcaWorktree(host, r.cwd).catch((err) => console.error("code session: delete worktree", err));
+    await runOn(host, `rm -rf ${q(uploadsDir(await machineRoot(host), id))}`).catch(() => {});
+  } else if (r.worktree && !r.worktree.removedAt && r.repo && r.cwd.startsWith(worktreesDir(root) + sep)) {
     await removeWorktree(r.worktree.clone ?? cloneDir(root, r.repo), r.cwd).catch((err) => console.error("code session: delete worktree", err));
   }
   await db.delete(schema.codeSession).where(eq(schema.codeSession.id, id));
@@ -1137,7 +1280,7 @@ export async function commitMessageFor(id: string, conversationId?: string) {
 async function writeCommitMessage(s: Live) {
   let material: Awaited<ReturnType<typeof gitOps.commitMaterial>>;
   try {
-    material = await gitOps.commitMaterial(s.row.cwd);
+    material = await onPlace(await placeOf(s), () => gitOps.commitMaterial(s.row.cwd));
   } catch (err) {
     if (err instanceof GitError) throw new CodeSessionError("git", err.message);
     throw err;
@@ -1151,7 +1294,8 @@ async function writeCommitMessage(s: Live) {
   ]
     .filter(Boolean)
     .join("\n\n");
-  const answer = await quickClaude(s.row.cwd, COMMIT_SYSTEM, prompt, COMMIT_TIMEOUT_MS);
+  // On a machine, it is written on the server: the diff is all it needs.
+  const answer = await quickClaude(s.row.hostId ? await workspace() : s.row.cwd, COMMIT_SYSTEM, prompt, COMMIT_TIMEOUT_MS);
   const message = answer ? cleanMessage(answer.text) : "";
   if (!message) throw new CodeSessionError("git", "Claude Code could not write the commit message.");
   if (answer) recordQuickUsage(s.row, answer.result);
@@ -1300,6 +1444,7 @@ export async function wakePrompt(wake: { sessionId: string; reason: CodeMileston
  * a session through its own tool calls otherwise, and would miss what happened since.
  */
 export async function codeSessionsContext(conversationId: string) {
+  await knowMachineNames().catch(() => {});
   const rows = await db
     .select()
     .from(schema.codeSession)
@@ -1331,6 +1476,7 @@ export async function codeSessionsContext(conversationId: string) {
       `## « ${r.title} » (session_id ${r.id})`,
       `${CODE_ENGINE_NAMES[r.engine]}, lancée par ${by}. État : ${waitingFor}${r.model ? `, modèle ${r.model}` : ""}${modeOf(r) === "plan" ? ", en mode plan" : ""}.`,
     ];
+    if (r.hostId) lines.push(`Tourne sur la machine ${machineNames.get(r.hostId) ?? "?"}, pas sur le serveur.`);
     const git = gitLine(r.git);
     if (git) lines.push(`Dépôt : ${git}.`);
     if (s.question) {
@@ -1601,6 +1747,7 @@ function start(s: Live) {
   s.stopping = false;
   s.row.result = null;
   setStatus(s, "running");
+  orcaCard(s, "in-progress", lastInstruction(s.transcript.steps)?.text);
   // Warm: the process of the previous run takes the instruction, with everything it knows and left running.
   if (s.proc) {
     for (const m of s.outbox.splice(0)) deliver(s, m);
@@ -1706,7 +1853,10 @@ async function idleAt(dir: string) {
 
 async function execute(s: Live, id: number): Promise<void> {
   const r = s.row;
-  if (s.prepare) {
+  const host = await hostOf(s);
+  if (host) {
+    if (!(await prepareOnMachine(s, host))) return;
+  } else if (s.prepare) {
     const { repo, branch, clone } = s.prepare;
     try {
       const made = await prepareWorktree(clone ?? cloneDir(await workspace(), repo), r.cwd, repo, {
@@ -1738,7 +1888,8 @@ async function execute(s: Live, id: number): Promise<void> {
   s.bot = bot?.name ?? null;
   // It inherits the team's connectors (enabled for the bots in Hermes) and skills.
   const profiles = await inheritedProfiles(r, bot);
-  const [connectors, skills] = await Promise.all([teamMcp(profiles), inheritSkills(r, profiles)]);
+  // On a machine, the team's skills aren't linked: they are files of the server.
+  const [connectors, skills] = await Promise.all([teamMcp(profiles), host ? Promise.resolve([]) : inheritSkills(r, profiles)]);
   const headless = r.engine !== "claude";
   // Its bot may read a vault of its requester: the vault tools, through the same cards as the bot's.
   s.vault = !headless && !!s.bot && !!r.agentId && (await hasReadableVault(r.agentId, r.requestedBy).catch(() => false));
@@ -1747,7 +1898,16 @@ async function execute(s: Live, id: number): Promise<void> {
   // an agent of its own opened just before the process starts (sshRun).
   const machines = await hostsFor(r.agentId).catch((err) => (console.error("code session: ssh", err), []));
   const sshRun = () => openSshForRun(machines, { agentId: r.agentId, userId: r.requestedBy, conversationId: r.conversationId });
-  const appended = [
+  const appended = (host
+    ? [
+        machineNote(host.name),
+        r.worktree && r.repo && (await repoEnv(r.repo)) && CREDENTIALS_NOTE,
+        s.bot && !headless && askNote(s.bot),
+        s.vault && s.bot && vaultNote(vaultTool, s.bot),
+        issueRepo(r) && !headless && issueNote(r.issue),
+        !headless && artifactNote,
+      ]
+    : [
     portsNote(ports),
     env.CHROMIUM_PATH && browserNote(env.CHROMIUM_PATH),
     r.worktree && r.repo && (await repoEnv(r.repo)) && CREDENTIALS_NOTE,
@@ -1759,16 +1919,17 @@ async function execute(s: Live, id: number): Promise<void> {
     sshNote(machines),
     !headless && sshAddNote,
     !headless && artifactNote,
-  ]
+  ])
     .filter(Boolean)
     .join("\n\n");
-  if (headless) return executeHeadless(s, id, headlessEngine(r.engine as Exclude<CodeEngine, "claude">), appended, connectors, ports, sshRun);
+  if (headless) return executeHeadless(s, id, headlessEngine(r.engine as Exclude<CodeEngine, "claude">), appended, connectors, ports, sshRun, host);
   const own = agoraTools(s);
   const mcp = await claudeMcpConfig(connectors, own.length ? { [MCP_SERVER]: { type: "sdk", name: MCP_SERVER } } : {});
   const allowed = [...env.CLAUDE_CODE_ALLOWED_TOOLS.split(/[\s,]+/).filter(Boolean), ...r.permissions.allowedTools, ...own.map((t) => `mcp__${MCP_SERVER}__${t.name}`), ...mcp.allowed];
   // The files joined to its instructions, including the ones sent while this process stays warm.
-  const uploads = uploadsDir(await workspace(), r.id);
-  await mkdir(uploads, { recursive: true });
+  const uploads = host ? uploadsDir(await machineRoot(host), r.id) : uploadsDir(await workspace(), r.id);
+  if (host) await mustOn(host, `mkdir -p ${q(uploads)}`);
+  else await mkdir(uploads, { recursive: true });
   const args = [
     env.CLAUDE_CODE_BIN,
     "-p",
@@ -1787,7 +1948,7 @@ async function execute(s: Live, id: number): Promise<void> {
     // None of the owner's hooks, CLAUDE.md or personal MCP servers; the project's own settings apply.
     "--setting-sources", "project",
     "--strict-mcp-config",
-    ...((await sessionExists(r.id)) ? ["--resume", r.id] : ["--session-id", r.id]),
+    ...((host ? await sessionExistsOn(host, r.id) : await sessionExists(r.id)) ? ["--resume", r.id] : ["--session-id", r.id]),
     ...(r.model ? ["--model", r.model] : []),
     ...reasoningArgs({ effort: r.effort, fast: r.fast }),
     ...(allowed.length ? ["--allowedTools", ...allowed] : []),
@@ -1795,6 +1956,7 @@ async function execute(s: Live, id: number): Promise<void> {
     ...(appended ? ["--append-system-prompt", appended] : []),
     ...mcp.args,
   ];
+  if (host) return runClaudeOnMachine(s, id, host, args, mcp, connectors.servers.length > 0, own.length > 0);
   // git and gh reach GitHub with a token renewed while the process lives (githubAccess).
   // The browsers it launches show on the conversation's screen.
   const github = await githubAccess(githubDir(await workspace(), r.id, id), r.repo);
@@ -1825,11 +1987,21 @@ async function execute(s: Live, id: number): Promise<void> {
     if (s.ssh === ssh) s.ssh = null;
     return Promise.all([mcp.dispose(), ssh?.dispose(), github.dispose()]);
   });
+  return driveClaude(s, id, proc, own.length > 0);
+}
+
+/**
+ * A Claude Code process, on the server or on the session's machine: its stream-json output read
+ * into the session's steps until it exits, its control requests answered on its stdin. `sdk`: it
+ * was given Agora's own tools (an in-process MCP server of the control protocol).
+ */
+async function driveClaude(s: Live, id: number, proc: Subprocess<"pipe", "pipe", "pipe">, sdk: boolean): Promise<void> {
+  const r = s.row;
   s.proc = proc;
   // Stopped while it was starting.
   if (s.stopping) proc.kill();
   // Its slash commands and skills, with their descriptions, for the owner's field.
-  write(s, { type: "control_request", request_id: `${INITIALIZE}${id}`, request: { subtype: "initialize", ...(own.length && { sdkMcpServers: [MCP_SERVER] }) } });
+  write(s, { type: "control_request", request_id: `${INITIALIZE}${id}`, request: { subtype: "initialize", ...(sdk && { sdkMcpServers: [MCP_SERVER] }) } });
   for (const m of s.outbox.splice(0)) deliver(s, m);
 
   let result: { text: string; isError: boolean } | null = null;
@@ -1939,6 +2111,149 @@ async function execute(s: Live, id: number): Promise<void> {
   return settle(s, "idle");
 }
 
+/* ---------- on a machine (code-machine.ts) ---------- */
+
+const machineMessages = defineMessages({
+  en: {
+    made: (machine: string, path: string, branch: string) => `Worktree made by Orca on ${machine}: ${path}, branch ${branch}.`,
+    removed: (machine: string, branch: string) => `Worktree removed on ${machine}; branch ${branch} stays in the repository.`,
+  },
+  fr: {
+    made: (machine: string, path: string, branch: string) => `Worktree créé par Orca sur ${machine} : ${path}, branche ${branch}.`,
+    removed: (machine: string, branch: string) => `Worktree supprimé sur ${machine} ; la branche ${branch} reste dans le dépôt.`,
+  },
+});
+
+/** What a session on a machine is told of where it works. */
+const machineNote = (machine: string) =>
+  [
+    `Tu travailles sur la machine ${machine}, pas sur le serveur d'Agora : ton répertoire et tes commandes sont les siens, avec ses propres outils et comptes.`,
+    "Ton worktree est géré par Orca sur cette machine : ne le supprime pas et ne le déplace pas. Ce que tu lances en tâche de fond reste ouvert entre tes réponses : termine tes réponses sans le garder ouvert.",
+  ].join("\n");
+
+/** Where a run on the machine keeps its files (environment, connectors, GitHub token, pid): removed when it exits. */
+const runDirOf = (root: string, sessionId: string, procId: number) => `${root}/runs/${sessionId}-${BOOT}-${procId}`;
+
+/** Its Claude Code session already exists on the machine: the next run resumes it. */
+async function sessionExistsOn(host: HostRow, id: string) {
+  const out = await runOn(host, `ls "\${CLAUDE_CONFIG_DIR:-$HOME/.claude}"/projects/*/${id}.jsonl >/dev/null 2>&1`).catch(() => null);
+  return out?.code === 0;
+}
+
+/**
+ * Before a run on the machine: its worktree made by the machine's Orca (the first time, or again
+ * once deleted), with the project's credentials; or back on its branch. False when that failed: the
+ * session is settled as failed and its instructions wait for the next one.
+ */
+async function prepareOnMachine(s: Live, host: HostRow) {
+  const r = s.row;
+  const place = machinePlace(host);
+  if (s.prepare) {
+    const { repo, branch } = s.prepare;
+    try {
+      const made = await orcaWorktree(host, { repo, branch, title: r.title, token: await githubToken(repo), helper: HELPER, author: await authorOf(r.requestedBy) });
+      r.cwd = made.path;
+      s.transcript.cwd = made.path;
+      const credentials = await onPlace(place, async () => writeCredentials(made.path, await repoEnv(repo)));
+      gitStep(s, "clone", true, [tr(machineMessages).made(host.name, made.path, made.branch), credentials].filter(Boolean).join(" "), null);
+      s.prepare = null;
+      if (r.worktree) r.worktree = { ...r.worktree, branch: made.branch, removedAt: null, clone: made.clone };
+      await save(s);
+    } catch (err) {
+      if (!(err instanceof MachineError) && !(err instanceof GitError)) throw err;
+      gitStep(s, "clone", false, err.message, null);
+      s.held.push(...s.outbox.splice(0));
+      await settle(s, "failed");
+      return false;
+    }
+    await refreshGit(s);
+    touch(s, [], true);
+  } else if (r.worktree?.branch && !r.worktree.removedAt) {
+    await onPlace(place, () => reattachBranch(r.cwd, r.worktree!.branch)).catch(() => false);
+  }
+  return true;
+}
+
+/**
+ * An agent CLI started on the machine, in the session's directory, through ssh: its stdin and
+ * stdout are the run's (the stream-json protocol goes through as it is). Its environment is a file
+ * of the machine (the GitHub token renewed beside it, never in the arguments); the connectors'
+ * gateway comes through a reverse tunnel, their addresses rewritten to its port. Stopping it stops
+ * its process group on the machine.
+ */
+async function launchOnMachine(
+  s: Live,
+  id: number,
+  host: HostRow,
+  o: { argv: string[]; env: Record<string, string>; connectors: boolean; files?: { path: string; content: string }[]; cleanup?: () => Promise<void> },
+) {
+  const r = s.row;
+  const root = await machineRoot(host);
+  const dir = runDirOf(root, r.id, id);
+  // What runs cut short left (the API died with them): their environment holds tokens. A folder
+  // without its pid yet is a run starting, left alone unless it is old.
+  await runOn(host, `for d in ${q(`${root}/runs`)}/*/; do [ -d "$d" ] || continue; p=$(cat "$d/pid" 2>/dev/null); if [ -n "$p" ]; then kill -0 "$p" 2>/dev/null || rm -rf "$d"; elif [ -n "$(find "$d" -maxdepth 0 -mmin +10)" ]; then rm -rf "$d"; fi; done`).catch(() => {});
+  const tunnel = o.connectors ? await reverseTunnel(host, Number(env.PORT)) : null;
+  const gateway = `127.0.0.1:${env.PORT}`;
+  const fix = (text: string) => (tunnel ? text.replaceAll(gateway, `127.0.0.1:${tunnel.port}`) : text);
+  let github: Awaited<ReturnType<typeof machineGithubAccess>> | null = null;
+  try {
+    github = await machineGithubAccess(host, `${dir}/github`, r.repo);
+    for (const f of o.files ?? []) await writeOn(host, f.path, fix(f.content));
+    const vars = { ...github.env, ...o.env };
+    await writeOn(host, `${dir}/env`, Object.entries(vars).map(([k, v]) => `export ${k}=${q(v)}`).join("\n") + "\n");
+    const pidFile = `${dir}/pid`;
+    const [bin, ...args] = o.argv;
+    const { proc, dispose } = await spawnOn(host, `cd ${q(r.cwd)} && . ${q(`${dir}/env`)} && exec ${bin} ${args.map((a) => q(fix(a))).join(" ")}`, pidFile);
+    // Killing ssh leaves the agent running on the machine until it writes: its process group is stopped there too.
+    const kill = proc.kill.bind(proc);
+    (proc as { kill: (signal?: number | NodeJS.Signals) => void }).kill = (signal) => {
+      void killOn(host, pidFile);
+      kill(signal);
+    };
+    const gh = github;
+    void proc.exited.finally(() => Promise.all([dispose(), tunnel?.close(), gh.dispose(), o.cleanup?.(), runOn(host, `rm -rf ${q(dir)}`).catch(() => {})]));
+    return proc;
+  } catch (err) {
+    await Promise.all([tunnel?.close(), github?.dispose()]);
+    throw err;
+  }
+}
+
+/** A Claude Code run on the machine: the same arguments as on the server, its connectors' config copied there. */
+async function runClaudeOnMachine(s: Live, id: number, host: HostRow, args: string[], mcp: { args: string[]; dispose: () => Promise<void> }, connectors: boolean, sdk: boolean) {
+  const r = s.row;
+  const dir = runDirOf(await machineRoot(host), r.id, id);
+  const files: { path: string; content: string }[] = [];
+  const argv = [remoteEngineBin("claude"), ...args.slice(1)];
+  const at = argv.indexOf("--mcp-config");
+  let proc: Subprocess<"pipe", "pipe", "pipe">;
+  try {
+    if (at >= 0) {
+      files.push({ path: `${dir}/mcp.json`, content: await readFile(argv[at + 1]!, "utf8") });
+      argv[at + 1] = `${dir}/mcp.json`;
+    }
+    // The account in use on the server (Settings › Models), by its access token: the machine needs no
+    // login of its own. Without one (expired, never signed in), the machine's own login.
+    const token = await claudeAccessToken().catch(() => null);
+    const accountId = await activeClaudeAccountId();
+    const profile = token ? (await claudeProfiles().catch(() => [])).find((p) => p.id === accountId) : undefined;
+    r.account = token ? { id: accountId, email: profile?.email ?? null, plan: profile?.plan ?? null } : null;
+    touch(s, [], true);
+    proc = await launchOnMachine(s, id, host, {
+      argv,
+      env: { ...(token && { CLAUDE_CODE_OAUTH_TOKEN: token }), ...(s.bot && { MCP_TOOL_TIMEOUT: String(QUESTION_MS + 60_000) }) },
+      connectors,
+      files,
+      cleanup: mcp.dispose,
+    });
+  } catch (err) {
+    await mcp.dispose();
+    throw err;
+  }
+  return driveClaude(s, id, proc, sdk);
+}
+
 /** A run's tokens: added to the session's totals and to the organization's usage (Settings › Usage), as a "code" task. */
 function account(s: Live, ev: Json) {
   const r = s.row;
@@ -1968,33 +2283,50 @@ function account(s: Live, ev: Json) {
  * A run of a headless engine (Codex, Cursor): the instructions written so far in one prompt, its
  * output read until it exits. The next instruction resumes its thread in a new process.
  */
-async function executeHeadless(s: Live, id: number, engine: HeadlessEngine, system: string, mcp: EngineMcp, ports: Ports, sshRun: () => Promise<SshAccess | null>): Promise<void> {
+async function executeHeadless(s: Live, id: number, engine: HeadlessEngine, system: string, mcp: EngineMcp, ports: Ports, sshRun: () => Promise<SshAccess | null>, host: HostRow | null = null): Promise<void> {
   const r = s.row;
-  const bin = engineBin(r.engine);
+  // On a machine: its own binary and login. Cursor's connectors are files of the project: none there.
+  const bin = host ? r.engine : engineBin(r.engine);
   if (!bin) throw new Error(`${CODE_ENGINE_NAMES[r.engine]} is not installed on the server.`);
+  if (host && r.engine === "cursor") mcp = { ...mcp, servers: [] };
   const prompt = s.outbox
     .splice(0)
     .map((m) => m.prompt ?? m.text)
     .join("\n\n");
   const thread = r.engineThread;
   const run = await engine.command({ bin, cwd: r.cwd, prompt, model: r.model, reasoning: { effort: r.effort, fast: r.fast }, mode: modeOf(r), thread, system, mcp });
-  r.account = await engine.account().catch(() => null);
+  r.account = host ? null : await engine.account().catch(() => null);
   touch(s, [], true);
-  // As Claude Code's: git and gh reach GitHub with a renewed token, its browsers show on the conversation's screen.
-  const github = await githubAccess(githubDir(await workspace(), r.id, id), r.repo);
-  const cli = cliEnv(bin, { ...run.env, ...github.env, ...(await sessionEnv(r, ports)) });
-  // Its Machines SSH: the wrappers come first in PATH.
-  const ssh = await sshRun();
-  const spawnEnv = ssh ? ssh.env(cli) : cli;
   let proc: Subprocess<"pipe", "pipe", "pipe">;
-  try {
-    proc = Bun.spawn(run.args, { cwd: r.cwd, env: spawnEnv, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
-    yieldToTheServer(proc.pid);
-  } catch (err) {
-    await Promise.all([run.cleanup?.(), ssh?.dispose(), github.dispose()]);
-    throw err;
+  if (host) {
+    try {
+      proc = await launchOnMachine(s, id, host, {
+        argv: [remoteEngineBin(r.engine), ...run.args.slice(1)],
+        // Only the connectors' token: its account and PATH are the machine's.
+        env: Object.fromEntries(Object.entries(run.env).filter(([k]) => k === "AGORA_MCP_TOKEN")),
+        connectors: mcp.servers.length > 0,
+        cleanup: run.cleanup,
+      });
+    } catch (err) {
+      await run.cleanup?.();
+      throw err;
+    }
+  } else {
+    // As Claude Code's: git and gh reach GitHub with a renewed token, its browsers show on the conversation's screen.
+    const github = await githubAccess(githubDir(await workspace(), r.id, id), r.repo);
+    const cli = cliEnv(bin, { ...run.env, ...github.env, ...(await sessionEnv(r, ports)) });
+    // Its Machines SSH: the wrappers come first in PATH.
+    const ssh = await sshRun();
+    const spawnEnv = ssh ? ssh.env(cli) : cli;
+    try {
+      proc = Bun.spawn(run.args, { cwd: r.cwd, env: spawnEnv, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+      yieldToTheServer(proc.pid);
+    } catch (err) {
+      await Promise.all([run.cleanup?.(), ssh?.dispose(), github.dispose()]);
+      throw err;
+    }
+    void proc.exited.finally(() => Promise.all([run.cleanup?.(), ssh?.dispose(), github.dispose()]));
   }
-  void proc.exited.finally(() => Promise.all([run.cleanup?.(), ssh?.dispose(), github.dispose()]));
   s.proc = proc;
   // Stopped while it was starting.
   if (s.stopping) proc.kill();

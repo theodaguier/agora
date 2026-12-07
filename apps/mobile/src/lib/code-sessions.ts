@@ -1,6 +1,6 @@
 /* apps/web/src/lib/code-sessions.ts: same queries, same calls. */
 import { queryOptions, type QueryClient } from "@tanstack/react-query";
-import type { CodeAccount, CodeApprovalAnswer, CodeCommand, CodeEngine, CodePermissionMode, CodePriority, CodeRepo, CodeSession, CodeSessionDetail, CodeStep } from "@agora/core";
+import type { CodeAccount, CodeApprovalAnswer, CodeCommand, CodeEngine, CodeMachineChoice, CodePermissionMode, CodePriority, CodeRepo, CodeSession, CodeSessionDetail, CodeStep } from "@agora/core";
 import { api, conversationPath } from "./api";
 
 /** Claude Code sessions of a conversation (apps/api/src/code-sessions.ts): list for the cards, detail with steps for the panel. */
@@ -58,7 +58,7 @@ export function applyCodeStep(qc: QueryClient, conversationId: string, sessionId
 /** A session the owner starts without a bot: Claude Code names it from its first instruction. */
 export const startCodeSession = (
   conversationId: string,
-  req: { task: string; attachmentIds?: string[]; repo?: string; model?: string; effort?: string | null; fast?: boolean; mode?: CodePermissionMode },
+  req: { task: string; attachmentIds?: string[]; repo?: string; model?: string; effort?: string | null; fast?: boolean; mode?: CodePermissionMode; hostId?: string | null },
 ) =>
   api<CodeSession>(path(conversationId), { method: "POST", body: JSON.stringify(req) });
 
@@ -116,6 +116,14 @@ export const refreshCodeSessionGit = (conversationId: string, id: string) =>
 export const stopCodeSession = (conversationId: string, id: string) => api<CodeSession>(path(conversationId, `/${encodeURIComponent(id)}/stop`), { method: "POST" });
 
 /** Models the owner may give a session of this engine (the engine's list, minus blocked ones). */
+/** The machines a new session can run on (Settings › Machines), with the engines each one has. */
+export const codeMachinesQuery = (conversationId: string) =>
+  queryOptions({
+    queryKey: ["code-machines", conversationId],
+    queryFn: () => api<CodeMachineChoice[]>(path(conversationId, "/machines")),
+    staleTime: 5 * 60_000,
+  });
+
 export const codeModelsQuery = (conversationId: string, engine: CodeEngine = "claude") =>
   queryOptions({
     queryKey: ["code-models", conversationId, engine],

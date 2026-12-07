@@ -22,8 +22,26 @@ export type SshHostDto = {
   hostKeyFingerprint: string | null;
   /** Bots that may not use it; every other bot may. */
   excludedAgentIds: string[];
+  /** Code sessions may run on it, in worktrees its Orca makes. */
+  codeSessions: boolean;
+  /** What it has for them, as last checked (null: never checked). */
+  codeTools: CodeMachineTools | null;
   lastUsedAt: string | null;
   createdAt: string;
+};
+
+/**
+ * What a machine has for code sessions: the version of each agent CLI and of Orca (null: absent),
+ * and whether Orca's runtime answers (it makes the sessions' worktrees).
+ */
+export type CodeMachineTools = {
+  git: string | null;
+  claude: string | null;
+  codex: string | null;
+  cursor: string | null;
+  orca: string | null;
+  orcaReady: boolean;
+  checkedAt: string;
 };
 
 export type SshTestResult = { ok: true; fingerprint: string } | { ok: false; error: string };

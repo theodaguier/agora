@@ -78,6 +78,15 @@ export type CodeGitAction = "clone" | "commit" | "push" | "pr" | "merge" | "pull
  * repository's sessions share. Once it is done, its owner deletes the worktree: the branch stays in
  * the clone, and a new instruction checks it out again in a fresh worktree.
  */
+/** A machine a code session runs on, or can be started on. */
+export type CodeSessionMachine = {
+  id: string;
+  name: string;
+};
+
+/** A machine a new session can be started on: the engines it has, and whether it is the default one. */
+export type CodeMachineChoice = CodeSessionMachine & { engines: CodeEngine[]; default: boolean; ready: boolean };
+
 export type CodeWorktree = {
   /** The branch it works on (the one checked out when it was deleted). */
   branch: string;
@@ -450,8 +459,10 @@ export type CodeSession = {
   parked: boolean;
   /** The GitHub issue it works on, once linked. */
   issue: CodeIssue | null;
-  /** Working directory on the server. */
+  /** Working directory, on the server or on its machine. */
   cwd: string;
+  /** The machine it runs on (Settings › Machines); null: the server. */
+  machine: CodeSessionMachine | null;
   /** GitHub repository (owner/name) it was cloned from, when started on one. */
   repo: string | null;
   /** State of its clone (null: not a git repository, or not read yet); as it was last read, once its worktree is deleted. */

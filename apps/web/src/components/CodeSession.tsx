@@ -22,6 +22,7 @@ import {
   type CodeCommand,
   type CodeSessionDetail,
   type CodeEngine,
+  type CodeMachineChoice,
   type CodePermissionMode,
   type CodeQuestion,
   type CodeSession,
@@ -65,6 +66,8 @@ import {
   ChatQuestionIcon,
   CopyIcon,
   RebaseIcon,
+  MonitorIcon,
+  ServerIcon,
 } from "@/components/icons";
 import { PendingFiles, SentAttachments } from "@/components/Attachments";
 import { BesideButton, besideMessages } from "@/components/BesideButton";
@@ -133,6 +136,7 @@ import {
   applyCodeSession,
   codeAccountsQuery,
   codeEnginesQuery,
+  codeMachinesQuery,
   codeModelsQuery,
   codeReposQuery,
   runCodeGit,
@@ -860,7 +864,13 @@ function NewSessionView({
   const recent = [...new Set([...sessions].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).flatMap((s) => (s.git?.repo ? [s.git.repo] : [])))];
   const [repo, setRepo] = useState<string | null>(recent[0] ?? null);
   const [repoOpen, setRepoOpen] = useState(false);
-  const { data: engines = [] } = useQuery({ ...codeEnginesQuery(conversationId), retry: false });
+  const { data: serverEngines = [] } = useQuery({ ...codeEnginesQuery(conversationId), retry: false });
+  // Where it runs: the server, or a machine of Settings › Machines (the default one unless picked).
+  const { data: machines = [] } = useQuery({ ...codeMachinesQuery(conversationId), retry: false });
+  const [pickedMachine, setPickedMachine] = useState<string | null | undefined>(undefined);
+  const machine = machines.find((m) => m.id === (pickedMachine === undefined ? machines.find((x) => x.default && x.ready)?.id : pickedMachine)) ?? null;
+  // On a machine: the engines it has; on the server: the ones installed there.
+  const engines = machine ? machine.engines.map((id) => ({ id, name: CODE_ENGINE_NAMES[id] })) : serverEngines;
   // Claude Code unless picked otherwise, or not available to them.
   const [picked, setPicked] = useState<CodeEngine | null>(null);
   const engine = (picked && engines.some((e) => e.id === picked) ? picked : (engines.find((e) => e.id === "claude") ?? engines[0])?.id) ?? "claude";
@@ -889,7 +899,7 @@ function NewSessionView({
   const files = useInstructionFiles(conversationId);
   const start = useMutation({
     mutationFn: ({ task, attachmentIds }: { task: string; attachmentIds: string[] }) =>
-      startCodeSession(conversationId, { task, attachmentIds, mode, engine, ...(repo && { repo }), ...(model && { model }), ...reasoning }),
+      startCodeSession(conversationId, { task, attachmentIds, mode, engine, ...(repo && { repo }), ...(model && { model }), ...reasoning, ...(machines.length > 0 && { hostId: machine?.id ?? null }) }),
     onSuccess: (s) => {
       setText("");
       files.clear();
@@ -984,6 +994,7 @@ function NewSessionView({
                         <span className="max-w-36 truncate text-muted-foreground">{repo ?? t.noRepo}</span>
                       </DropdownMenuItem>
                       <ModeSub engine={engine} value={mode} onSelect={setMode} />
+                      {machines.length > 0 && <MachineSub machines={machines} value={machine?.id ?? null} onSelect={setPickedMachine} />}
                     </DropdownMenuGroup>
                   }
                 />
@@ -1504,6 +1515,7 @@ function SessionMenu({ conversationId, session, owner, onDeleted, quiet }: { con
   const u = session.usage;
   const lines = [
     !owner && session.model ? { label: t.model, value: modelName(session.model) } : null,
+    session.machine ? { label: t.machine, value: session.machine.name } : null,
     owner && session.account?.email ? { label: t.account, value: session.account.email } : null,
     u ? { label: t.usage, value: `${t.estimated(f.cost(u.costUsd))}, ${usageTime(u)}`, title: t.costNote } : null,
   ].filter((x) => x !== null);
@@ -2687,6 +2699,39 @@ const MODE_TONE: Partial<Record<CodePermissionMode, string>> = { bypassPermissio
  * The permission mode, in the composer's « + » menu: the row says the current one, its submenu lists
  * each with what it lets the engine do. Shift+Tab in the field switches it too.
  */
+/** Where a new session runs: Agora's server, or a machine of Settings › Machines. */
+function MachineSub({ machines, value, onSelect }: { machines: CodeMachineChoice[]; value: string | null; onSelect: (id: string | null) => void }) {
+  const t = useT(messages);
+  const current = machines.find((m) => m.id === value);
+  return (
+    <DropdownMenuSub>
+      <DropdownMenuSubTrigger>
+        <ServerIcon />
+        <span className="flex-1">{t.machine}</span>
+        <span className="max-w-36 truncate text-muted-foreground">{current?.name ?? t.server}</span>
+      </DropdownMenuSubTrigger>
+      <DropdownMenuSubContent className="w-64">
+        <DropdownMenuRadioGroup value={value ?? SERVER} onValueChange={(v) => onSelect(v === SERVER ? null : String(v))}>
+          <DropdownMenuRadioItem value={SERVER}>
+            <ServerIcon />
+            <span className="flex-1">{t.server}</span>
+          </DropdownMenuRadioItem>
+          {machines.map((m) => (
+            <DropdownMenuRadioItem key={m.id} value={m.id} disabled={!m.ready}>
+              <MonitorIcon />
+              <span className="flex-1 truncate">{m.name}</span>
+              {(m.default || !m.ready) && <span className="text-muted-foreground">{m.ready ? t.machineDefault : t.machineOff}</span>}
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuSubContent>
+    </DropdownMenuSub>
+  );
+}
+
+/** The server, in the machine menu (a radio value can't be null). */
+const SERVER = "server";
+
 function ModeSub({ engine, value, onSelect, disabled }: { engine: CodeEngine; value: CodePermissionMode; onSelect: (mode: CodePermissionMode) => void; disabled?: boolean }) {
   const t = useT(messages);
   const color = tone(MODE_TONE[value]);

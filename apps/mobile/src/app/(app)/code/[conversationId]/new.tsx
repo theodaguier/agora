@@ -13,7 +13,7 @@ import { PendingFiles, usePendingFiles } from "@/components/composer/pending-fil
 import { headerIcon } from "@/components/header-button";
 import { OptionPicker } from "@/components/menus";
 import { keptFor, modelOf, ReasoningRows, type Reasoning } from "@/components/reasoning-rows";
-import { applyCodeSession, codeModelsQuery, codeReposQuery, codeSessionsQuery, startCodeSession } from "@/lib/code-sessions";
+import { applyCodeSession, codeMachinesQuery, codeModelsQuery, codeReposQuery, codeSessionsQuery, startCodeSession } from "@/lib/code-sessions";
 import { withTap } from "@/lib/haptics";
 import { tr } from "@/lib/i18n";
 
@@ -24,6 +24,8 @@ import { tr } from "@/lib/i18n";
  */
 
 const NO_REPO = "";
+/** Agora's server, in the machine picker. */
+const SERVER = "server";
 
 export default function NewCodeSessionSheet() {
   const { conversationId } = useLocalSearchParams<{ conversationId: string }>();
@@ -38,6 +40,11 @@ export default function NewCodeSessionSheet() {
   const recent = [...new Set([...sessions].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).flatMap((s) => (s.git?.repo ? [s.git.repo] : [])))];
   const [repo, setRepo] = useState<string>(recent[0] ?? NO_REPO);
   const [mode, setMode] = useState<CodePermissionMode>("bypassPermissions");
+  // Where it runs: the server, or a machine of Settings › Machines with Claude Code (the default one unless picked).
+  const { data: allMachines = [] } = useQuery(codeMachinesQuery(conversationId));
+  const machines = allMachines.filter((m) => m.ready && m.engines.includes("claude"));
+  const [pickedMachine, setPickedMachine] = useState<string | null>(null);
+  const machine = pickedMachine ?? machines.find((m) => m.default)?.id ?? SERVER;
   const [model, setModel] = useState<string>("");
   const [reasoning, setReasoning] = useState<Reasoning>({ effort: null, fast: false });
   const offer = modelOf(models, model);
@@ -52,7 +59,8 @@ export default function NewCodeSessionSheet() {
   const ids = files.flatMap((f) => (f.status === "ready" && f.attachment ? [f.attachment.id] : []));
 
   const start = useMutation({
-    mutationFn: () => startCodeSession(conversationId, { task: text.trim(), attachmentIds: ids, mode, ...(repo && { repo }), ...(model && { model }), ...reasoning }),
+    mutationFn: () =>
+      startCodeSession(conversationId, { task: text.trim(), attachmentIds: ids, mode, ...(repo && { repo }), ...(model && { model }), ...reasoning, ...(machines.length > 0 && { hostId: machine === SERVER ? null : machine }) }),
     // The sheet gives way to the session; a failure stays inline, in the sheet.
     onSuccess: (s) => {
       setFiles([]);
@@ -108,6 +116,16 @@ export default function NewCodeSessionSheet() {
           <SettingsRow label={t.repo}>
             <OptionPicker value={repo} options={repoOptions} onChange={setRepo} label={t.repo} />
           </SettingsRow>
+          {machines.length > 0 && (
+            <SettingsRow label={t.machine}>
+              <OptionPicker
+                value={machine}
+                options={[{ value: SERVER, label: t.server }, ...machines.map((m) => ({ value: m.id, label: m.name }))]}
+                onChange={setPickedMachine}
+                label={t.machine}
+              />
+            </SettingsRow>
+          )}
           <SettingsRow label={t.mode}>
             <OptionPicker value={mode} options={CODE_PERMISSION_MODES.map((m) => ({ value: m, label: t.modes[m] }))} onChange={setMode} label={t.mode} />
           </SettingsRow>

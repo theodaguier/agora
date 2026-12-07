@@ -49,7 +49,7 @@ export const hostInput = z.object({
   description: z.string().trim().max(500).default(""),
   excludedAgentIds: z.array(z.string()).max(500).default([]),
 });
-export const hostPatch = hostInput.partial();
+export const hostPatch = hostInput.partial().extend({ codeSessions: z.boolean().optional() });
 
 /** Never sends the private key. */
 const dto = (h: HostRow): SshHostDto => ({
@@ -62,6 +62,8 @@ const dto = (h: HostRow): SshHostDto => ({
   publicKey: h.publicKey,
   hostKeyFingerprint: h.hostKeyFingerprint,
   excludedAgentIds: h.excludedAgentIds,
+  codeSessions: h.codeSessions,
+  codeTools: h.codeTools ?? null,
   lastUsedAt: h.lastUsedAt?.toISOString() ?? null,
   createdAt: h.createdAt.toISOString(),
 });
