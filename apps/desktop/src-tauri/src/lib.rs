@@ -154,7 +154,7 @@ pub fn run() {
       // The Dock icon clicked with no window on screen.
       match event {
         RunEvent::Reopen { has_visible_windows: false, .. } => show_main(app),
-        // The agents' Chrome windows this app opened close with it.
+        // The agents' Chromes this app started stop with it.
         RunEvent::Exit => {
           local_browser::disconnect(app);
           local_browser::stop_all(app);

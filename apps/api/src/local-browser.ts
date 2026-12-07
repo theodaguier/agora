@@ -6,10 +6,10 @@ import { db, schema } from "./db";
 
 /**
  * The browser of the Mac someone runs the desktop app on (apps/desktop local_browser.rs): while the app
- * is open, the browser of their own conversations (theirs alone, with their bots) is a real Chrome window
- * on that Mac rather than a Chromium on this server. Sites see the Mac's address, it renders on the Mac,
- * and they can use the window by hand; Agora still shows it on the conversation's screen and the bots
- * still drive it, through its DevTools.
+ * is open, the browser of their own conversations (theirs alone, with their bots) is a Chrome on that Mac,
+ * without a window of its own, rather than a Chromium on this server. Sites see the Mac's address and it
+ * renders on the Mac; it shows inside Agora (the conversation's screen), and the bots drive it, through
+ * its DevTools.
  *
  * The app holds one WebSocket to this API (it opens it, so a Mac behind any router works) and carries
  * TCP connections inside it, like `ssh -L`: for each conversation, this API listens on a port of
@@ -234,7 +234,7 @@ export const localBrowserSocket = {
       try {
         const msg = JSON.parse(message);
         if (msg.type === "started" && typeof msg.conversation === "string") b.waiting.get(msg.conversation)?.(msg);
-        // The person closed that Chrome window on their Mac: the screen goes blank, the next turn reopens it.
+        // That Chrome quit on the Mac: the screen goes blank, the next turn starts it again.
         if (msg.type === "stopped" && typeof msg.conversation === "string") closeTunnel(b, msg.conversation);
       } catch {
         // Not ours.
