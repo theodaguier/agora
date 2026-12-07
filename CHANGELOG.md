@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.113.1 — 2026-12-07
+
+### Fixes
+- **desktop**: the agents' browser on the Mac has no window of its own (#253)
+
 ## v0.113.0 — 2026-12-07
 
 ### Features
