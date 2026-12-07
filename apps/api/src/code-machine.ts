@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import type { Subprocess } from "bun";
 import type { CodeMachineChoice, CodeMachineTools } from "@agora/core";
-import { githubEnv, githubToken, type GitPlace } from "./code-git";
+import { branchBusyError, githubEnv, githubToken, type GitPlace } from "./code-git";
 import { db, schema } from "./db";
 import { deviceConnected } from "./local-browser";
 import { childEnv } from "./harden";
@@ -354,11 +354,33 @@ async function orcaRepo(h: HostRow, repo: string, token: string | null, helper: 
  */
 export async function orcaWorktree(
   h: HostRow,
-  o: { repo: string; branch: string; title: string; token: string | null; helper: string; author: { name: string; email: string } },
+  o: {
+    repo: string;
+    branch: string;
+    title: string;
+    token: string | null;
+    helper: string;
+    author: { name: string; email: string };
+    /**
+     * The branch is checked out in another worktree of the clone (`holder`, a session that was on it: a
+     * bot reviewing a PR another session opened): true when that session is not working and gives the
+     * branch up. Its worktree is then detached on the same commit (files untouched) and gets its branch
+     * back at its next run (reattachBranch), as prepareWorktree does on the server.
+     */
+    release?: (holder: string) => Promise<boolean> | boolean;
+  },
 ): Promise<{ path: string; branch: string; clone: string }> {
   const clone = await orcaRepo(h, o.repo, o.token, o.helper);
   const has = async (ref: string) => (await runOn(h, `git -C ${q(clone)} rev-parse --verify --quiet ${q(ref)}`)).code === 0;
   const existing = (await has(`refs/heads/${o.branch}`)) ? "local" : (await has(`refs/remotes/origin/${o.branch}`)) ? "remote" : null;
+  // Only one worktree can have a branch checked out: taken from its holder before Orca makes one.
+  if (existing === "local") {
+    const holder = await orcaBranchHolder(h, clone, o.branch);
+    if (holder) {
+      if (!(await o.release?.(holder))) throw branchBusyError(o.branch);
+      await mustOn(h, `git -C ${q(holder)} switch --quiet --detach`);
+    }
+  }
   // An existing branch: the worktree is made on a branch of its own, then switched to it.
   const name = existing ? `agora-${crypto.randomUUID().slice(0, 8)}` : o.branch;
   const made = await orca<{ worktree: OrcaWorktree }>(h, ["worktree", "create", "--repo", `path:${clone}`, "--name", name, "--no-parent", "--comment", o.title.slice(0, 200)], 5 * 60_000);
@@ -374,6 +396,18 @@ export async function orcaWorktree(
   }
   await orca(h, ["worktree", "set", "--worktree", `path:${wt.path}`, "--display-name", o.title.slice(0, 120)]).catch((err) => console.error("machine: orca name", err));
   return { path: wt.path, branch, clone };
+}
+
+/** The worktree of the machine's clone where `branch` is checked out; null when it is free. */
+export async function orcaBranchHolder(h: HostRow, clone: string, branch: string) {
+  const list = await runOn(h, `git -C ${q(clone)} worktree list --porcelain`);
+  if (list.code !== 0) return null;
+  let path: string | null = null;
+  for (const line of list.stdout.split("\n")) {
+    if (line.startsWith("worktree ")) path = line.slice("worktree ".length);
+    else if (line === `branch refs/heads/${branch}` && path) return path;
+  }
+  return null;
 }
 
 /** The session's worktree removed, by Orca (it keeps the branch unless it is merged). */

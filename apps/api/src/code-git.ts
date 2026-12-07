@@ -112,6 +112,9 @@ const messages = defineMessages({
 
 export class GitError extends Error {}
 
+/** The branch is checked out by a session at work: it isn't taken from it. */
+export const branchBusyError = (branch: string) => new GitError(tr(messages).branchBusy(branch));
+
 /** GitHub's API refused a call: its HTTP status and its own words. */
 export class GitHubError extends GitError {
   constructor(
