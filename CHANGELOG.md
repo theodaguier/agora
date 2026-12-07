@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.116.3 — 2026-12-07
+
+### Fixes
+- **api**: a review session on Orca takes the PR branch from an idle session (#261)
+
 ## v0.116.2 — 2026-12-07
 
 ### Fixes
