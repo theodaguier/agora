@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.114.0 — 2026-12-07
+
+### Features
+- **browser**: a browser inside Agora, as in Cursor (#254)
+
 ## v0.113.1 — 2026-12-07
 
 ### Fixes
