@@ -49,20 +49,25 @@ const messages = defineMessages({
 });
 
 export type Frame = { data: string; url: string; width: number; height: number };
+/** One of the browser's tabs (apps/api screen.ts); `active`: the one on display. */
+export type ScreenTab = { id: string; url: string; title: string; active: boolean };
 
-type ScreenInput =
+export type ScreenInput =
   | { type: "click"; x: number; y: number }
   | { type: "wheel"; x: number; y: number; dx: number; dy: number }
   | { type: "key"; key: string; code: string; keyCode: number; modifiers: number }
   | { type: "text"; text: string }
   | { type: "navigate"; url: string }
   | { type: "back" | "forward" | "reload" }
-  | { type: "viewport"; viewport: ScreenViewport };
+  | { type: "viewport"; viewport: ScreenViewport }
+  | { type: "tab" | "closeTab"; id: string }
+  | { type: "newTab"; url?: string }
+  | { type: "fit"; width: number; height: number; scale: number };
 
 const visible = () => document.visibilityState === "visible";
 
 /** Sends what the member does to the browser (ignored when it closed in between). */
-const act = (conversationId: string, input: ScreenInput) =>
+export const act = (conversationId: string, input: ScreenInput) =>
   void api(conversationPath(conversationId, "/screen/input"), { method: "POST", body: JSON.stringify(input) }).catch(() => {});
 
 /**
@@ -73,6 +78,11 @@ const act = (conversationId: string, input: ScreenInput) =>
 export function useAgentScreen(conversationId: string, enabled = true) {
   const [frame, setFrame] = useState<Frame | null>(null);
   const [viewport, setViewport] = useState<ScreenViewport>("auto");
+  const [tabs, setTabs] = useState<ScreenTab[]>([]);
+  /** The browser runs on its member's Mac: every member may drive it (on the server, admins only). */
+  const [local, setLocal] = useState(false);
+  /** Whether the API said yet if a browser runs (false until the first state). */
+  const [known, setKnown] = useState(false);
   const [pageShown, setShown] = useState(visible);
   const place = useTabPlace();
   const shown = enabled && pageShown && place.visible;
@@ -99,20 +109,26 @@ export function useAgentScreen(conversationId: string, enabled = true) {
     });
     source.addEventListener("state", (e) => {
       const state = read(e);
-      if (!state?.live) setFrame(null);
-      if (state?.viewport) setViewport(state.viewport);
+      if (!state) return;
+      setKnown(true);
+      if (!state.live) setFrame(null);
+      if (state.viewport) setViewport(state.viewport);
+      setTabs(Array.isArray(state.tabs) ? state.tabs : []);
+      setLocal(!!state.local);
     });
     return () => {
       source.close();
       setFrame(null);
+      setTabs([]);
+      setKnown(false);
     };
   }, [conversationId, shown]);
 
-  return { frame, viewport };
+  return { frame, viewport, tabs, local, known };
 }
 
 /** What was typed in the address field: a scheme is added (http for this machine, https otherwise). */
-const toUrl = (typed: string) => {
+export const toUrl = (typed: string) => {
   const value = typed.trim();
   if (/^https?:\/\//i.test(value)) return value;
   return /^(localhost|127\.|0\.0\.0\.0|\[::1\])/i.test(value) ? `http://${value}` : `https://${value}`;
@@ -153,6 +169,8 @@ export function ScreenView({
   frame,
   control = false,
   banner,
+  address = true,
+  autoFocus = true,
   onEnlarge,
   className,
 }: {
@@ -160,6 +178,10 @@ export function ScreenView({
   frame: Frame;
   control?: boolean;
   banner?: ReactNode;
+  /** Its own address and history above the page (off when the browser pane has its own toolbar). */
+  address?: boolean;
+  /** Takes the keyboard as it opens (not in the browser pane, beside the composer). */
+  autoFocus?: boolean;
   onEnlarge?: () => void;
   /** The thumbnail's box, edge to edge in a card. */
   className?: string;
@@ -202,8 +224,8 @@ export function ScreenView({
   }, [controlling, conversationId]);
 
   useEffect(() => {
-    if (controlling) surface.current?.focus();
-  }, [controlling]);
+    if (controlling && autoFocus) surface.current?.focus();
+  }, [controlling, autoFocus]);
 
   const onClick = (e: MouseEvent<HTMLDivElement>) => {
     if (!controlling) return onEnlarge?.();
@@ -262,8 +284,8 @@ export function ScreenView({
   if (!full) return surfaceView;
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-3">
-      {controlling && (
+    <div className={cn("flex min-h-0 flex-1 flex-col", address && "gap-3")}>
+      {controlling && address && (
         <form
           className="flex items-center gap-1"
           onSubmit={(e) => {

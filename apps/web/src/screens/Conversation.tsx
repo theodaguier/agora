@@ -3,7 +3,7 @@ import { PreviewUrls } from "@/lib/preview-urls";
 import { useEventText } from "@/i18n/events";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams, useRouteContext, useSearch } from "@tanstack/react-router";
-import { BrowserIcon, ChevronLeftIcon, FilesIcon, MoreIcon, PanelRightIcon, PinIcon, SearchIcon, WarningIcon } from "@/components/icons";
+import { ChevronLeftIcon, FilesIcon, GlobeIcon, MoreIcon, PanelRightIcon, PinIcon, SearchIcon, WarningIcon } from "@/components/icons";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type Dispatch, type ReactNode, type RefObject, type SetStateAction } from "react";
 import { AgentAvatar } from "@/components/AgentAvatar";
@@ -34,7 +34,8 @@ import { PersonPanel } from "@/components/PersonPanel";
 import { SentAttachments } from "@/components/Attachments";
 import { ChatMessage, MessageRow, PendingRow, useDeleteMessage } from "@/components/MessageParts";
 import { RightPanel } from "@/components/RightPanel";
-import { BrowserWindow } from "@/components/BrowserWindow";
+import { BrowserPaneOpener, BrowserWindow } from "@/components/BrowserWindow";
+import { BrowserPane } from "@/components/BrowserPane";
 import {
   CodeSessionCard,
   CodeSessionPanel,
@@ -51,6 +52,7 @@ import { findPreview, PreviewCard, PreviewCards, PreviewPanel } from "@/componen
 import { Button } from "@/components/ui/button";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
 import { ShortcutTooltip } from "@/components/Shortcuts";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { playSound } from "@/lib/sounds";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -471,11 +473,22 @@ function PanelButtons({
   // Their panels open only beside the thread.
   const wide = useWide();
   const toggle = (kind: PanelKind | "info") => setPanel((p) => (p === kind ? null : kind));
-  const icons = { screen: BrowserIcon, files: FilesIcon, pins: PinIcon } as const;
+  const icons = { files: FilesIcon, pins: PinIcon } as const;
   return (
     <div className={cn("flex shrink-0 items-center gap-0.5 text-muted-foreground", className)}>
       {hasPanels && wide && (
         <>
+          {/* The conversation's browser, as in Cursor: in the side panel, beside the thread. */}
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button variant={panel === "screen" ? "secondary" : "ghost"} size="icon-sm" aria-label={panelLabels.screen} aria-pressed={panel === "screen"} onClick={() => toggle("screen")} />
+              }
+            >
+              <GlobeIcon />
+            </TooltipTrigger>
+            <TooltipContent>{panelLabels.screen}</TooltipContent>
+          </Tooltip>
           <ShortcutTooltip label={panelLabels.search} shortcut={shortcuts.searchConversation}>
             <Button variant={panel === "search" ? "secondary" : "ghost"} size="icon-sm" aria-label={panelLabels.search} aria-pressed={panel === "search"} onClick={() => toggle("search")}>
               <SearchIcon />
@@ -487,7 +500,7 @@ function PanelButtons({
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-52">
               <DropdownMenuGroup>
-                {(["screen", "files", "pins"] as const).map((kind) => {
+                {(["files", "pins"] as const).map((kind) => {
                   const Icon = icons[kind];
                   return (
                     <DropdownMenuItem key={kind} onClick={() => toggle(kind)}>
@@ -574,7 +587,7 @@ function useWindowFileDrop(root: RefObject<HTMLElement | null>, place: TabPlace,
 }
 
 /** Side panels' widths when first opened (then as last resized, per kind). */
-const SIDE_WIDTHS = { info: 320, search: 320, files: 320, pins: 320, screen: 560, code: 600, preview: 520, video: 820 } as const;
+const SIDE_WIDTHS = { info: 320, search: 320, files: 320, pins: 320, screen: 720, code: 600, preview: 520, video: 820 } as const;
 type SideKind = keyof typeof SIDE_WIDTHS;
 
 /** The conversation route (mobile: one screen at a time; on desktop, the workspace shows it in a tab). */
@@ -703,6 +716,14 @@ export function ConversationView({ conversationId, focus }: { conversationId: st
       if (wide && (!panel || panel === "info") && !codeSession && !previewKey) setPanel("screen");
     }
   }, [turns, wide, panel, codeSession, previewKey]);
+  // The bot hands its browser over: the pane comes up with the page and « C'est fait », unless something else is open there.
+  const handedOver = useRef(new Set<string>());
+  useEffect(() => {
+    const m = messages.at(-1);
+    if (!m || m.kind !== "bot" || !m.data?.browser?.handoff || turns.length || handedOver.current.has(m.id)) return;
+    handedOver.current.add(m.id);
+    if (wide && (!panel || panel === "info") && !codeSession && !previewKey) setPanel("screen");
+  }, [messages, turns.length, wide, panel, codeSession, previewKey]);
   const [dismissed, setDismissed] = useState<string | null>(null);
   const [replyTo, setReplyTo] = useState<ReplyTo | null>(null);
   const [forwarding, setForwarding] = useState<Message | null>(null);
@@ -921,6 +942,17 @@ export function ConversationView({ conversationId, focus }: { conversationId: st
   const sessionPulls = new Set((convSessions ?? []).flatMap((cs) => (cs.git?.repo && cs.git.pr ? [`${cs.git.repo.toLowerCase()}#${cs.git.pr.number}`] : [])));
   const shownSessions = new Set([...messages.flatMap((m) => m.data?.codeSessions ?? []), ...turns.flatMap((t) => t.codeSessions ?? [])].map((s) => s.id));
 
+  // The bot waiting for someone to act in its browser: its request stands until someone writes after it.
+  const handoffMessage = last?.kind === "bot" && last.data?.browser?.handoff && !turns.length ? last : null;
+  // Whose browser it is: the bot of a direct conversation, else the last one that used it.
+  const browserBot = (() => {
+    if (directBot) return { name: directBot.name, color: directBot.avatar.color };
+    const running = turns.find((x) => x.tools.some(isBrowserTool));
+    const author = running ? agentById(running.agentId) : null;
+    if (author) return { name: author.name, color: author.avatar.color };
+    const m = [...messages].reverse().find((x) => x.data?.browser && x.author?.kind === "agent");
+    return m?.author?.kind === "agent" ? { name: m.author.name, color: m.author.avatar.color } : null;
+  })();
   const sideKind: SideKind | null = codeSession ? "code" : previewKey ? "preview" : videoKey && wide ? "video" : panel && conv ? panel : null;
   const sideView =
     sideKind === "video" && videoKey ? (
@@ -957,11 +989,20 @@ export function ConversationView({ conversationId, focus }: { conversationId: st
         onClose={() => setPreviewKey(null)}
         onDetach={beside?.(tabPath.preview(conversationId, previewKey), () => setPreviewKey(null))}
       />
-    ) : (panel === "info" || panel === "screen" || panel === "files") && directBot ? (
+    ) : panel === "screen" && conv ? (
+      <BrowserPane
+        key={conversationId}
+        conversationId={conversationId}
+        bot={browserBot}
+        working={browsingNow}
+        handoff={handoffMessage?.data?.browser?.handoff ? { text: handoffMessage.data.browser.handoff, onDone: () => void send(t.browserDone, [], [], []) } : null}
+        onClose={() => setPanel(null)}
+      />
+    ) : (panel === "info" || panel === "files") && directBot ? (
       // With one bot, its screen and its files are tabs of its own panel, as in Grok Bot.
       <RightPanel
         key={panel}
-        initialTab={panel === "screen" ? "computer" : panel === "files" ? "library" : "details"}
+        initialTab={panel === "files" ? "library" : "details"}
         conversationId={conversationId}
         agent={directBot}
         onMention={(r) =>
@@ -1463,6 +1504,7 @@ export function ConversationView({ conversationId, focus }: { conversationId: st
     <ConversationFilesProvider messages={messages}>
       <VideoOpenContext.Provider value={videoOpener}>
       <WideProvider value={wide}>
+      <BrowserPaneOpener.Provider value={wide && conv ? () => setPanel("screen") : null}>
         {/* A conversation with a bot is dressed in its colour (your bubbles, send, primary buttons). */}
         <div ref={measured.ref} className="flex h-full min-w-0 flex-1" style={directBot ? ({ "--bot": agentAccent(directBot.avatar.color), "--bot-foreground": "#fff" } as CSSProperties) : undefined}>
           {wide ? (
@@ -1514,6 +1556,7 @@ export function ConversationView({ conversationId, focus }: { conversationId: st
             </>
           )}
         </div>
+      </BrowserPaneOpener.Provider>
       </WideProvider>
       </VideoOpenContext.Provider>
     </ConversationFilesProvider>

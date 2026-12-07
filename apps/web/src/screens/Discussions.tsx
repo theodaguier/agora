@@ -1,4 +1,4 @@
-import { Link, useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate, useRouteContext } from "@tanstack/react-router";
 import { plainPreview } from "@agora/core";
 import { common } from "@agora/core/i18n";
 import { useState } from "react";
@@ -16,6 +16,7 @@ import { defineMessages, useT } from "@/i18n";
 import { useEventText } from "@/i18n/events";
 import { useOrgTitle } from "@/lib/org";
 import { ConversationView } from "@/screens/Conversation";
+import { useConversationSide } from "@/lib/conversation-side";
 
 const messages = defineMessages({
   en: {
@@ -74,6 +75,9 @@ export function Discussions({ compose = false }: { compose?: boolean }) {
     .sort((a, b) => new Date(b.conversation.lastAt).getTime() - new Date(a.conversation.lastAt).getTime());
   const selected = compose ? undefined : (shown.find((p) => p.conversation.id === open) ?? shown[0]);
   const groups = groupByDate(shown, (p) => new Date(p.conversation.lastAt));
+  // Its browser open beside the thread: the list folds away for the page's room, as in Cursor.
+  const { user } = useRouteContext({ from: "/app" });
+  const side = useConversationSide(user.id, selected?.conversation.id ?? "");
 
   const list = (
     <>
@@ -143,7 +147,7 @@ export function Discussions({ compose = false }: { compose?: boolean }) {
   );
 
   return (
-    <TwoPane list={list} className="bg-background" detailOpen={compose || !!open} onBack={() => pick(undefined)}>
+    <TwoPane list={list} className="bg-background" detailOpen={compose || !!open} onBack={() => pick(undefined)} listHidden={!!selected && side.panel === "screen"}>
       {compose ? (
         <NewDiscussion projectId={project?.id} />
       ) : selected ? (

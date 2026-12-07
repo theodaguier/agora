@@ -32,6 +32,7 @@ import { wikiEnabled } from "../memory";
 import { allowedClaudeCodeModels, allowedCodexModels, allowedModelOptions, userDefaultModel } from "../models";
 import { deleteRoutine, findRoutine, listRoutines, updateRoutine } from "../routines";
 import { screenInput, wakeScreen, watchScreen } from "../screen";
+import { isLocalBrowser } from "../local-browser";
 import { excerpt, groupCalls, newChain, type Forwarded, type ReplyTo } from "../group";
 import { deleteMessage, getMessage, getMessages, listMessages, postEvent, postMessage, userAuthor, type MessageDto } from "../messages";
 import { requireUser, type AppEnv } from "../middleware";
@@ -1211,7 +1212,8 @@ export const conversations = new Hono<AppEnv>()
 
   /**
    * Takes control of the screen: a click, a scroll, a key, pasted text, navigation or its size, forwarded to the
-   * browser on display. Admins only: that browser reaches the server's own network (dev servers, services).
+   * browser on display, or one of its tabs picked, opened or closed. Admins only when it runs on this server
+   * (it reaches the server's own network: dev servers, services); every member when it runs on their Mac.
    */
   .post("/:id/screen/input", async (c) => {
     const at = { x: z.number().min(0).max(1), y: z.number().min(0).max(1) };
@@ -1224,13 +1226,17 @@ export const conversations = new Hono<AppEnv>()
         z.object({ type: z.literal("navigate"), url: z.string().url().max(2_000).refine((u) => /^https?:\/\//i.test(u)) }),
         z.object({ type: z.enum(["back", "forward", "reload"]) }),
         z.object({ type: z.literal("viewport"), viewport: z.enum(SCREEN_VIEWPORTS) }),
+        z.object({ type: z.enum(["tab", "closeTab"]), id: z.string().min(1).max(64) }),
+        z.object({ type: z.literal("fit"), width: z.number().int().min(200).max(4_000), height: z.number().int().min(200).max(4_000), scale: z.number().min(1).max(3) }),
+        z.object({ type: z.literal("newTab"), url: z.string().url().max(2_000).refine((u) => /^https?:\/\//i.test(u)).optional() }),
       ])
       .safeParse(await c.req.json());
     if (!body.success) return c.json({ error: "invalid_body" }, 400);
     const me = c.get("user");
-    if (me.role !== "admin") return c.json({ error: "forbidden" }, 403);
     const conv = await loadConversation(me.id, c.req.param("id"));
     if (!conv) return c.json({ error: "not_found" }, 404);
+    // On a member's Mac it reaches nothing of this server: its members drive it as they would their own.
+    if (me.role !== "admin" && !isLocalBrowser(conv.conversation.id)) return c.json({ error: "forbidden" }, 403);
     const done = await screenInput(conv.conversation.id, body.data).catch(() => false);
     return done ? c.body(null, 204) : c.json({ error: "no_screen" }, 409);
   })
