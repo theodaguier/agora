@@ -4,6 +4,8 @@ import { useId, useState } from "react";
 import type { StatusTone, VaultRequestDto, VaultRequestStatus } from "@agora/core";
 import { FormLabel } from "@/components/FormLabel";
 import { KeyIcon, LockIcon, UserIcon, UsersIcon } from "@/components/icons";
+import { ButtonKeys } from "@/components/Shortcuts";
+import { shortcuts, useDecisionKeys } from "@/lib/shortcuts";
 import { ItemLogo, safeMessages, useVaultName } from "@/components/safe/shared";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -114,6 +116,11 @@ export function VaultRequestCard({ id }: { id: string }) {
     onError: () => qc.invalidateQueries({ queryKey: vaultRequestQuery(id).queryKey }),
     meta: { error: false },
   });
+  // A login to type has its own card and keys.
+  useDecisionKeys(
+    { accept: () => decide.mutate(true), reject: () => decide.mutate(false) },
+    req?.kind !== "ask" && req?.status === "pending" && req.requestedBy === user.id && !decide.isPending,
+  );
 
   if (error)
     return (
@@ -161,10 +168,24 @@ export function VaultRequestCard({ id }: { id: string }) {
       {pending && mine && (
         <BlockFooter>
           <Button variant="secondary" disabled={decide.isPending} onClick={() => decide.mutate(false)}>
-            {decide.isPending && decide.variables === false ? c.inProgress : t.deny}
+            {decide.isPending && decide.variables === false ? (
+              c.inProgress
+            ) : (
+              <>
+                {t.deny}
+                <ButtonKeys shortcut={shortcuts.reject} />
+              </>
+            )}
           </Button>
           <Button disabled={decide.isPending} onClick={() => decide.mutate(true)}>
-            {decide.isPending && decide.variables ? c.inProgress : t.approve}
+            {decide.isPending && decide.variables ? (
+              c.inProgress
+            ) : (
+              <>
+                {t.approve}
+                <ButtonKeys shortcut={shortcuts.accept} />
+              </>
+            )}
           </Button>
         </BlockFooter>
       )}
@@ -213,6 +234,8 @@ function AskLoginCard({ req, mine, person }: { req: VaultRequestDto; mine: boole
   const canSend = !!vaultId && !!username.trim() && !!password && !busy;
   const site = req.item.title;
   const error = answer.error ?? deny.error;
+  // ⌘↵ sends once the login is typed (⌫ from an empty field only, so typing is never a refusal).
+  useDecisionKeys({ accept: canSend ? () => answer.mutate() : undefined, reject: () => deny.mutate() }, pending && mine && !busy);
 
   return (
     <BlockCard>
@@ -307,10 +330,24 @@ function AskLoginCard({ req, mine, person }: { req: VaultRequestDto; mine: boole
       {pending && mine && (
         <BlockFooter>
           <Button variant="secondary" disabled={busy} onClick={() => deny.mutate()}>
-            {deny.isPending ? c.inProgress : t.deny}
+            {deny.isPending ? (
+              c.inProgress
+            ) : (
+              <>
+                {t.deny}
+                <ButtonKeys shortcut={shortcuts.reject} />
+              </>
+            )}
           </Button>
           <Button type="submit" form={`${id}-form`} disabled={!canSend}>
-            {answer.isPending ? c.inProgress : t.send}
+            {answer.isPending ? (
+              c.inProgress
+            ) : (
+              <>
+                {t.send}
+                <ButtonKeys shortcut={shortcuts.accept} />
+              </>
+            )}
           </Button>
         </BlockFooter>
       )}

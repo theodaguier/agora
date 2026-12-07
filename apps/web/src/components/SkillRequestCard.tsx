@@ -6,6 +6,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { CardContent, CardDescription, CardHeader } from "@/components/ui/card";
 import { BlockCard, BlockFooter, BlockHeader, MetaList, MetaRow, StatusLine } from "@/components/views/block";
 import { SparklesIcon } from "@/components/icons";
+import { ButtonKeys } from "@/components/Shortcuts";
+import { shortcuts, useDecisionKeys } from "@/lib/shortcuts";
 import { SkillCreateDialog } from "@/components/SkillCreateDialog";
 import { api, type SkillRequest } from "@/lib/api";
 import { defineMessages, useT } from "@/i18n";
@@ -58,6 +60,11 @@ export function SkillRequestCard({ id }: { id: string }) {
     onSuccess: (next) => qc.setQueryData(["skill-request", id], next),
     meta: { error: false },
   });
+  // ⌘↵ installs, or opens the review of a skill the bot wrote; ⌘⌫ refuses. Not while that review is open.
+  useDecisionKeys(
+    { accept: () => (req?.kind === "create" ? setReviewing(true) : decide.mutate(true)), reject: () => decide.mutate(false) },
+    req?.status === "pending" && req.canDecide && !decide.isPending && !reviewing,
+  );
 
   if (error)
     return (
@@ -113,14 +120,23 @@ export function SkillRequestCard({ id }: { id: string }) {
         <BlockFooter>
           <Button variant="secondary" disabled={decide.isPending} onClick={() => decide.mutate(false)}>
             {t.reject}
+            <ButtonKeys shortcut={shortcuts.reject} />
           </Button>
           {req.kind === "create" ? (
             <Button disabled={decide.isPending} onClick={() => setReviewing(true)}>
               {req.error ? c.retry : t.review}
+              <ButtonKeys shortcut={shortcuts.accept} />
             </Button>
           ) : (
             <Button disabled={decide.isPending} onClick={() => decide.mutate(true)}>
-              {decide.isPending && decide.variables ? c.inProgress : req.error ? c.retry : t.approve}
+              {decide.isPending && decide.variables ? (
+                c.inProgress
+              ) : (
+                <>
+                  {req.error ? c.retry : t.approve}
+                  <ButtonKeys shortcut={shortcuts.accept} />
+                </>
+              )}
             </Button>
           )}
         </BlockFooter>

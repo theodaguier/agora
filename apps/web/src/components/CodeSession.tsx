@@ -2076,12 +2076,16 @@ function MergeButton({ conversationId, session }: { conversationId: string; sess
     onSuccess: (s) => applyCodeSession(qc, s),
     meta: { error: t.failed },
   });
+  const blocked = pr ? mergeBlock(pr) : null;
+  const can = !!pr && pr.state === "open" && !!session.git?.github && !blocked;
+  // ⌘↵ merges. It stays here as long as the PR is open, so a decision waiting elsewhere keeps the keys (`inline`).
+  useDecisionKeys({ accept: () => pr && merge.mutate(defaultMergeMethod(pr)) }, can && !merge.isPending, true);
   if (!pr || pr.state !== "open" || !session.git?.github) return null;
-  const blocked = mergeBlock(pr);
   return (
     <Button size="sm" disabled={!!blocked || merge.isPending} title={blocked ? tp.blocked[blocked] : undefined} onClick={() => merge.mutate(defaultMergeMethod(pr))}>
       {merge.isPending ? <Spinner /> : null}
       {tp.merge}
+      {can && !merge.isPending && <ButtonKeys shortcut={shortcuts.accept} />}
     </Button>
   );
 }
