@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.113.0 — 2026-12-07
+
+### Features
+- code sessions on a machine, in worktrees made by its Orca (#252)
+
 ## v0.112.0 — 2026-12-07
 
 ### Features
