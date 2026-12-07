@@ -12,6 +12,7 @@ import * as gitOps from "./code-git";
 import { GitError, githubAccess, githubToken, HELPER, onPlace, parseRepo, prepareWorktree, readGit, reattachBranch, removeWorktree, sessionBranch, writeCredentials } from "./code-git";
 import { clip, isMode, planTitle, Transcript } from "./code-steps";
 import { db, schema } from "./db";
+import { deviceConnected } from "./local-browser";
 import { env } from "./env";
 import { BUILTIN_COMMANDS as BUILTINS, linkSkills, skillsDirOf, teamProfiles, teamSkills } from "./code-skills";
 import { claudeMcpConfig, teamMcp, type EngineMcp } from "./engine-mcp";
@@ -622,7 +623,7 @@ function gitStep(s: Live, action: CodeGitAction, ok: boolean, text: string, by: 
   touch(s, [s.transcript.add({ id: crypto.randomUUID(), kind: "git", action, ok, text, by })]);
 }
 
-function notice(s: Live, code: "stopped" | "restart" | "error", text?: string) {
+function notice(s: Live, code: "stopped" | "restart" | "resumed" | "error", text?: string) {
   touch(s, [s.transcript.add({ id: crypto.randomUUID(), kind: "notice", code, ...(text && { text }) })]);
 }
 
@@ -1506,7 +1507,7 @@ export async function codeSessionsContext(conversationId: string) {
       for (const st of events) {
         if (st.kind === "user") lines.push(`- ${st.by ?? "?"} a écrit à la session : ${clipLine(codeInstructionText(st), 300)}`);
         else if (st.kind === "git") lines.push(`- ${st.ok ? "" : "ÉCHEC "}${st.action}${st.by ? ` par ${st.by}` : ""} : ${clipLine(st.text, 300)}`);
-        else if (st.kind === "notice") lines.push(`- ${{ stopped: "Arrêtée", restart: "Interrompue par un redémarrage", error: "Erreur" }[st.code]}${st.text ? ` : ${clipLine(st.text, 300)}` : ""}`);
+        else if (st.kind === "notice") lines.push(`- ${{ stopped: "Arrêtée", restart: "Interrompue par un redémarrage", resumed: "Reprise après un redémarrage du serveur", error: "Erreur" }[st.code]}${st.text ? ` : ${clipLine(st.text, 300)}` : ""}`);
       }
     }
     if (r.result) lines.push(`Sa dernière réponse :\n${clipLine(r.result, 1500)}`);
@@ -1546,14 +1547,69 @@ export async function switchCodeSessionAccount(id: string, accountId: string | n
 
 const RESUME = "Tu avais été arrêté par la limite de l'abonnement : reprends exactement là où tu t'étais arrêté.";
 
-/** At startup: the runs the previous process had under way died with it. */
+/**
+ * At startup: the runs the previous process had under way died with it (its engines are its children,
+ * on the server or through its ssh on a machine). Each one picks up where it was, on its own: the
+ * engine resumes its own session (its history is on the data volume, or on the machine) and is told
+ * what happened. A session someone's Mac runs waits for that Mac's app to connect again.
+ */
 export async function recoverCodeSessions() {
   const rows = await db.select({ id: schema.codeSession.id }).from(schema.codeSession).where(inArray(schema.codeSession.status, ["running", "waiting"]));
   for (const { id } of rows) {
-    const s = await load(id);
-    notice(s, "restart");
-    await settle(s, "stopped");
+    const s = await load(id).catch((err) => console.error("code session: recovery", id, err));
+    if (!s) continue;
+    void resumeAfterRestart(s).catch(async (err) => {
+      console.error("code session: resume after restart", id, err);
+      await interrupted(s);
+    });
   }
+}
+
+const RESTART_RESUME =
+  "Le serveur d'Agora vient de redémarrer pendant que tu travaillais, ce qui a arrêté ton processus : une commande en cours a pu être coupée avant la fin. " +
+  "Reprends exactement là où tu t'étais arrêté, sans refaire ce qui est déjà fait (vérifie l'état des fichiers et relance seulement ce qui a été interrompu).";
+/**
+ * Resumed this many times since its owner's last instruction: the next restart stops it instead. A
+ * run that brings the server down (memory) would otherwise start again at every restart.
+ */
+const MAX_RESUMES = 3;
+/** How long a session on someone's Mac waits for their app to connect again before stopping. */
+const DEVICE_WAIT_MS = 10 * 60_000;
+const DEVICE_POLL_MS = 5_000;
+
+/** Times it was resumed after a restart since the last instruction someone wrote to it. */
+function resumesSinceInstruction(s: Live) {
+  let n = 0;
+  for (let i = s.transcript.steps.length - 1; i >= 0; i--) {
+    const step = s.transcript.steps[i]!;
+    if (step.kind === "user") break;
+    if (step.kind === "notice" && step.code === "resumed") n++;
+  }
+  return n;
+}
+
+async function interrupted(s: Live) {
+  if (s.running || s.deleted) return;
+  s.outbox = [];
+  notice(s, "restart");
+  await settle(s, "stopped");
+}
+
+async function resumeAfterRestart(s: Live) {
+  if (s.running || s.deleted) return;
+  if (resumesSinceInstruction(s) >= MAX_RESUMES) return interrupted(s);
+  const device = (await hostOf(s))?.deviceUserId;
+  if (device) {
+    // The Mac's app opens its tunnel again within seconds of the server coming back, if it is open.
+    const until = Date.now() + DEVICE_WAIT_MS;
+    while (!deviceConnected(device) && Date.now() < until) await Bun.sleep(DEVICE_POLL_MS);
+    // Its owner wrote to it meanwhile: that started it, or it was deleted.
+    if (s.running || s.deleted) return;
+    if (!deviceConnected(device)) return interrupted(s);
+  }
+  notice(s, "resumed");
+  s.outbox.push({ text: RESTART_RESUME, by: null });
+  start(s);
 }
 
 /** How long what a session leaves running between its replies (its lasting browser, a dev server) outlives its last activity. */

@@ -40,8 +40,11 @@ export type CodeStep =
     }
   /** An instruction sent to the session: the initial task, then each follow-up; `by` is the sender's name, `files` the ones it joined. */
   | { id: string; kind: "user"; text: string; by: string | null; files?: CodeFile[] }
-  /** stopped: by its owner; restart: the server restarted during a run; error: the CLI failed (`text`). */
-  | { id: string; kind: "notice"; code: "stopped" | "restart" | "error"; text?: string }
+  /**
+   * stopped: by its owner; restart: the server restarted during a run, which stopped there; resumed: it
+   * restarted during a run, which picked up where it was on its own; error: the CLI failed (`text`).
+   */
+  | { id: string; kind: "notice"; code: "stopped" | "restart" | "resumed" | "error"; text?: string }
   /** A git or GitHub action Agora ran for the session (clone, or the owner's from the panel); `text`: its outcome in one line. */
   | { id: string; kind: "git"; action: CodeGitAction; ok: boolean; text: string; by: string | null; detail?: string };
 
