@@ -2,8 +2,8 @@
 //! WebView), and what the app itself adds: switching Agora, reload, the page in the browser.
 
 use tauri::{
-  menu::{AboutMetadata, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu},
-  AppHandle, Manager, Runtime,
+  menu::{AboutMetadata, CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu},
+  AppHandle, Manager,
 };
 use tauri_plugin_opener::OpenerExt;
 
@@ -16,6 +16,7 @@ struct Labels {
   back: &'static str,
   forward: &'static str,
   browser: &'static str,
+  local_browser: &'static str,
 }
 
 fn labels() -> Labels {
@@ -30,6 +31,7 @@ fn labels() -> Labels {
       back: "Précédent",
       forward: "Suivant",
       browser: "Ouvrir dans le navigateur",
+      local_browser: "Navigateur des agents sur ce Mac",
     }
   } else {
     Labels {
@@ -41,12 +43,18 @@ fn labels() -> Labels {
       back: "Back",
       forward: "Forward",
       browser: "Open in Browser",
+      local_browser: "Agents' Browser on This Mac",
     }
   }
 }
 
-pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
+/// The « agents' browser on this Mac » switch, read when it's clicked (Menu::get doesn't look into submenus).
+struct LocalBrowserItem(CheckMenuItem<tauri::Wry>);
+
+pub fn build(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
   let l = labels();
+  let local_browser = CheckMenuItem::with_id(app, "local-browser", l.local_browser, true, crate::local_browser::enabled_on_disk(app), None::<&str>)?;
+  app.manage(LocalBrowserItem(local_browser.clone()));
   let about = AboutMetadata { name: Some("Agora".into()), ..Default::default() };
   let app_menu = Submenu::with_items(
     app,
@@ -56,6 +64,7 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
       &PredefinedMenuItem::about(app, None, Some(about))?,
       &PredefinedMenuItem::separator(app)?,
       &MenuItem::with_id(app, "switch", l.switch, true, None::<&str>)?,
+      &local_browser,
       &PredefinedMenuItem::separator(app)?,
       &PredefinedMenuItem::services(app, None)?,
       &PredefinedMenuItem::separator(app)?,
@@ -109,6 +118,12 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
 }
 
 pub fn handle(app: &AppHandle, event: MenuEvent) {
+  if event.id().as_ref() == "local-browser" {
+    if let Some(item) = app.try_state::<LocalBrowserItem>() {
+      crate::local_browser::set_enabled(app, item.0.is_checked().unwrap_or(true));
+    }
+    return;
+  }
   let Some(window) = app.get_webview_window(crate::MAIN) else { return };
   match event.id().as_ref() {
     "switch" => {

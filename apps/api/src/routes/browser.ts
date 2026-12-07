@@ -5,6 +5,7 @@ import { z } from "zod";
 import { browserExitStatus, browserProxy, closeTunnel, testBrowserExit } from "../browser-exit";
 import { browserSettings, saveBrowserSettings } from "../browser-settings";
 import { db, schema } from "../db";
+import { localBrowserTicket } from "../local-browser";
 import { requireAdmin, requireUser, type AppEnv } from "../middleware";
 
 const dto = async (): Promise<BrowserSettingsDto> => ({ ...(await browserSettings()), status: await browserExitStatus() });
@@ -30,3 +31,9 @@ export const browserAdmin = new Hono<AppEnv>()
   })
   /** The public address sites see from the browsers, now. */
   .post("/test", async (c) => c.json(await testBrowserExit()));
+
+/**
+ * The desktop app lends its Mac's browser (local-browser.ts): a one-minute ticket for its socket,
+ * asked by the web app it shows (signed in), handed to the app, which opens /api/local-browser/connect.
+ */
+export const localBrowserRoute = new Hono<AppEnv>().use(requireUser).post("/ticket", (c) => c.json({ ticket: localBrowserTicket(c.get("user").id) }));

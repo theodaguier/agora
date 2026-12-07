@@ -13,6 +13,17 @@
   navigator.setAppBadge = (count) => invoke("plugin:window|set_badge_count", { value: count ? Math.min(count, 9999) : null });
   navigator.clearAppBadge = () => invoke("plugin:window|set_badge_count", { value: null });
 
+  // The agents' browser on this Mac (local_browser.rs): while signed in, the app gets a one-minute
+  // ticket from the instance and opens its socket with it; checked again now and then to reconnect.
+  const lendBrowser = async () => {
+    if (!location.protocol.startsWith("http") || !(await invoke("local_browser_wanted"))) return;
+    const res = await fetch("/api/local-browser/ticket", { method: "POST", credentials: "same-origin" }).catch(() => null);
+    const ticket = res?.ok ? (await res.json().catch(() => ({}))).ticket : null;
+    if (ticket) invoke("local_browser_connect", { ticket });
+  };
+  lendBrowser();
+  setInterval(lendBrowser, 20_000);
+
   // The window has no title bar: its top band (down to the sidebar header's row) moves it, as one
   // would. Anything one can click, type in, drag or resize there keeps its own behaviour.
   const BAND = 52;

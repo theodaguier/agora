@@ -3,5 +3,5 @@
   "identifier": "default",
   "description": "The app's own connect page. The instance's pages get theirs at runtime (server.rs), limited to the window, its badge and notifications.",
   "windows": ["main"],
-  "permissions": ["core:default"]
+  "permissions": ["core:default", "allow-current-server", "allow-connect"]
 }

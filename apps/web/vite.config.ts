@@ -24,7 +24,8 @@ export default defineConfig(({ command, mode }) => {
     server: {
       port: 5173,
       proxy: {
-        "/api": "http://localhost:3001",
+        // ws: the desktop app's socket for its Mac's browser (/api/local-browser/connect).
+        "/api": { target: "http://localhost:3001", ws: true },
         // Artifact share links, as Caddy serves them in production.
         "/s/": { target: "http://localhost:3001", rewrite: (path) => `/api${path}` },
       },

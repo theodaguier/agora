@@ -1,3 +1,4 @@
+import type { Server } from "bun";
 import { eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -42,7 +43,8 @@ import { updates } from "./routes/updates";
 import { users } from "./routes/users";
 import { wiki } from "./routes/wiki";
 import { internalVault, vaults } from "./routes/vaults";
-import { browserAdmin } from "./routes/browser";
+import { browserAdmin, localBrowserRoute } from "./routes/browser";
+import { localBrowserSocket, upgradeLocalBrowser, type SocketData } from "./local-browser";
 import { internalSsh, sshHosts } from "./routes/ssh";
 import { setupMemory } from "./memory";
 import { setupScreen } from "./screen";
@@ -150,6 +152,7 @@ const app = new Hono()
   .route("/admin/wiki", wiki)
   .route("/admin/ssh", sshHosts)
   .route("/admin/browser", browserAdmin)
+  .route("/local-browser", localBrowserRoute)
   .route("/admin", admin)
   // The agora_code Hermes plugin only (127.0.0.1, its own token).
   .route("/internal/code/github", internalGithub)
@@ -212,4 +215,11 @@ recoverCodeSessions().catch((err) => console.error("code sessions: recovery", er
 startCodeSessionSweep();
 void syncSessionSearch();
 
-export default { port: env.PORT, fetch: app.fetch, idleTimeout: 255, maxRequestBodySize: MAX_FILE + 1024 * 1024 };
+export default {
+  port: env.PORT,
+  // The desktop app's socket for its Mac's browser (local-browser.ts) is Bun's own WebSocket, before Hono.
+  fetch: (req: Request, server: Server<SocketData>) => upgradeLocalBrowser(req, server) ?? app.fetch(req, server),
+  websocket: localBrowserSocket,
+  idleTimeout: 255,
+  maxRequestBodySize: MAX_FILE + 1024 * 1024,
+};
