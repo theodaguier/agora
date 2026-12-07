@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.116.0 — 2026-12-07
+
+### Features
+- **api**: Orca shows a session's Claude Code with its real state (#257)
+
 ## v0.115.1 — 2026-12-07
 
 ### Other
