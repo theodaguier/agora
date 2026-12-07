@@ -1933,8 +1933,9 @@ async function execute(s: Live, id: number): Promise<void> {
   // On a machine, the team's skills aren't linked: they are files of the server.
   const [connectors, skills] = await Promise.all([teamMcp(profiles), host ? Promise.resolve([]) : inheritSkills(r, profiles)]);
   const headless = r.engine !== "claude";
-  // Its bot may read a vault of its requester: the vault tools, through the same cards as the bot's.
-  s.vault = !headless && !!s.bot && !!r.agentId && (await hasReadableVault(r.agentId, r.requestedBy).catch(() => false));
+  // Its requester's vault, read for its bot (unless they excluded it) or, started by them, for them: the
+  // vault tools, through the same cards as the bot's.
+  s.vault = !headless && (await hasReadableVault(s.bot ? r.agentId : null, r.requestedBy).catch(() => false));
   const ports = await portsOf(r.id);
   // The Machines SSH its bot may reach (all of them for a session without bot): ssh in its shell, through
   // an agent of its own opened just before the process starts (sshRun).
@@ -1945,7 +1946,7 @@ async function execute(s: Live, id: number): Promise<void> {
         machineNote(host.name),
         r.worktree && r.repo && (await repoEnv(r.repo)) && CREDENTIALS_NOTE,
         s.bot && !headless && askNote(s.bot),
-        s.vault && s.bot && vaultNote(vaultTool, s.bot),
+        s.vault && vaultNote(vaultTool, s.bot ?? undefined),
         issueRepo(r) && !headless && issueNote(r.issue),
         !headless && artifactNote,
       ]
@@ -1956,7 +1957,7 @@ async function execute(s: Live, id: number): Promise<void> {
     // ask_bot is an MCP tool of Claude Code's control protocol.
     s.bot && !headless && askNote(s.bot),
     skills.length > 0 && skillsNote(r.engine, skills.length),
-    s.vault && s.bot && vaultNote(vaultTool, s.bot),
+    s.vault && vaultNote(vaultTool, s.bot ?? undefined),
     issueRepo(r) && !headless && issueNote(r.issue),
     sshNote(machines),
     !headless && sshAddNote,
@@ -2613,7 +2614,8 @@ const skillsNote = (engine: CodeEngine, n: number) =>
 /**
  * The Coffre-fort of its requester, read for its bot (vaults.ts), as the bot reads it on Hermes: a
  * login's password only once the requester agreed on the card posted in the conversation, a payment
- * card's number never. Offered when its bot may read one of the requester's vaults.
+ * card's number never. Offered when its bot may read one of the requester's vaults, or when the
+ * requester started it themself (no bot).
  */
 const vaultTool = (name: string) => `mcp__${MCP_SERVER}__${name}`;
 
@@ -2622,9 +2624,10 @@ export const codeSessionAwaitsVault = (requestId: string) => [...live.values()].
 
 function vaultCall(s: Live, name: string, args: Json): Promise<string> {
   const r = s.row;
-  if (!s.vault || !r.agentId || !r.requestedBy) return Promise.reject(new Error("Le coffre-fort n'est pas disponible dans cette session."));
+  if (!s.vault || !r.requestedBy) return Promise.reject(new Error("Le coffre-fort n'est pas disponible dans cette session."));
   const proc = s.proc;
-  return vaultToolCall({ conversationId: r.conversationId, agentId: r.agentId, requestedBy: r.requestedBy }, name, args, {
+  const agentId = s.bot ? r.agentId : null;
+  return vaultToolCall({ conversationId: r.conversationId, agentId, requestedBy: r.requestedBy, codeSessionId: r.id }, name, args, {
     alive: () => s.proc === proc && !s.deleted,
     waiting: (id, on) => (on ? s.vaultWaits.add(id) : s.vaultWaits.delete(id)),
   });

@@ -175,7 +175,7 @@ export function VaultRequestCard({ id }: { id: string }) {
             {t.waiting(person)}
           </Typography>
         )}
-        {pending && mine && <AlwaysField bot={req.agentName} checked={always} onChange={setAlways} />}
+        {pending && mine && req.agentId && <AlwaysField bot={req.agentName} checked={always} onChange={setAlways} />}
         {!!decide.error && pending && (
           <Typography type="body-sm" className="text-danger">
             {decide.error.message}
@@ -296,7 +296,7 @@ function AskLoginCard({ req, mine, person }: { req: VaultRequestDto; mine: boole
                 </TapMenu>
               </View>
             )}
-            <AlwaysField bot={req.agentName} checked={always} onChange={setAlways} />
+            {req.agentId && <AlwaysField bot={req.agentName} checked={always} onChange={setAlways} />}
           </View>
         )}
         {!!error && pending && (

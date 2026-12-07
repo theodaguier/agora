@@ -1202,7 +1202,7 @@ export const technicalSecret = pgTable("technical_secret", {
 });
 
 /**
- * A bot asking for a login, answered by the person who started its turn. `use`: the password of a login
+ * A bot (or a code session) asking for a login, answered by the person who started its turn. `use`: the password of a login
  * already in the vault (`vaultItemId`). `ask`: a login it doesn't have, for `website`: the person types it
  * on the card, it is saved in one of their vaults and the request then points to that new item.
  */
@@ -1213,9 +1213,10 @@ export const vaultRequest = pgTable(
     kind: text("kind").$type<VaultRequestKind>().default("use").notNull(),
     vaultItemId: text("vault_item_id").references(() => vaultItem.id, { onDelete: "cascade" }),
     website: text("website"),
-    agentId: text("agent_id")
-      .notNull()
-      .references(() => agent.id, { onDelete: "cascade" }),
+    /** The bot asking; null: a code session its person started themself (`codeSessionId`). */
+    agentId: text("agent_id").references(() => agent.id, { onDelete: "cascade" }),
+    /** The code session asking (code-sessions.ts), with or without a bot: its card names it. */
+    codeSessionId: text("code_session_id").references(() => codeSession.id, { onDelete: "set null" }),
     conversationId: text("conversation_id")
       .notNull()
       .references(() => conversation.id, { onDelete: "cascade" }),

@@ -285,6 +285,30 @@ describe.skipIf(process.env.AGORA_DB_TESTS !== "1")("vault access against Postgr
     expect((await requestLogin(turn(), loginId, "x", announce)).status).toBe("pending");
   });
 
+  test("a code session its person started themself (no bot) reads their vault, through the same cards, without a standing permission", async () => {
+    const session: VaultTurn = { conversationId: conv, agentId: null, requestedBy: me };
+    // Excluding a bot doesn't concern it: the person runs it.
+    expect((await botSearch(session)).map((i) => i.id)).toEqual(expect.arrayContaining([loginId, contactId]));
+    await expect(requestLogin(session, cardId, "x", announce)).rejects.toMatchObject({ status: 400 });
+    const req = await requestLogin(session, loginId, "Se connecter", announce);
+    expect(req).toMatchObject({ status: "pending", agentId: null });
+    expect(announced.at(-1)).toMatchObject({ type: "vault.request", bot: expect.stringMatching(/session/i) });
+    // Asked again: the same card; a bot's request isn't mixed with it.
+    expect((await requestLogin(session, loginId, "Encore", announce)).id).toBe(req.id);
+    await expect(botRequestStatus(turn(), req.id)).rejects.toMatchObject({ status: 404 });
+    expect((await getVaultRequest({ id: me }, req.id)).agentId).toBeNull();
+    // « Don't ask again » has no bot to hold: the next request still asks.
+    expect((await decideVaultRequest({ id: me }, req.id, true, () => true, true)).status).toBe("approved");
+    expect(await botRequestStatus(session, req.id)).toMatchObject({ status: "approved", password: "hunter2" });
+    expect((await requestLogin(session, loginId, "Plus tard", announce)).status).toBe("pending");
+    // A site with no login: typed on the card, saved in the person's vault, handed to the session.
+    const own = (await listVaults(me))[0]!.id;
+    const ask = await askLogin(session, "https://www.cosmos.so/login", "Chercher des références", announce);
+    const done = await answerLoginRequest({ id: me }, ask.id, { vaultId: own, username: "theo", password: "cosmos-pass", always: true });
+    expect(done).toMatchObject({ status: "approved", agentId: null });
+    expect(await botRequestStatus(session, ask.id)).toMatchObject({ status: "approved", username: "theo", password: "cosmos-pass" });
+  });
+
   test("a routine's run: its requests wait on the card, then a standing permission lets it run alone", async () => {
     const run: VaultTurn = { ...turn(), routine: "job-1" };
     const own = (await listVaults(me))[0]!.id;
