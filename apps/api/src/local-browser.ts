@@ -189,6 +189,12 @@ export function keepLocalBrowser(conversationId: string) {
   for (const b of bridges.values()) if (b.tunnels.has(conversationId)) armIdle(b, conversationId);
 }
 
+/** Whether the conversation's browser runs on a Mac now (members may then drive it: it doesn't reach this server's network). */
+export function isLocalBrowser(conversationId: string) {
+  for (const b of bridges.values()) if (b.tunnels.has(conversationId)) return true;
+  return false;
+}
+
 /* ---------- the socket (index.ts hands it to Bun) ---------- */
 
 export const LOCAL_BROWSER_PATH = "/api/local-browser/connect";

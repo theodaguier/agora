@@ -37,7 +37,7 @@ export type PanelKind = "screen" | "search" | "files" | "pins";
 
 const messages = defineMessages({
   en: {
-    screen: "Screen",
+    screen: "Browser",
     search: "Search",
     files: "Files",
     pins: "Pinned",
@@ -70,7 +70,7 @@ const messages = defineMessages({
     error: "This conversation couldn't be loaded. Try again in a moment.",
   },
   fr: {
-    screen: "Écran",
+    screen: "Navigateur",
     search: "Rechercher",
     files: "Fichiers",
     pins: "Épinglés",

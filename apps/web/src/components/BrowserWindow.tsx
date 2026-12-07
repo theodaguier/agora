@@ -1,8 +1,8 @@
-import { useState } from "react";
+import { createContext, useContext, useState } from "react";
 import { useRouteContext } from "@tanstack/react-router";
 import { AgentOrb } from "@/components/AgentOrb";
 import { ScreenDialog, ScreenView, useAgentScreen } from "@/components/AgentScreen";
-import { BrowserIcon } from "@/components/icons";
+import { BrowserIcon, ChevronRightIcon, GlobeIcon } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { BlockCard, BlockFooter, BlockHeader, StatusLine } from "@/components/views/block";
 import { defineMessages, useT } from "@/i18n";
@@ -19,6 +19,8 @@ const messages = defineMessages({
     live: "Live",
     handsOver: (bot: string) => `${bot} hands it over to you.`,
     windowOf: (bot: string, host: string) => (host ? `${bot}'s window on ${host}` : `${bot}'s window`),
+    inBrowser: "In the browser",
+    browser: "Browser",
   },
   fr: {
     show: "Afficher",
@@ -30,6 +32,8 @@ const messages = defineMessages({
     live: "En direct",
     handsOver: (bot: string) => `${bot} te laisse la main.`,
     windowOf: (bot: string, host: string) => (host ? `Fenêtre de ${bot} sur ${host}` : `Fenêtre de ${bot}`),
+    inBrowser: "Dans le navigateur",
+    browser: "Navigateur",
   },
 });
 
@@ -50,6 +54,30 @@ export function SiteIcon({ url }: { url: string }) {
   const [failed, setFailed] = useState<string | null>(null);
   if (!host || failed === src) return <BrowserIcon className="size-4 text-muted-foreground" />;
   return <img src={src} alt="" draggable={false} onError={() => setFailed(src)} className="size-4 shrink-0 rounded-sm object-contain" />;
+}
+
+/**
+ * Opens the conversation's browser pane beside the thread (Conversation.tsx), when there is room for it:
+ * the windows in the thread are then one line pointing at it.
+ */
+export const BrowserPaneOpener = createContext<(() => void) | null>(null);
+
+/** A window in the thread while the browser pane can show it: the site, and a way to the pane. */
+function BrowserLink({ url, onOpen }: { url: string; onOpen: () => void }) {
+  const t = useT(messages);
+  const host = url && url !== "about:blank" ? hostOf(url) : "";
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      className="flex w-full items-center gap-2 rounded-xl border bg-card px-3 py-2.5 text-left text-ui transition-colors outline-none hover:bg-accent focus-visible:ring-3 focus-visible:ring-ring/50"
+    >
+      {host ? <SiteIcon url={url} /> : <GlobeIcon className="size-4 shrink-0 text-muted-foreground" />}
+      <span className="min-w-0 flex-1 truncate font-medium">{host || t.browser}</span>
+      <span className="shrink-0 text-muted-foreground">{t.inBrowser}</span>
+      <ChevronRightIcon className="size-4 shrink-0 text-muted-foreground" />
+    </button>
+  );
 }
 
 /**
@@ -76,7 +104,8 @@ export function BrowserWindow({
 }) {
   const t = useT(messages);
   const { user } = useRouteContext({ from: "/app" });
-  const { frame } = useAgentScreen(conversationId, live);
+  const openPane = useContext(BrowserPaneOpener);
+  const { frame } = useAgentScreen(conversationId, live && !openPane);
   const [open, setOpen] = useState<null | "show" | "control">(null);
   const url = frame?.url || page?.url || "";
   // about:blank and the like have no site: say what the window shows rather than nothing.
@@ -86,6 +115,9 @@ export function BrowserWindow({
     setOpen(null);
     onDone?.();
   };
+
+  // Beside the thread, the page is in the browser pane (its hand-off too): here, one line to it.
+  if (openPane) return <BrowserLink url={page?.url ?? ""} onOpen={openPane} />;
 
   if (!live || !frame) {
     // Its header alone, without a hairline over nothing: over (another window took over), or the

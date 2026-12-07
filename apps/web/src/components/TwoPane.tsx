@@ -25,6 +25,7 @@ export function TwoPane({
   className,
   detailOpen,
   onBack,
+  listHidden,
 }: {
   list: ReactNode;
   children: ReactNode;
@@ -33,6 +34,8 @@ export function TwoPane({
   detailOpen?: boolean;
   /** Back from the item to the list, on a phone (usually clearing `?open=`). */
   onBack?: () => void;
+  /** The list folded away, for the item's room (its browser pane open beside the thread). */
+  listHidden?: boolean;
 }) {
   const t = useT(messages);
   const mobile = useIsMobile();
@@ -53,7 +56,7 @@ export function TwoPane({
     );
   return (
     <div className={cn("flex h-full min-h-0 min-w-0 flex-1", className)}>
-      <aside className="flex w-95 shrink-0 flex-col overflow-hidden border-r">{list}</aside>
+      {!listHidden && <aside className="flex w-95 shrink-0 flex-col overflow-hidden border-r">{list}</aside>}
       <section className="flex min-w-0 flex-1 flex-col overflow-hidden">
         <InPane.Provider value>{children}</InPane.Provider>
       </section>

@@ -4,7 +4,7 @@ import { SCREEN_DEVICES, type ScreenViewport } from "@agora/core";
 import { browserProxy } from "./browser-exit";
 import { env } from "./env";
 import { installHermesPlugin, restartGateway } from "./hermes-admin";
-import { keepLocalBrowser, localBrowser } from "./local-browser";
+import { isLocalBrowser, keepLocalBrowser, localBrowser } from "./local-browser";
 
 /**
  * Agent screen: live view of the browser a Hermes agent drives.
@@ -28,7 +28,10 @@ import { keepLocalBrowser, localBrowser } from "./local-browser";
  */
 
 export type ScreenFrame = { data: string; url: string; width: number; height: number };
-export type ScreenState = { live: boolean; viewport: ScreenViewport };
+/** One of the browser's tabs; `active`: the one on display. */
+export type ScreenTab = { id: string; url: string; title: string; active: boolean };
+/** `local`: the browser runs on its member's Mac (local-browser.ts), not on this server. */
+export type ScreenState = { live: boolean; viewport: ScreenViewport; tabs: ScreenTab[]; local: boolean };
 export type ScreenViewer = { frame: (f: ScreenFrame) => void; state: (s: ScreenState) => void };
 /** What a member does on the screen; x and y are fractions of the frame (0 to 1). */
 export type ScreenInput =
@@ -38,10 +41,16 @@ export type ScreenInput =
   | { type: "text"; text: string }
   | { type: "navigate"; url: string }
   | { type: "back" | "forward" | "reload" }
-  | { type: "viewport"; viewport: ScreenViewport };
+  | { type: "viewport"; viewport: ScreenViewport }
+  | { type: "tab"; id: string }
+  | { type: "newTab"; url?: string }
+  | { type: "closeTab"; id: string }
+  | { type: "fit"; width: number; height: number; scale: number };
+/** The page laid out at the size of the pane showing it (the browser pane), as an embedded browser does. */
+type Fit = { width: number; height: number; scale: number };
 type Control = (input: ScreenInput) => Promise<void>;
 
-const FRAME_MS = 200;
+const FRAME_MS = 100;
 const POLL_MS = 3_000;
 /** Beyond this, a recorded browser is certainly closed (Hermes's idle timeout is minutes). */
 const STALE_MS = 30 * 60_000;
@@ -102,11 +111,16 @@ export async function currentPage(conversationId: string): Promise<{ url: string
 /** Text a key types (Enter: a carriage return, which submits forms); none for the others (Tab, arrows…). */
 const typed = (key: string) => (key === "Enter" ? "\r" : key.length === 1 ? key : undefined);
 
-type Target = { targetId: string; type: string; url: string };
+type Target = { targetId: string; type: string; url: string; title?: string };
 type Send = (method: string, params?: object, sessionId?: string) => Promise<any>;
 
-/** Renders the page at a device's size (touch included for the phone and the tablet), or in the browser's own window. */
-async function applyViewport(send: Send, sessionId: string, viewport: ScreenViewport) {
+/** Renders the page at a device's size (touch included for the phone and the tablet), at its pane's, or in the browser's own window. */
+async function applyViewport(send: Send, sessionId: string, viewport: ScreenViewport, fit: Fit | null = null) {
+  if (viewport === "auto" && fit) {
+    await send("Emulation.setDeviceMetricsOverride", { width: fit.width, height: fit.height, deviceScaleFactor: fit.scale, mobile: false }, sessionId);
+    await send("Emulation.setTouchEmulationEnabled", { enabled: false }, sessionId);
+    return;
+  }
   if (viewport === "auto") {
     await send("Emulation.clearDeviceMetricsOverride", {}, sessionId);
     await send("Emulation.setTouchEmulationEnabled", { enabled: false }, sessionId);
@@ -131,14 +145,16 @@ const isBlank = (t: Target) => t.url === "about:blank" || t.url === "";
 async function cast(
   port: number,
   viewport: () => ScreenViewport,
+  fit: () => Fit | null,
   onFrame: (f: ScreenFrame) => void,
   onControl: (control: Control) => void,
+  onTabs: (tabs: ScreenTab[]) => void,
   signal: AbortSignal,
 ) {
   const cdp = (path: string) => fetch(`http://127.0.0.1:${port}${path}`, { signal: AbortSignal.timeout(2_000) }).then((r) => r.json());
   const version = await cdp("/json/version");
   // Most recently active first: seeded oldest → newest, the order the Map keeps.
-  const opened: { id: string; type: string; url: string }[] = await cdp("/json/list").catch(() => []);
+  const opened: { id: string; type: string; url: string; title?: string }[] = await cdp("/json/list").catch(() => []);
   const path = new URL(String(version.webSocketDebuggerUrl)).pathname;
   const ws = new WebSocket(`ws://127.0.0.1:${port}${path}`);
   let nextId = 1;
@@ -150,8 +166,18 @@ async function cast(
       ws.send(JSON.stringify({ id, method, params, ...(sessionId && { sessionId }) }));
     });
 
-  const targets = new Map<string, Target>(opened.toReversed().map((t) => [t.id, { targetId: t.id, type: t.type, url: t.url }]));
+  const targets = new Map<string, Target>(opened.toReversed().map((t) => [t.id, { targetId: t.id, type: t.type, url: t.url, title: t.title }]));
   let current: { targetId: string; sessionId: string } | null = null;
+  /** The tab a member picked (or opened): shown until the agent opens a new one. */
+  let pinned: string | null = null;
+  let lastTabs = "";
+  const tabs = () => {
+    const list = [...targets.values()].filter(isPage).map((t) => ({ id: t.targetId, url: t.url, title: t.title ?? "", active: t.targetId === current?.targetId }));
+    const key = JSON.stringify(list);
+    if (key === lastTabs) return;
+    lastTabs = key;
+    onTabs(list);
+  };
   let latest: ScreenFrame | null = null;
   let lastSent = 0;
   let timer: ReturnType<typeof setTimeout> | null = null;
@@ -161,13 +187,15 @@ async function cast(
   const follow = () =>
     (switching = switching.then(async () => {
       const pages = [...targets.values()].filter(isPage);
-      const pick = pages.filter((t) => !isBlank(t)).at(-1) ?? pages.at(-1);
+      const chosen = pinned ? pages.find((t) => t.targetId === pinned) : undefined;
+      const pick = chosen ?? pages.filter((t) => !isBlank(t)).at(-1) ?? pages.at(-1);
       if (!pick || pick.targetId === current?.targetId || ws.readyState !== WebSocket.OPEN) return;
       if (current) void send("Target.detachFromTarget", { sessionId: current.sessionId });
       const { sessionId } = await send("Target.attachToTarget", { targetId: pick.targetId, flatten: true });
       if (!sessionId) return;
       current = { targetId: pick.targetId, sessionId };
-      await applyViewport(send, sessionId, viewport());
+      tabs();
+      await applyViewport(send, sessionId, viewport(), fit());
       await send("Page.startScreencast", { format: "jpeg", quality: 60, maxWidth: 1920, maxHeight: 1200 }, sessionId);
     }).catch(() => {}));
 
@@ -185,12 +213,17 @@ async function cast(
         // The Map keeps insertion order: creation order, i.e. the newest tab last.
         // A new tab is born blank: re-evaluated when it gets its URL.
         const info = p.targetInfo as Target;
+        // A tab the agent opens takes the screen over from the one a member picked.
+        if (msg.method === "Target.targetCreated" && isPage(info)) pinned = null;
         targets.set(info.targetId, info);
+        tabs();
         follow();
         break;
       }
       case "Target.targetDestroyed":
         targets.delete(p.targetId);
+        if (p.targetId === pinned) pinned = null;
+        tabs();
         if (p.targetId === current?.targetId) {
           current = null;
           follow();
@@ -223,6 +256,26 @@ async function cast(
   const abort = () => ws.close();
   signal.addEventListener("abort", abort, { once: true });
   onControl(async (input) => {
+    // Its tabs: the browser's own targets, with or without a page on display.
+    if (input.type === "newTab") {
+      const { targetId } = await send("Target.createTarget", { url: input.url ?? "about:blank" });
+      if (targetId) {
+        pinned = targetId;
+        follow();
+      }
+      return;
+    }
+    if (input.type === "tab" || input.type === "closeTab") {
+      if (!targets.has(input.id)) return;
+      if (input.type === "closeTab") {
+        await send("Target.closeTarget", { targetId: input.id });
+        return;
+      }
+      pinned = input.id;
+      void send("Target.activateTarget", { targetId: input.id });
+      follow();
+      return;
+    }
     const session = current?.sessionId;
     if (!session) return;
     const on = (method: string, params: object = {}) => send(method, params, session);
@@ -255,7 +308,10 @@ async function cast(
         await on("Page.reload");
         break;
       case "viewport":
-        await applyViewport(send, session, input.viewport);
+        await applyViewport(send, session, input.viewport, fit());
+        break;
+      case "fit":
+        await applyViewport(send, session, viewport(), fit());
         break;
       case "back":
       case "forward": {
@@ -281,8 +337,11 @@ class Screen {
   viewers = new Set<ScreenViewer>();
   last: ScreenFrame | null = null;
   live = false;
+  tabs: ScreenTab[] = [];
   /** The size its viewers chose; applied to every page it shows. */
   viewport: ScreenViewport = "auto";
+  /** The size of the pane it shows in, when a browser pane shows it (the last one to say so). */
+  fit: Fit | null = null;
   /** Drives the browser on display, while there is one. */
   control: Control | null = null;
   private controller = new AbortController();
@@ -292,13 +351,16 @@ class Screen {
   }
 
   get state(): ScreenState {
-    return { live: this.live, viewport: this.viewport };
+    return { live: this.live, viewport: this.viewport, tabs: this.tabs, local: isLocalBrowser(this.conversationId) };
   }
 
   private setLive(live: boolean) {
     if (live === this.live) return;
     this.live = live;
-    if (!live) this.last = null;
+    if (!live) {
+      this.last = null;
+      this.tabs = [];
+    }
     for (const v of this.viewers) v.state(this.state);
   }
 
@@ -334,12 +396,17 @@ class Screen {
           await cast(
             port,
             () => this.viewport,
+            () => this.fit,
             (f) => {
               this.last = f;
               this.setLive(true);
               for (const v of this.viewers) v.frame(f);
             },
             (control) => (this.control = control),
+            (tabs) => {
+              this.tabs = tabs;
+              for (const v of this.viewers) v.state(this.state);
+            },
             casting.signal,
           );
         } catch {
@@ -384,6 +451,11 @@ export async function screenInput(conversationId: string, input: ScreenInput) {
   const screen = screens.get(conversationId);
   if (input.type === "viewport" && screen) {
     await screen.setViewport(input.viewport);
+    return true;
+  }
+  if (input.type === "fit" && screen) {
+    screen.fit = { width: input.width, height: input.height, scale: input.scale };
+    await screen.control?.(input);
     return true;
   }
   const control = screen?.control;
