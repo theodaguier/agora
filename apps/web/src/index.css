@@ -665,23 +665,12 @@
   --orb-out: cubic-bezier(0.23, 1, 0.32, 1);
   --orb-sine: cubic-bezier(0.37, 0, 0.63, 1);
 }
-.agent-orb :is(.orb-figure, .orb-face, .orb-eyes, .orb-halo, .orb-read) {
+/* What moves is a layer (an element) of the figure, never a part inside its SVGs (AgentOrb.tsx):
+ * offsets are percentages of that layer, the figure's 32 box or, for the eyes, the face's 96 one.
+ * The eyes blink from AgentOrb.tsx, one short animation per blink. */
+.agent-orb .orb-face {
   transform-box: fill-box;
   transform-origin: center;
-}
-.agent-orb .orb-eyes {
-  animation: orb-blink var(--blink-dur, 6s) var(--blink-delay, 0s) infinite;
-}
-.agent-orb .orb-eyes.is-double {
-  animation-name: orb-blink-double;
-}
-@keyframes orb-blink {
-  0%, 90%, 93%, 100% { transform: scaleY(1); }
-  91.2% { transform: scaleY(0.08); }
-}
-@keyframes orb-blink-double {
-  0%, 80%, 82.6%, 84%, 86.6%, 100% { transform: scaleY(1); }
-  81.2%, 85.2% { transform: scaleY(0.08); }
 }
 /* The face changes while the eyes are shut. */
 .agent-orb .orb-swap {
@@ -696,14 +685,14 @@
   transition: transform 380ms var(--orb-out);
 }
 /* Writing: the eyes read along a line. */
-.agent-orb .orb-read.is-reading {
+.agent-orb .orb-read {
   animation: orb-read 2.4s var(--orb-out) infinite;
 }
 @keyframes orb-read {
-  0%, 19% { transform: translate(-3px, 2px); }
-  22%, 40% { transform: translate(0px, 2px); }
-  43%, 62% { transform: translate(3px, 2px); }
-  70%, 100% { transform: translate(-3px, 2.5px); }
+  0%, 19% { transform: translate(-3.125%, 2.083%); }
+  22%, 40% { transform: translate(0%, 2.083%); }
+  43%, 62% { transform: translate(3.125%, 2.083%); }
+  70%, 100% { transform: translate(-3.125%, 2.604%); }
 }
 .agent-orb .orb-halo {
   animation: orb-halo 2.4s var(--orb-sine) infinite;
@@ -720,8 +709,6 @@
   50% { transform: scale(1.04); }
 }
 .agent-orb .orb-spin {
-  transform-box: view-box;
-  transform-origin: 16px 16px;
   animation: orb-spin 30s linear infinite;
 }
 @keyframes orb-spin {
@@ -739,13 +726,13 @@
 @keyframes orb-idle-triangle {
   0%, 25.6% { transform: none; animation-timing-function: var(--orb-out); }
   28% { transform: scale(1.08, 0.92); animation-timing-function: var(--orb-out); }
-  35% { transform: translateY(-3.5px) scale(0.96, 1.05); animation-timing-function: cubic-bezier(0.55, 0, 1, 0.45); }
+  35% { transform: translateY(-10.94%) scale(0.96, 1.05); animation-timing-function: cubic-bezier(0.55, 0, 1, 0.45); }
   42% { transform: scale(1.08, 0.92); animation-timing-function: var(--orb-out); }
-  50% { transform: translateY(-1.2px); animation-timing-function: cubic-bezier(0.55, 0, 1, 0.45); }
+  50% { transform: translateY(-3.75%); animation-timing-function: cubic-bezier(0.55, 0, 1, 0.45); }
   55%, 100% { transform: none; }
 }
-@keyframes orb-idle-circle { 25% { transform: translate(-1.2px, -0.4px); } 75% { transform: translate(1.2px, -0.4px); } }
-@keyframes orb-idle-cloud { 50% { transform: translateY(-2.4px); } }
+@keyframes orb-idle-circle { 25% { transform: translate(-3.75%, -1.25%); } 75% { transform: translate(3.75%, -1.25%); } }
+@keyframes orb-idle-cloud { 50% { transform: translateY(-7.5%); } }
 @keyframes orb-idle-drop {
   0%, 59%, 75%, 100% { transform: none; }
   62% { transform: scale(1.06, 0.94); }
