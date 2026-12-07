@@ -1,6 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, useState } from "react";
 import { MailIcon } from "@/components/icons";
+import { ButtonKeys } from "@/components/Shortcuts";
+import { shortcuts, useDecisionKeys } from "@/lib/shortcuts";
 import { Button } from "@/components/ui/button";
 import { CardContent, CardDescription, CardHeader } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -73,6 +75,7 @@ export function MailRequestCard({ id }: { id: string }) {
     },
     meta: { error: false },
   });
+  useDecisionKeys({ accept: () => decide.mutate("accept"), reject: () => decide.mutate("refuse") }, req?.status === "pending" && !decide.isPending);
 
   if (error)
     return (
@@ -132,10 +135,24 @@ export function MailRequestCard({ id }: { id: string }) {
       </CardContent>
       <BlockFooter>
         <Button variant="secondary" disabled={busy} onClick={() => decide.mutate("refuse")}>
-          {busy && decide.variables === "refuse" ? c.inProgress : t.refuse}
+          {busy && decide.variables === "refuse" ? (
+            c.inProgress
+          ) : (
+            <>
+              {t.refuse}
+              <ButtonKeys shortcut={shortcuts.reject} />
+            </>
+          )}
         </Button>
         <Button disabled={busy} onClick={() => decide.mutate("accept")}>
-          {busy && decide.variables === "accept" ? c.inProgress : t.accept}
+          {busy && decide.variables === "accept" ? (
+            c.inProgress
+          ) : (
+            <>
+              {t.accept}
+              <ButtonKeys shortcut={shortcuts.accept} />
+            </>
+          )}
         </Button>
       </BlockFooter>
     </BlockCard>

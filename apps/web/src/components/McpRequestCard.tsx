@@ -1,6 +1,8 @@
 import { RequiredMark } from "@/components/FormLabel";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { PlugIcon, WarningIcon } from "@/components/icons";
+import { ButtonKeys } from "@/components/Shortcuts";
+import { shortcuts, useDecisionKeys } from "@/lib/shortcuts";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { CardContent, CardDescription, CardHeader } from "@/components/ui/card";
@@ -140,6 +142,10 @@ export function McpRequestCard({ id }: { id: string }) {
     onSettled: () => refresh(),
     meta: { error: false },
   });
+  useDecisionKeys(
+    { accept: () => decide.mutate(true), reject: () => decide.mutate(false) },
+    req?.status === "pending" && req.canDecide && !decide.isPending && !install.isPending && !authorize.isPending,
+  );
 
   if (error)
     return (
@@ -318,9 +324,17 @@ export function McpRequestCard({ id }: { id: string }) {
             <>
               <Button variant="secondary" disabled={busy} onClick={() => decide.mutate(false)}>
                 {t.reject}
+                <ButtonKeys shortcut={shortcuts.reject} />
               </Button>
               <Button disabled={busy} onClick={() => decide.mutate(true)}>
-                {decide.isPending && decide.variables ? c.inProgress : t.approve}
+                {decide.isPending && decide.variables ? (
+                  c.inProgress
+                ) : (
+                  <>
+                    {t.approve}
+                    <ButtonKeys shortcut={shortcuts.accept} />
+                  </>
+                )}
               </Button>
             </>
           )}

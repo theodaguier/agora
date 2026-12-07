@@ -9,6 +9,8 @@ import { CardContent, CardDescription, CardHeader } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { BlockCard, BlockFooter, BlockHeader, StatusLine } from "@/components/views/block";
 import { MergeIcon } from "@/components/icons";
+import { ButtonKeys } from "@/components/Shortcuts";
+import { shortcuts, useDecisionKeys } from "@/lib/shortcuts";
 import { api } from "@/lib/api";
 import { githubMergeRequestQuery, githubPullQuery, usersQuery } from "@/lib/queries";
 import { defineMessages, useT } from "@/i18n";
@@ -69,6 +71,8 @@ export function GitHubMergeCard({ id, bot, repo, number }: { id: string; bot: st
     onError: () => qc.invalidateQueries({ queryKey: githubMergeRequestQuery(id).queryKey }),
     meta: { error: false },
   });
+  // ⌘↵ merges, ⌘⌫ declines, for the person who started the turn.
+  useDecisionKeys({ accept: () => decide.mutate(true), reject: () => decide.mutate(false) }, req?.status === "pending" && req.requestedBy === user.id && !decide.isPending);
 
   if (error)
     return (
@@ -112,10 +116,24 @@ export function GitHubMergeCard({ id, bot, repo, number }: { id: string; bot: st
       {pending && mine && (
         <BlockFooter>
           <Button variant="secondary" disabled={decide.isPending} onClick={() => decide.mutate(false)}>
-            {decide.isPending && decide.variables === false ? c.inProgress : t.deny}
+            {decide.isPending && decide.variables === false ? (
+              c.inProgress
+            ) : (
+              <>
+                {t.deny}
+                <ButtonKeys shortcut={shortcuts.reject} />
+              </>
+            )}
           </Button>
           <Button disabled={decide.isPending} onClick={() => decide.mutate(true)}>
-            {decide.isPending && decide.variables ? c.inProgress : t.approve}
+            {decide.isPending && decide.variables ? (
+              c.inProgress
+            ) : (
+              <>
+                {t.approve}
+                <ButtonKeys shortcut={shortcuts.accept} />
+              </>
+            )}
           </Button>
         </BlockFooter>
       )}

@@ -7,6 +7,8 @@ import { CardContent, CardDescription, CardHeader } from "@/components/ui/card";
 import { Item, ItemContent, ItemDescription, ItemGroup, ItemMedia, ItemTitle } from "@/components/ui/item";
 import { BlockCard, BlockFooter, BlockHeader, StatusLine } from "@/components/views/block";
 import { BotIcon } from "@/components/icons";
+import { ButtonKeys } from "@/components/Shortcuts";
+import { shortcuts, useDecisionKeys } from "@/lib/shortcuts";
 import { api, type BotRequest } from "@/lib/api";
 import { defineMessages, useT } from "@/i18n";
 import { common } from "@agora/core/i18n";
@@ -47,6 +49,7 @@ export function BotRequestCard({ id }: { id: string }) {
     onSuccess: (next) => qc.setQueryData(["bot-request", id], next),
     meta: { error: false },
   });
+  useDecisionKeys({ accept: () => decide.mutate(true), reject: () => decide.mutate(false) }, req?.status === "pending" && req.canDecide && !decide.isPending);
 
   if (error)
     return (
@@ -97,9 +100,17 @@ export function BotRequestCard({ id }: { id: string }) {
         <BlockFooter>
           <Button variant="secondary" disabled={decide.isPending} onClick={() => decide.mutate(false)}>
             {t.reject}
+            <ButtonKeys shortcut={shortcuts.reject} />
           </Button>
           <Button disabled={decide.isPending} onClick={() => decide.mutate(true)}>
-            {decide.isPending && decide.variables ? c.inProgress : req.error ? c.retry : t.approve}
+            {decide.isPending && decide.variables ? (
+              c.inProgress
+            ) : (
+              <>
+                {req.error ? c.retry : t.approve}
+                <ButtonKeys shortcut={shortcuts.accept} />
+              </>
+            )}
           </Button>
         </BlockFooter>
       )}
