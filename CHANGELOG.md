@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.112.0 — 2026-12-07
+
+### Features
+- **browser**: the agents' browser runs on your Mac while the desktop app is open (#251)
+
 ## v0.111.0 — 2026-12-04
 
 ### Features
