@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.116.1 — 2026-12-07
+
+### Fixes
+- **web**: keyboard shortcuts on every card that asks for an answer (#259)
+
 ## v0.116.0 — 2026-12-07
 
 ### Features
