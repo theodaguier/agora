@@ -1,7 +1,7 @@
 //! The agents' browser on this Mac (apps/api local-browser.ts). While the app is open, the browser of
-//! one's own conversations with bots is a real Chrome window here instead of a Chromium on the server:
-//! sites see this Mac's address, pages render here, and one can use the window by hand. Agora still
-//! shows it on the conversation's screen and the bots drive it, through its DevTools.
+//! one's own conversations with bots is a Chrome running here, without a window of its own, instead of
+//! a Chromium on the server: sites see this Mac's address and pages render here. It shows inside Agora
+//! (the conversation's screen), where one drives it as the bots do, through its DevTools.
 //!
 //! The app keeps one WebSocket open to its Agora (it opens it, so any router works) and carries TCP
 //! connections inside it, like `ssh -L`: the API opens a stream, the app connects it to that
@@ -181,10 +181,27 @@ fn start(app: &AppHandle, conversation: &str) -> Result<u16, String> {
   let binary = browser_binary().ok_or("no Chromium browser on this Mac (Google Chrome, Chromium, Brave or Edge)")?;
   fs::create_dir_all(&profile).map_err(|e| e.to_string())?;
   let _ = fs::remove_file(profile.join("DevToolsActivePort"));
-  let child = Command::new(binary)
+  // No window of its own: it shows inside Agora only (the conversation's screen). Headless, Chrome says
+  // so in its user agent ("HeadlessChrome"), which many sites refuse: it introduces itself as the
+  // desktop Chrome of the same version instead, as on the server (infra/agora-browser.sh).
+  let major = Command::new(&binary)
+    .arg("--version")
+    .output()
+    .ok()
+    .and_then(|o| String::from_utf8(o.stdout).ok())
+    .and_then(|v| v.split_whitespace().find_map(|w| w.split('.').next().filter(|m| m.len() >= 2 && m.chars().all(|c| c.is_ascii_digit())).map(str::to_string)));
+  let mut command = Command::new(binary);
+  command
     .arg("--remote-debugging-port=0")
     .arg(format!("--user-data-dir={}", profile.display()))
-    .args(["--no-first-run", "--no-default-browser-check", "--disable-blink-features=AutomationControlled", "--window-size=1280,800", "about:blank"])
+    .args(["--headless=new", "--no-first-run", "--no-default-browser-check", "--disable-blink-features=AutomationControlled", "--window-size=1280,800"]);
+  if let Some(major) = major {
+    command.arg(format!(
+      "--user-agent=Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{major}.0.0.0 Safari/537.36"
+    ));
+  }
+  let child = command
+    .arg("about:blank")
     .stdin(Stdio::null())
     .stdout(Stdio::null())
     .stderr(Stdio::null())
