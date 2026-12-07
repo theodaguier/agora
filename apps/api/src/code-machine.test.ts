@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { q, remoteCommand } from "./code-machine";
 
 /** What sshd does with the command it receives: the user's shell runs it with -c. */
-const asSshd = (command: string, shell = "/bin/zsh") => {
+const asSshd = (command: string, shell = "/bin/sh") => {
   const r = Bun.spawnSync([shell, "-c", command], { env: { HOME: process.env.HOME!, SHELL: shell, PATH: "/usr/bin:/bin" } });
   return { code: r.exitCode, out: r.stdout.toString(), err: r.stderr.toString() };
 };
