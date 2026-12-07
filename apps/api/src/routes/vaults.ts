@@ -46,8 +46,8 @@ async function parse<T extends z.ZodTypeAny>(c: Context, schema: T): Promise<z.i
 const invalid = (c: Context) => c.json({ error: "invalid" }, 400);
 
 /** The bot's turn (or the code session, or the routine's run that asked) still runs: the card's answer reaches whoever waits for it. */
-const turnLive = (r: { id: string; conversationId: string; agentId: string; requestedBy: string | null }) =>
-  codeSessionAwaitsVault(r.id) || routineAwaits(r.id) || activeTurns(r.conversationId).some((t) => t.agentId === r.agentId && t.requestedBy === r.requestedBy);
+const turnLive = (r: { id: string; conversationId: string; agentId: string | null; requestedBy: string | null }) =>
+  codeSessionAwaitsVault(r.id) || routineAwaits(r.id) || (!!r.agentId && activeTurns(r.conversationId).some((t) => t.agentId === r.agentId && t.requestedBy === r.requestedBy));
 
 const approval = z.object({ always: z.boolean().default(false) });
 

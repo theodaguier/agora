@@ -162,7 +162,7 @@ export function VaultRequestCard({ id }: { id: string }) {
         </Item>
         {req.reason && <p className="text-sm">{req.reason}</p>}
         {pending && !mine && <p className="text-sm text-muted-foreground">{t.waiting(person)}</p>}
-        {pending && mine && <AlwaysField id={alwaysId} bot={req.agentName} checked={always} onChange={setAlways} />}
+        {pending && mine && req.agentId && <AlwaysField id={alwaysId} bot={req.agentName} checked={always} onChange={setAlways} />}
         {decide.error && pending && <p className="text-sm text-destructive">{decide.error.message}</p>}
       </CardContent>
       {pending && mine && (
@@ -321,7 +321,7 @@ function AskLoginCard({ req, mine, person }: { req: VaultRequestDto; mine: boole
                   </Select>
                 </Field>
               )}
-              <AlwaysField id={`${id}-always`} bot={req.agentName} checked={always} onChange={setAlways} />
+              {req.agentId && <AlwaysField id={`${id}-always`} bot={req.agentName} checked={always} onChange={setAlways} />}
             </FieldGroup>
           </form>
         )}

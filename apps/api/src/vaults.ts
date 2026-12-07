@@ -12,22 +12,23 @@
  * What can be shown lives in `fields`; the rest is sealed (sealed.ts) in `secret`. Never log either.
  */
 import { VAULT_ITEM_KINDS, withHttps, type ConversationEvent, type VaultItem, type VaultItemKind, type VaultItemSecret, type VaultRequestDto, type VaultRequestStatus, type VaultSummary } from "@agora/core";
-import { and, asc, eq, ilike, inArray, lt, ne, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, eq, ilike, inArray, isNull, lt, ne, or, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
 import { db, schema } from "./db";
 import { defineMessages, tr } from "./i18n";
 import { seal, unseal } from "./sealed";
 
-const { agent, conversationMember, user, vault, vaultGrant, vaultItem, vaultRequest } = schema;
+const { agent, codeSession, conversationMember, user, vault, vaultGrant, vaultItem, vaultRequest } = schema;
 type VaultRow = typeof vault.$inferSelect;
 type ItemRow = typeof vaultItem.$inferSelect;
 type RequestRow = typeof vaultRequest.$inferSelect;
 type Viewer = { id: string; role?: string | null };
 /**
  * The turn a bot's tool call comes from (bot-runner.ts turnOfHermesSession), started by a person, or a
- * run of a routine a person created (`routine`: its job, routines.ts routineOfSession).
+ * run of a routine a person created (`routine`: its job, routines.ts routineOfSession). A code session
+ * (`codeSessionId`) asks for its bot, or with no bot (`agentId` null) for the person who started it.
  */
-export type VaultTurn = { conversationId: string; agentId: string; requestedBy: string; routine?: string };
+export type VaultTurn = { conversationId: string; agentId: string | null; requestedBy: string; routine?: string; codeSessionId?: string };
 
 /** The turn of a plugin call: running, and started by a person (or their routine), whose vaults the bot reads for them. */
 export function vaultTurn(
@@ -51,6 +52,7 @@ const messages = defineMessages({
     kindChange: "An item's kind can't change",
     notReadable: "This bot can't read that vault",
     notAsk: "This request isn't asking for a new login",
+    session: (title: string) => (title ? `The session “${title}”` : "A code session"),
   },
   fr: {
     personal: "Personnel",
@@ -63,6 +65,7 @@ const messages = defineMessages({
     kindChange: "Le type d'un élément ne peut pas changer",
     notReadable: "Ce bot ne peut pas lire ce coffre",
     notAsk: "Cette demande ne porte pas sur un nouvel identifiant",
+    session: (title: string) => (title ? `La session « ${title} »` : "Une session de code"),
   },
 });
 
@@ -370,10 +373,13 @@ const pickSecret = (k: VaultItemKind, s: VaultItemSecret) => Object.fromEntries(
 
 /* ---------- for the bots ---------- */
 
-/** The person's vault, when the bot may read it for them (they didn't exclude it): none or one. */
-export async function readableVaults(agentId: string, userId: string) {
+/**
+ * The person's vault, when the bot may read it for them (they didn't exclude it): none or one. No bot
+ * (`agentId` null): a code session the person started themself, which always reads it.
+ */
+export async function readableVaults(agentId: string | null, userId: string) {
   const own = await personalVault(userId);
-  return own.excludedAgentIds.includes(agentId) ? [] : [{ id: own.id, name: own.name, kind: own.kind }];
+  return agentId && own.excludedAgentIds.includes(agentId) ? [] : [{ id: own.id, name: own.name, kind: own.kind }];
 }
 
 type BotRow = { item: ItemRow; vaultName: string; ownerId: string | null; ownerName: string | null };
@@ -392,7 +398,10 @@ async function botItems(turn: VaultTurn, where?: SQL) {
     .leftJoin(user, eq(user.id, vault.ownerId))
     .where(
       and(
-        or(eq(vaultItem.vaultId, own[0]!.id), and(sharedTo(turn.requestedBy), sql`not (${vault.excludedAgentIds} @> ${JSON.stringify([turn.agentId])}::jsonb)`)),
+        or(
+          eq(vaultItem.vaultId, own[0]!.id),
+          and(sharedTo(turn.requestedBy), turn.agentId ? sql`not (${vault.excludedAgentIds} @> ${JSON.stringify([turn.agentId])}::jsonb)` : undefined),
+        ),
         where,
       ),
     )
@@ -465,8 +474,9 @@ function awaitedByRoutine(turn: VaultTurn, requestId: string) {
 /** A routine's run still waits for this request's answer. */
 export const routineAwaits = (requestId: string) => routineRequests.has(requestId);
 
-/** This person lets this bot use this login without asking. */
-async function granted(itemId: string, agentId: string, userId: string) {
+/** This person lets this bot use this login without asking (never a session without bot: it has no grants). */
+async function granted(itemId: string, agentId: string | null, userId: string) {
+  if (!agentId) return false;
   const [row] = await db
     .select()
     .from(vaultGrant)
@@ -474,9 +484,24 @@ async function granted(itemId: string, agentId: string, userId: string) {
   return !!row;
 }
 
-async function grant(itemId: string, agentId: string, userId: string) {
+async function grant(itemId: string, agentId: string | null, userId: string) {
+  if (!agentId) return;
   await db.insert(vaultGrant).values({ vaultItemId: itemId, agentId, userId }).onConflictDoNothing();
 }
+
+/** Who asks, as its card and the conversation name it: the bot, else the code session. */
+async function askerName(agentId: string | null, codeSessionId: string | null | undefined) {
+  if (agentId) {
+    const [bot] = await db.select({ name: agent.name }).from(agent).where(eq(agent.id, agentId));
+    return bot?.name ?? "bot";
+  }
+  const [session] = codeSessionId ? await db.select({ title: codeSession.title }).from(codeSession).where(eq(codeSession.id, codeSessionId)) : [];
+  return tr(messages).session(session?.title ?? "");
+}
+
+/** The same asker: its bot, or the same session when it has none. */
+const sameAsker = (turn: VaultTurn) =>
+  turn.agentId ? eq(vaultRequest.agentId, turn.agentId) : and(isNull(vaultRequest.agentId), turn.codeSessionId ? eq(vaultRequest.codeSessionId, turn.codeSessionId) : isNull(vaultRequest.codeSessionId));
 
 /**
  * A bot asks to use a login: a request its person answers on the card posted in the conversation.
@@ -486,7 +511,7 @@ export async function requestLogin(turn: VaultTurn, itemId: string, reason: stri
   const { row } = await botItem(turn, itemId);
   if (row.kind !== "login") throw new VaultError(row.kind === "card" ? "A card's number and security code are never given to bots." : "Not a login: use vault_contact for contact details.", 400);
   await expireStale(eq(vaultRequest.vaultItemId, row.id));
-  const [bot] = await db.select({ name: agent.name }).from(agent).where(eq(agent.id, turn.agentId));
+  const name = await askerName(turn.agentId, turn.codeSessionId);
   // Allowed once and for all: approved at once, and said in the conversation.
   if (await granted(row.id, turn.agentId, turn.requestedBy)) {
     const [approved] = await db
@@ -495,6 +520,7 @@ export async function requestLogin(turn: VaultTurn, itemId: string, reason: stri
         id: crypto.randomUUID(),
         vaultItemId: row.id,
         agentId: turn.agentId,
+        codeSessionId: turn.codeSessionId ?? null,
         conversationId: turn.conversationId,
         requestedBy: turn.requestedBy,
         reason: reason.trim().slice(0, 500),
@@ -502,7 +528,7 @@ export async function requestLogin(turn: VaultTurn, itemId: string, reason: stri
         decidedAt: new Date(),
       })
       .returning();
-    await announce(turn.conversationId, { type: "vault.used", bot: bot?.name ?? "bot", item: row.title });
+    await announce(turn.conversationId, { type: "vault.used", bot: name, item: row.title });
     return approved!;
   }
   const [pending] = await db
@@ -512,7 +538,7 @@ export async function requestLogin(turn: VaultTurn, itemId: string, reason: stri
       and(
         eq(vaultRequest.kind, "use"),
         eq(vaultRequest.vaultItemId, row.id),
-        eq(vaultRequest.agentId, turn.agentId),
+        sameAsker(turn),
         eq(vaultRequest.conversationId, turn.conversationId),
         eq(vaultRequest.requestedBy, turn.requestedBy),
         eq(vaultRequest.status, "pending"),
@@ -524,10 +550,18 @@ export async function requestLogin(turn: VaultTurn, itemId: string, reason: stri
   }
   const [created] = await db
     .insert(vaultRequest)
-    .values({ id: crypto.randomUUID(), vaultItemId: row.id, agentId: turn.agentId, conversationId: turn.conversationId, requestedBy: turn.requestedBy, reason: reason.trim().slice(0, 500) })
+    .values({
+      id: crypto.randomUUID(),
+      vaultItemId: row.id,
+      agentId: turn.agentId,
+      codeSessionId: turn.codeSessionId ?? null,
+      conversationId: turn.conversationId,
+      requestedBy: turn.requestedBy,
+      reason: reason.trim().slice(0, 500),
+    })
     .returning();
   awaitedByRoutine(turn, created!.id);
-  await announce(turn.conversationId, { type: "vault.request", bot: bot?.name ?? "bot", item: row.title, requestId: created!.id });
+  await announce(turn.conversationId, { type: "vault.request", bot: name, item: row.title, requestId: created!.id });
   return created!;
 }
 
@@ -558,7 +592,7 @@ export async function askLogin(turn: VaultTurn, site: string, reason: string, an
       and(
         eq(vaultRequest.kind, "ask"),
         eq(vaultRequest.website, url),
-        eq(vaultRequest.agentId, turn.agentId),
+        sameAsker(turn),
         eq(vaultRequest.conversationId, turn.conversationId),
         eq(vaultRequest.requestedBy, turn.requestedBy),
         eq(vaultRequest.status, "pending"),
@@ -570,11 +604,19 @@ export async function askLogin(turn: VaultTurn, site: string, reason: string, an
   }
   const [created] = await db
     .insert(vaultRequest)
-    .values({ id: crypto.randomUUID(), kind: "ask", website: url, agentId: turn.agentId, conversationId: turn.conversationId, requestedBy: turn.requestedBy, reason: reason.trim().slice(0, 500) })
+    .values({
+      id: crypto.randomUUID(),
+      kind: "ask",
+      website: url,
+      agentId: turn.agentId,
+      codeSessionId: turn.codeSessionId ?? null,
+      conversationId: turn.conversationId,
+      requestedBy: turn.requestedBy,
+      reason: reason.trim().slice(0, 500),
+    })
     .returning();
   awaitedByRoutine(turn, created!.id);
-  const [bot] = await db.select({ name: agent.name }).from(agent).where(eq(agent.id, turn.agentId));
-  await announce(turn.conversationId, { type: "vault.request", bot: bot?.name ?? "bot", item: siteName(url), requestId: created!.id, ask: true });
+  await announce(turn.conversationId, { type: "vault.request", bot: await askerName(turn.agentId, turn.codeSessionId), item: siteName(url), requestId: created!.id, ask: true });
   return created!;
 }
 
@@ -584,7 +626,7 @@ export async function askLogin(turn: VaultTurn, site: string, reason: string, an
  */
 export async function botRequestStatus(turn: VaultTurn, requestId: string) {
   const req = await loadRequest(requestId).catch(() => null);
-  if (!req || req.agentId !== turn.agentId || req.conversationId !== turn.conversationId || req.requestedBy !== turn.requestedBy)
+  if (!req || req.agentId !== turn.agentId || (!turn.agentId && req.codeSessionId !== (turn.codeSessionId ?? null)) || req.conversationId !== turn.conversationId || req.requestedBy !== turn.requestedBy)
     throw new VaultError(tr(messages, "en").requestNotFound, 404);
   if (req.status !== "approved" || !req.vaultItemId) return { status: req.status === "approved" ? ("expired" as const) : req.status };
   if (!req.decidedAt || Date.now() - req.decidedAt.getTime() > DELIVERY_MS) return { status: "expired" as const };
@@ -594,8 +636,8 @@ export async function botRequestStatus(turn: VaultTurn, requestId: string) {
 }
 
 async function requestDto(row: RequestRow, viewer?: Viewer): Promise<VaultRequestDto> {
-  const [[bot], [ctx]] = await Promise.all([
-    db.select({ name: agent.name }).from(agent).where(eq(agent.id, row.agentId)),
+  const [asker, [ctx]] = await Promise.all([
+    askerName(row.agentId, row.codeSessionId),
     row.vaultItemId
       ? db
           .select({ title: vaultItem.title, website: vaultItem.website, fields: vaultItem.fields, vaultName: vault.name, ownerId: vault.ownerId, ownerName: user.name })
@@ -613,7 +655,7 @@ async function requestDto(row: RequestRow, viewer?: Viewer): Promise<VaultReques
     kind: row.kind,
     status: row.status,
     agentId: row.agentId,
-    agentName: bot?.name ?? "",
+    agentName: asker,
     item: {
       id: row.vaultItemId,
       title: ctx?.title ?? (row.website ? siteName(row.website) : ""),
@@ -659,7 +701,7 @@ export async function decideVaultRequest(viewer: Viewer, id: string, approve: bo
   if (approve && row.kind === "ask") throw new VaultError(tr(messages).notAsk, 400);
   let status: VaultRequestStatus = approve ? "approved" : "denied";
   if (approve && row.vaultItemId) {
-    const turn = { conversationId: row.conversationId, agentId: row.agentId, requestedBy: viewer.id };
+    const turn = { conversationId: row.conversationId, agentId: row.agentId, requestedBy: viewer.id, codeSessionId: row.codeSessionId ?? undefined };
     const readable = await botItem(turn, row.vaultItemId).then(
       () => true,
       () => false,
@@ -723,7 +765,7 @@ export async function answerLoginRequest(viewer: Viewer, id: string, answer: z.i
 }
 
 /** The bot can read at least one vault for this person: its prompt mentions the tools. */
-export async function hasReadableVault(agentId: string, userId: string | null) {
+export async function hasReadableVault(agentId: string | null, userId: string | null) {
   if (!userId) return false;
   return (await readableVaults(agentId, userId)).length > 0;
 }
