@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.116.2 — 2026-12-07
+
+### Fixes
+- **api**: code sessions started by their person can use the vault (#260)
+
 ## v0.116.1 — 2026-12-07
 
 ### Fixes
