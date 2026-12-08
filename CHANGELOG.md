@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.116.5 — 2026-12-08
+
+### Fixes
+- **api**: a review waits for the session that has its branch instead of failing (#263)
+
 ## v0.116.4 — 2026-12-08
 
 ### Fixes
