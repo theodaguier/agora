@@ -1,4 +1,4 @@
-import { mkdir, readdir, readFile, stat, unlink } from "node:fs/promises";
+import { mkdir, readdir, readFile, stat, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { SCREEN_DEVICES, type ScreenViewport } from "@agora/core";
 import { browserProxy } from "./browser-exit";
@@ -94,6 +94,19 @@ async function findBrowser(conversationId: string): Promise<number | null> {
     if (r.path.startsWith(join(dir, `${prefix}-code-`))) await unlink(r.path).catch(() => {});
   }
   return null;
+}
+
+/**
+ * Tells the agora_screen plugin someone watches the conversation's screen, so it keeps the agent's browser
+ * open: Hermes closes one idle for 2 minutes, and a person logging in on the screen would lose the page.
+ */
+async function markWatched(conversationId: string, watching = true) {
+  const dir = screenDir();
+  if (!dir) return;
+  const path = join(dir, "watching", conversationId);
+  if (!watching) return void (await unlink(path).catch(() => {}));
+  await mkdir(join(dir, "watching"), { recursive: true }).catch(() => {});
+  await writeFile(path, "").catch(() => {});
 }
 
 /** The page the conversation's browser shows now (its first tab that isn't blank), or null without a browser. */
@@ -382,9 +395,11 @@ class Screen {
         const stop = () => casting.abort();
         signal.addEventListener("abort", stop, { once: true });
         let looking = false;
+        void markWatched(this.conversationId);
         const watch = setInterval(async () => {
           if (looking) return;
           looking = true;
+          void markWatched(this.conversationId);
           const next = await findBrowser(this.conversationId).catch(() => null);
           looking = false;
           if (next && next !== port) {
@@ -426,6 +441,7 @@ class Screen {
 
   stop() {
     this.controller.abort();
+    void markWatched(this.conversationId, false);
   }
 }
 

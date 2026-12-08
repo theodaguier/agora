@@ -10,6 +10,10 @@ The Agora API shares the gateway's network, reads that file only while someone
 has the screen open, and streams the page from the endpoint (Page.startScreencast).
 Nothing is launched here: no viewer, no cost; no browser, no file.
 
+While someone watches, Agora touches `agora-screen/watching/<conversation id>`, and the browser is
+kept open: Hermes closes an idle one after `browser.inactivity_timeout`, a person logging in on the
+screen would lose the page mid-way.
+
 Only sessions opened by Agora (`agora-…`) are recorded. Everything is
 best-effort: a failure means no screen, never a failed tool call.
 """
@@ -21,7 +25,6 @@ import logging
 import os
 import contextvars
 import re
-import subprocess
 import threading
 import time
 import urllib.request
@@ -34,11 +37,16 @@ logger = logging.getLogger(__name__)
 SESSION_PREFIX = "agora-"
 SAFE_ID = re.compile(r"^[A-Za-z0-9_-]{1,200}$")
 STALE_AFTER = 24 * 3600
+WATCH_DIR = "watching"
+WATCH_FRESH = 90  # seconds since Agora last touched the watch file
+KEEP_EVERY = 30  # well under Hermes's idle timeout (120 s by default)
+CONVERSATION = re.compile(r"^agora-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})")
 
 _lock = threading.Lock()
 _in_flight: set = set()
-# session_id -> (agent-browser session name, CDP endpoint): one lookup per browser.
+# session_id -> (agent-browser session name, CDP endpoint, cache key, context): one lookup per browser.
 _known: Dict[str, tuple] = {}
+_keeper_started = False
 
 
 def _root_home() -> Path:
@@ -78,7 +86,8 @@ def _session_keys(tool_name: str, task_id: str, args: Any) -> list:
     return [k for i, k in enumerate(keys) if k and k not in keys[:i]]
 
 
-def _session_info(keys: list) -> Optional[Dict[str, Any]]:
+def _session_info(keys: list) -> Optional[tuple]:
+    """(cache key, session info) of the first key Hermes has a browser under."""
     from tools import browser_tool as bt
 
     with bt._cleanup_lock:
@@ -86,7 +95,7 @@ def _session_info(keys: list) -> Optional[Dict[str, Any]]:
             key = bt._last_active_session_key.get(key) or key
             info = bt._active_sessions.get(key)
             if info:
-                return dict(info)
+                return key, dict(info)
     return None
 
 
@@ -107,29 +116,25 @@ def _helper(name: str):
     raise AttributeError(f"Hermes browser helper {name} not found")
 
 
-def _local_cdp(session_name: str) -> Optional[str]:
-    """CDP endpoint of a running agent-browser session (never starts one: called after a browser tool)."""
-    socket_dir = os.path.join(_helper("_socket_safe_tmpdir")(), f"agent-browser-{session_name}")
-    if not os.path.isdir(socket_dir):
-        return None
-    env = _helper("_build_browser_env")()
-    env["PATH"] = _helper("_merge_browser_path")(env.get("PATH", ""))
-    env["AGENT_BROWSER_SOCKET_DIR"] = socket_dir
-    argv = [*_helper("_agent_browser_argv")(_helper("_find_agent_browser")()), "--session", session_name, "get", "cdp-url"]
-    proc = subprocess.run(argv, capture_output=True, text=True, timeout=10, stdin=subprocess.DEVNULL, env=env)
-    m = re.search(r"ws://127\.0\.0\.1:(\d+)/", proc.stdout or "")
+def _hermes_cdp(key: str) -> Optional[str]:
+    """CDP endpoint of the browser Hermes runs under `key`, asked through Hermes's own agent-browser
+    call (the one `browser_exec` makes on every run). A call of our own, without Hermes's flags and
+    environment (Chromium's sandbox arguments), made the daemon relaunch its browser blank: the agent's
+    page vanished the moment it was recorded (2026-12-08). Also refreshes the browser's idle timers."""
+    res = _helper("_run_browser_command")(key, "get", ["cdp-url"], timeout=15)
+    url = str(((res or {}).get("data") or {}).get("cdpUrl") or "") if (res or {}).get("success") else ""
+    m = re.match(r"^wss?://(?:127\.0\.0\.1|localhost):(\d+)", url)
     return f"http://127.0.0.1:{m.group(1)}" if m else None
 
 
-def _cdp_for(info: Dict[str, Any]) -> Optional[str]:
+def _cdp_for(key: str, info: Dict[str, Any]) -> Optional[str]:
     remote = str(info.get("cdp_url") or "")
     m = re.match(r"^(?:ws|http)s?://(127\.0\.0\.1|localhost):(\d+)", remote)
     if m:
         return f"http://127.0.0.1:{m.group(2)}"
     if remote:
         return None  # Cloud browser: not reachable from Agora.
-    name = str(info.get("session_name") or "")
-    return _local_cdp(name) if name else None
+    return _hermes_cdp(key)
 
 
 def _write(session_id: str, session_name: str, cdp: str) -> None:
@@ -166,22 +171,24 @@ def _touch(session_id: str) -> None:
         pass
 
 
-def record(session_id: str, keys: list) -> None:
+def record(session_id: str, keys: list, context: contextvars.Context) -> None:
     try:
-        info = _session_info(keys)
-        if not info:
+        found = _session_info(keys)
+        if not found:
             return
+        key, info = found
         name = str(info.get("session_name") or info.get("cdp_url") or "")
         known = _known.get(session_id)
         # Same session name, same browser, unless it was relaunched (Browser Use mode starts a new
         # Chromium under the same name after its idle timeout): then its port changed.
         if known and known[0] == name and _answers(known[1]):
+            _known[session_id] = (name, known[1], key, context)
             _touch(session_id)
             return
-        cdp = _cdp_for(info)
+        cdp = _cdp_for(key, info)
         if not cdp:
             return
-        _known[session_id] = (name, cdp)
+        _known[session_id] = (name, cdp, key, context)
         _write(session_id, name, cdp)
     except Exception as exc:  # never break the agent for a preview
         logger.debug("agora_screen: %s", exc)
@@ -190,9 +197,44 @@ def record(session_id: str, keys: list) -> None:
             _in_flight.discard(session_id)
 
 
+def _watched(session_id: str) -> bool:
+    m = CONVERSATION.match(session_id)
+    try:
+        return bool(m) and time.time() - (screen_dir() / WATCH_DIR / m.group(1)).stat().st_mtime < WATCH_FRESH
+    except OSError:
+        return False
+
+
+def _keep(session_id: str) -> None:
+    known = _known.get(session_id)
+    if not known or len(known) < 4 or not _watched(session_id):
+        return
+    if not _answers(known[1]):
+        _known.pop(session_id, None)  # closed: never relaunch a browser for a viewer
+        return
+    _hermes_cdp(known[2])
+
+
+def _keep_watched_open() -> None:
+    while True:
+        time.sleep(KEEP_EVERY)
+        for session_id in list(_known):
+            known = _known.get(session_id)
+            if not known or len(known) < 4:
+                continue
+            try:
+                # Under the profile the browser belongs to: Hermes resolves its paths from it.
+                known[3].copy().run(_keep, session_id)
+            except Exception as exc:
+                logger.debug("agora_screen: keep %s: %s", session_id, exc)
+
+
 def on_post_tool_call(tool_name: str = "", session_id: str = "", task_id: str = "", args: Any = None, **_: Any) -> None:
     if not str(tool_name).startswith("browser_") or not str(session_id).startswith(SESSION_PREFIX):
         return
+    if str(tool_name) == "browser_close":
+        _known.pop(str(session_id), None)
+        return  # asking for its endpoint would launch it again
     if not SAFE_ID.match(session_id):
         return
     keys = _session_keys(str(tool_name), str(task_id or session_id), args)
@@ -203,8 +245,15 @@ def on_post_tool_call(tool_name: str = "", session_id: str = "", task_id: str = 
     # Off the agent's thread (the lookup can spawn the agent-browser CLI), in its context: the browser
     # helpers resolve the profile's paths from it.
     context = contextvars.copy_context()
-    threading.Thread(target=context.run, args=(record, session_id, keys), name="agora-screen", daemon=True).start()
+    threading.Thread(target=context.copy().run, args=(record, session_id, keys, context), name="agora-screen",
+                     daemon=True).start()
 
 
 def register(ctx) -> None:
+    global _keeper_started
     ctx.register_hook("post_tool_call", on_post_tool_call)
+    with _lock:
+        if _keeper_started:
+            return
+        _keeper_started = True
+    threading.Thread(target=_keep_watched_open, name="agora-screen-keep", daemon=True).start()
