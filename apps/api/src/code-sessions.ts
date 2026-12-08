@@ -1416,6 +1416,20 @@ const browserNote = (chromium: string) =>
     "Les membres de la conversation voient en direct le navigateur ouvert et peuvent le piloter. Pour leur montrer une page, le plus simple est le navigateur de la session : la commande `agora-browser` affiche l'adresse DevTools d'un Chromium qui reste ouvert, toujours le même. Connecte-toi avec `chromium.connectOverCDP(adresse)` (Playwright) ou `puppeteer.connect({ browserURL: adresse })`, travaille dans son contexte et son onglet existants (`browser.contexts()[0]` et sa première page), et laisse-les ouverts.",
   ].join("\n");
 
+/**
+ * A session is followed through its own worktree (its changes, commits, PR): a worktree the agent makes
+ * itself (EnterWorktree, a sub-agent with `isolation: "worktree"`, `git worktree add`) holds work nobody
+ * sees, and the session looks idle while it runs (2026-12-08).
+ */
+const WORKTREE_NOTE = [
+  "Ce répertoire est le worktree de la session, sur sa branche : c'est là qu'Agora montre tes modifications, tes commits et ta PR.",
+  "Travaille uniquement dedans. Ne crée jamais d'autre worktree ni d'autre branche (pas de `git worktree add`, pas de `git checkout -b`), et ne lance aucun sous-agent avec `isolation: \"worktree\"` : ce travail serait invisible pour la personne.",
+  "Pour travailler en parallèle, lance des sous-agents sans isolation, sur des fichiers différents, dans ce même répertoire.",
+].join("\n");
+
+/** Claude Code's tools that move a session out of its worktree (WORKTREE_NOTE). */
+const WORKTREE_TOOLS = ["EnterWorktree", "ExitWorktree"];
+
 /** The project's credentials, written into its worktree (code-git.ts writeCredentials). */
 const CREDENTIALS_NOTE = [
   "Les credentials du projet (clés d'API, URL de base de données…) sont déjà dans le fichier .env du répertoire, ou .env.local quand le dépôt versionne son .env : Agora l'a écrit, et git l'ignore.",
@@ -1998,6 +2012,7 @@ async function execute(s: Live, id: number): Promise<void> {
   const appended = (host
     ? [
         machineNote(host.name),
+        r.worktree && WORKTREE_NOTE,
         r.worktree && r.repo && (await repoEnv(r.repo)) && CREDENTIALS_NOTE,
         s.bot && !headless && askNote(s.bot),
         s.vault && vaultNote(vaultTool, s.bot ?? undefined),
@@ -2007,6 +2022,7 @@ async function execute(s: Live, id: number): Promise<void> {
     : [
     portsNote(ports),
     env.CHROMIUM_PATH && browserNote(env.CHROMIUM_PATH),
+    r.worktree && WORKTREE_NOTE,
     r.worktree && r.repo && (await repoEnv(r.repo)) && CREDENTIALS_NOTE,
     // ask_bot is an MCP tool of Claude Code's control protocol.
     s.bot && !headless && askNote(s.bot),
@@ -2049,6 +2065,7 @@ async function execute(s: Live, id: number): Promise<void> {
     ...(r.model ? ["--model", r.model] : []),
     ...reasoningArgs({ effort: r.effort, fast: r.fast }),
     ...(allowed.length ? ["--allowedTools", ...allowed] : []),
+    ...(r.worktree ? ["--disallowedTools", ...WORKTREE_TOOLS] : []),
     ...[uploads, ...r.permissions.dirs].flatMap((d) => ["--add-dir", d]),
     ...(appended ? ["--append-system-prompt", appended] : []),
     ...mcp.args,
