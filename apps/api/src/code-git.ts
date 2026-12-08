@@ -43,6 +43,8 @@ const messages = defineMessages({
     worktree: (repo: string, branch: string, from: string | null) => `Worktree of ${repo}, on branch ${branch}${from ? ` (from ${from})` : ""}.`,
     branchBusy: (branch: string) =>
       `Branch ${branch} is checked out by another session that is working right now. Wait until it is done, or send it your request instead of starting a session.`,
+    branchWait: (branch: string, holder: string | null) =>
+      `Branch ${branch} is checked out by ${holder ? `the session “${holder}”` : "another session"}, which is still working: this one starts as soon as it is done.`,
     credentials: (file: string) => `The project's credentials are in ${file}.`,
     credentialsTracked: "The project's credentials were not written: .env and .env.local are both committed in the repository.",
     removed: (branch: string | null) => (branch ? `Worktree deleted. Branch ${branch} stays in the clone.` : "Worktree deleted."),
@@ -84,6 +86,8 @@ const messages = defineMessages({
     worktree: (repo: string, branch: string, from: string | null) => `Worktree de ${repo}, sur la branche ${branch}${from ? ` (depuis ${from})` : ""}.`,
     branchBusy: (branch: string) =>
       `La branche ${branch} est prise par une autre session, en plein travail. Attends qu'elle ait fini, ou envoie-lui ta demande au lieu de lancer une session.`,
+    branchWait: (branch: string, holder: string | null) =>
+      `La branche ${branch} est prise par ${holder ? `la session « ${holder} »` : "une autre session"}, qui travaille encore : celle-ci démarre dès qu'elle a fini.`,
     credentials: (file: string) => `Les credentials du projet sont dans ${file}.`,
     credentialsTracked: "Les credentials du projet n'ont pas été écrits : .env et .env.local sont tous deux versionnés dans le dépôt.",
     removed: (branch: string | null) => (branch ? `Worktree supprimé. La branche ${branch} reste dans le clone.` : "Worktree supprimé."),
@@ -112,8 +116,20 @@ const messages = defineMessages({
 
 export class GitError extends Error {}
 
-/** The branch is checked out by a session at work: it isn't taken from it. */
-export const branchBusyError = (branch: string) => new GitError(tr(messages).branchBusy(branch));
+/** The branch is checked out in the worktree `holder` by a session at work: it isn't taken from it. */
+export class BranchBusyError extends GitError {
+  constructor(
+    readonly branch: string,
+    readonly holder: string,
+  ) {
+    super(tr(messages).branchBusy(branch));
+  }
+}
+
+export const branchBusyError = (branch: string, holder: string) => new BranchBusyError(branch, holder);
+
+/** Said once in the steps of a session waiting for its branch (BranchBusyError): `holder`, the title of the session that has it. */
+export const branchWaitText = (branch: string, holder: string | null) => tr(messages).branchWait(branch, holder);
 
 /** GitHub's API refused a call: its HTTP status and its own words. */
 export class GitHubError extends GitError {
@@ -397,7 +413,7 @@ export async function prepareWorktree(
     const takeBranch = async () => {
       const holder = await branchHolder(clone, branch, cwd);
       if (!holder) return;
-      if (!(await opts.release?.(holder))) throw new GitError(t.branchBusy(branch));
+      if (!(await opts.release?.(holder))) throw branchBusyError(branch, holder);
       await must(holder, ["switch", "--detach"]);
     };
     if (await isOwnTree(cwd)) {

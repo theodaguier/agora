@@ -377,7 +377,7 @@ export async function orcaWorktree(
   if (existing === "local") {
     const holder = await orcaBranchHolder(h, clone, o.branch);
     if (holder) {
-      if (!(await o.release?.(holder))) throw branchBusyError(o.branch);
+      if (!(await o.release?.(holder))) throw branchBusyError(o.branch, holder);
       await mustOn(h, `git -C ${q(holder)} switch --quiet --detach`);
     }
   }
