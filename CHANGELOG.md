@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.116.7 — 2026-12-08
+
+### Fixes
+- **web**: the shimmer text is a CSS animation, not a per-frame style write (#266)
+- **api**: a code session works in its own worktree only (#265)
+
 ## v0.116.6 — 2026-12-08
 
 ### Fixes
