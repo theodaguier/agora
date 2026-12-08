@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.116.9 — 2026-12-08
+
+### Fixes
+- **hermes**: the agent screen no longer blanks the browser, and stays open while watched (#268)
+
 ## v0.116.8 — 2026-12-08
 
 ### Fixes
