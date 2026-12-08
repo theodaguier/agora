@@ -8,9 +8,8 @@ instance. The script checks what the plugin depends on:
   `plugins.enabled`, and its `post_tool_call` hook being registered;
 - the `post_tool_call` payload (tool_name, session_id, task_id);
 - the browser internals it reads: `_active_sessions`, `_last_active_session_key`,
-  `_cleanup_lock`, and the agent-browser helpers `_socket_safe_tmpdir`,
-  `_build_browser_env`, `_merge_browser_path`, `_agent_browser_argv`,
-  `_find_agent_browser` (wherever Hermes keeps them);
+  `_cleanup_lock`, and `_run_browser_command` (wherever Hermes keeps it), with
+  the (key, command, args, timeout=) signature the plugin calls;
 - the file written for the Agora API, from a fake session.
 """
 
@@ -19,6 +18,7 @@ from __future__ import annotations
 import importlib.util
 import inspect
 import json
+import contextvars
 import os
 import sys
 import tempfile
@@ -51,11 +51,13 @@ def main() -> None:
     spec = importlib.util.spec_from_file_location("agora_screen_contract", HERE / "__init__.py")
     plugin = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(plugin)
-    for name in ("_socket_safe_tmpdir", "_build_browser_env", "_merge_browser_path", "_agent_browser_argv", "_find_agent_browser"):
-        try:
-            plugin._helper(name)
-        except AttributeError as exc:
-            fail(str(exc))
+    try:
+        run = plugin._helper("_run_browser_command")
+    except AttributeError as exc:
+        fail(str(exc))
+    params = inspect.signature(run).parameters
+    if list(params)[:3] != ["task_id", "command", "args"] or "timeout" not in params:
+        fail(f"_run_browser_command signature changed: {list(params)}")
 
     # 2. The hook payload.
     try:
@@ -86,7 +88,7 @@ def main() -> None:
     with bt._cleanup_lock:
         bt._active_sessions["contract-task"] = {"session_name": "contract", "cdp_url": "ws://127.0.0.1:9333/devtools/browser/x"}
     try:
-        plugin.record(sid, plugin._session_keys("browser_exec", "contract-task", {}))
+        plugin.record(sid, plugin._session_keys("browser_exec", "contract-task", {}), contextvars.copy_context())
     finally:
         with bt._cleanup_lock:
             bt._active_sessions.pop("contract-task", None)
