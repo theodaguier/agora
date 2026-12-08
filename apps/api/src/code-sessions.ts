@@ -8,8 +8,9 @@ import { activateClaudeAccount, activeClaudeAccountId, claudeAccessToken, claude
 import { reasoningArgs, resultUsage, sessionExists, workspace, type ClaudeResult } from "./claude-code";
 import type { Reasoning } from "./hermes";
 import { engineBin, headlessEngine, type HeadlessEngine } from "./code-engines";
+import { whenBranchFree as waitForBranch } from "./code-branch-wait";
 import * as gitOps from "./code-git";
-import { GitError, githubAccess, githubToken, HELPER, onPlace, parseRepo, prepareWorktree, readGit, reattachBranch, removeWorktree, sessionBranch, writeCredentials } from "./code-git";
+import { branchWaitText, GitError, githubAccess, githubToken, HELPER, onPlace, parseRepo, prepareWorktree, readGit, reattachBranch, removeWorktree, sessionBranch, writeCredentials } from "./code-git";
 import { clip, isMode, planTitle, Transcript } from "./code-steps";
 import { db, schema } from "./db";
 import { env } from "./env";
@@ -1882,24 +1883,57 @@ async function idleAt(dir: string) {
   return true;
 }
 
+/** How often a session waiting for its branch looks whether the session that has it is done, and for how long at most. */
+const BRANCH_POLL_MS = 15_000;
+const BRANCH_WAIT_MS = 6 * 60 * 60_000;
+
+/** Its worktree, waiting for its branch while another session at work has it (whenBranchFree); null when stopped meanwhile. */
+function whenBranchFree<T>(s: Live, id: number, make: () => Promise<T>) {
+  return waitForBranch(make, {
+    owner: async (dir) => (await sessionAt(dir))?.title ?? null,
+    working: async (dir) => !(await idleAt(dir)),
+    onWait: (branch, holder) => gitStep(s, "clone", true, branchWaitText(branch, holder), null),
+    stopped: () => s.stopping || s.procId !== id,
+    pollMs: BRANCH_POLL_MS,
+    maxMs: BRANCH_WAIT_MS,
+  });
+}
+
+/** The session whose worktree is `dir`, if any. */
+async function sessionAt(dir: string) {
+  const dirs = [...new Set([dir, await realpath(dir).catch(() => dir)])];
+  const [row] = await db.select({ id: schema.codeSession.id, title: schema.codeSession.title }).from(schema.codeSession).where(inArray(schema.codeSession.cwd, dirs)).limit(1);
+  return row ?? null;
+}
+
+/** Stopped by its owner while it waited for its branch (else a newer run took over: nothing to settle). */
+async function stoppedWaiting(s: Live) {
+  if (!s.stopping) return;
+  notice(s, "stopped");
+  await settle(s, "stopped");
+}
+
 async function execute(s: Live, id: number): Promise<void> {
   const r = s.row;
   const host = await hostOf(s);
   if (host) {
-    if (!(await prepareOnMachine(s, host))) return;
+    if (!(await prepareOnMachine(s, host, id))) return;
   } else if (s.prepare && (!s.prepare.clone || s.prepare.clone === cloneDir(await workspace(), s.prepare.repo)) && (await serverOrcaReady())) {
     // The server's Orca makes it (server-orca.ts), in the repository's clone the sessions already share.
     const { repo, branch } = s.prepare;
     try {
-      const made = await orcaWorktree(serverTarget, {
-        repo,
-        branch,
-        title: r.title,
-        token: await githubToken(repo),
-        helper: HELPER,
-        author: await authorOf(r.requestedBy),
-        release: sessionIdleAt,
-      });
+      const made = await whenBranchFree(s, id, async () =>
+        orcaWorktree(serverTarget, {
+          repo,
+          branch,
+          title: r.title,
+          token: await githubToken(repo),
+          helper: HELPER,
+          author: await authorOf(r.requestedBy),
+          release: sessionIdleAt,
+        }),
+      );
+      if (!made) return stoppedWaiting(s);
       r.cwd = made.path;
       s.transcript.cwd = made.path;
       const credentials = await writeCredentials(made.path, await repoEnv(repo));
@@ -1918,11 +1952,14 @@ async function execute(s: Live, id: number): Promise<void> {
   } else if (s.prepare) {
     const { repo, branch, clone } = s.prepare;
     try {
-      const made = await prepareWorktree(clone ?? cloneDir(await workspace(), repo), r.cwd, repo, {
-        branch,
-        author: await authorOf(r.requestedBy),
-        release: (holder) => idleAt(holder),
-      });
+      const made = await whenBranchFree(s, id, async () =>
+        prepareWorktree(clone ?? cloneDir(await workspace(), repo), r.cwd, repo, {
+          branch,
+          author: await authorOf(r.requestedBy),
+          release: (holder) => idleAt(holder),
+        }),
+      );
+      if (made === null) return stoppedWaiting(s);
       const credentials = await writeCredentials(r.cwd, await repoEnv(repo));
       gitStep(s, "clone", true, [made, credentials].filter(Boolean).join(" "), null);
       s.prepare = null;
@@ -2211,7 +2248,7 @@ async function sessionExistsOn(host: HostRow, id: string) {
  * once deleted), with the project's credentials; or back on its branch. False when that failed: the
  * session is settled as failed and its instructions wait for the next one.
  */
-async function prepareOnMachine(s: Live, host: HostRow) {
+async function prepareOnMachine(s: Live, host: HostRow, id: number) {
   const r = s.row;
   const place = machinePlace(host);
   // Its worktree was never made (the API restarted meanwhile, which forgets what was to be prepared).
@@ -2219,15 +2256,21 @@ async function prepareOnMachine(s: Live, host: HostRow) {
   if (s.prepare) {
     const { repo, branch } = s.prepare;
     try {
-      const made = await orcaWorktree(host, {
-        repo,
-        branch,
-        title: r.title,
-        token: await githubToken(repo),
-        helper: HELPER,
-        author: await authorOf(r.requestedBy),
-        release: sessionIdleAt,
-      });
+      const made = await whenBranchFree(s, id, async () =>
+        orcaWorktree(host, {
+          repo,
+          branch,
+          title: r.title,
+          token: await githubToken(repo),
+          helper: HELPER,
+          author: await authorOf(r.requestedBy),
+          release: sessionIdleAt,
+        }),
+      );
+      if (!made) {
+        await stoppedWaiting(s);
+        return false;
+      }
       r.cwd = made.path;
       s.transcript.cwd = made.path;
       const credentials = await onPlace(place, async () => writeCredentials(made.path, await repoEnv(repo)));
