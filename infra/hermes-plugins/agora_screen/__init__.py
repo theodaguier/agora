@@ -24,6 +24,7 @@ import re
 import subprocess
 import threading
 import time
+import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Optional
@@ -150,6 +151,14 @@ def _write(session_id: str, session_name: str, cdp: str) -> None:
             pass
 
 
+def _answers(cdp: str) -> bool:
+    try:
+        with urllib.request.urlopen(f"{cdp}/json/version", timeout=1) as res:
+            return res.status == 200
+    except Exception:
+        return False
+
+
 def _touch(session_id: str) -> None:
     try:
         os.utime(screen_dir() / f"{session_id}.json")
@@ -164,7 +173,9 @@ def record(session_id: str, keys: list) -> None:
             return
         name = str(info.get("session_name") or info.get("cdp_url") or "")
         known = _known.get(session_id)
-        if known and known[0] == name:
+        # Same session name, same browser, unless it was relaunched (Browser Use mode starts a new
+        # Chromium under the same name after its idle timeout): then its port changed.
+        if known and known[0] == name and _answers(known[1]):
             _touch(session_id)
             return
         cdp = _cdp_for(info)
