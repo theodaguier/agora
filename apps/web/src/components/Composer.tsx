@@ -2,7 +2,7 @@ import { rankByQuery } from "@agora/core";
 import { useQuery } from "@tanstack/react-query";
 import { useRouteContext } from "@tanstack/react-router";
 import { ChartIcon, ClockIcon, CloseIcon, FilesIcon, LayersIcon, MaximizeIcon, ModelsIcon, PackageIcon, PlugIcon, PlusIcon, RedoIcon, SettingsIcon, TrashIcon } from "@/components/icons";
-import { useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref, type RefObject } from "react";
+import { useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref, type RefObject } from "react";
 import { Badge } from "@/components/ui/badge";
 import { InputGroupAddon, InputGroupButton, InputGroupTextarea } from "@/components/ui/input-group";
 import { defineMessages, useT } from "@/i18n";
@@ -117,6 +117,8 @@ type Props = {
   stopLabel?: string;
   /** The colleague of a direct conversation: warned about if they can't be disturbed, like mentioned ones. */
   recipientId?: string;
+  /** At the top of the box, above everything: the messages waiting for the agent (QueueList). */
+  queue?: ReactNode;
   ref?: Ref<ComposerHandle>;
 };
 
@@ -223,7 +225,7 @@ export function usePendingFiles(conversationId: string, t: { tooLarge: string; u
   return { files, clearFiles, addFiles, removeFile };
 }
 
-export function Composer({ conversationId, placeholder, botTools, mentionables = noMentionables, onSend, onTyping, replyTo, onCancelReply, onStop, stopLabel, recipientId, contextChips = [], onRemoveContext, ref }: Props) {
+export function Composer({ conversationId, placeholder, botTools, mentionables = noMentionables, onSend, onTyping, replyTo, onCancelReply, onStop, stopLabel, recipientId, contextChips = [], onRemoveContext, queue, ref }: Props) {
   const tr = useT(replyMessages);
   const { user } = useRouteContext({ from: "/app" });
   const [text, setText] = useDraft(`${user.id}:chat:${conversationId}`);
@@ -392,6 +394,7 @@ export function Composer({ conversationId, placeholder, botTools, mentionables =
             status={token.trigger !== "/" ? undefined : commandsFailed ? "error" : slash && commandsPending ? "loading" : undefined}
           />}
         <ComposerBox>
+          {queue}
           {(contextChips.length > 0 || template) && (
             <InputGroupAddon align="block-start" className="flex-wrap">
               {contextChips.map((c) => (

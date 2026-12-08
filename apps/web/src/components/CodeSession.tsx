@@ -2535,14 +2535,14 @@ function SessionComposer({ conversationId, session, ref }: { conversationId: str
       }}
       className="relative"
     >
-      <QueueList
-        items={session.queued ?? []}
-        onEdit={(id, value) => editQueued(conversationId, session.id, id, value).then(queueDone)}
-        onSendNow={(id) => sendQueuedNow(conversationId, session.id, id).then(queueDone)}
-        onRemove={(id) => removeQueued(conversationId, session.id, id).then(queueDone)}
-      />
       {slash.menu}
       <ComposerBox>
+        <QueueList
+          items={session.queued ?? []}
+          onEdit={(id, value) => editQueued(conversationId, session.id, id, value).then(queueDone)}
+          onSendNow={(id) => sendQueuedNow(conversationId, session.id, id).then(queueDone)}
+          onRemove={(id) => removeQueued(conversationId, session.id, id).then(queueDone)}
+        />
         {files.files.length > 0 && (
           <InputGroupAddon align="block-start">
             <PendingFiles items={files.files} onRemove={files.remove} />
