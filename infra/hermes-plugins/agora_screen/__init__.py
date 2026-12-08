@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import contextvars
 import re
 import subprocess
 import threading
@@ -50,13 +51,42 @@ def screen_dir() -> Path:
     return _root_home() / "agora-screen"
 
 
-def _session_info(task_id: str) -> Optional[Dict[str, Any]]:
+def _session_keys(tool_name: str, task_id: str, args: Any) -> list:
+    """Keys the browser of this call may be cached under, most likely first. Read on the agent's
+    thread: under a gateway serving several profiles, Hermes suffixes them with the profile
+    (`<task>@<profile home>`), a context variable a worker thread doesn't see."""
+    keys = []
+    if tool_name == "browser_exec":
+        # Browser Use mode (Hermes's default since its CLI ships): `browser_exec` keys the browser
+        # by the session name the model passed, else by the task.
+        try:
+            from tools import browser_use_cli as bu
+
+            session = str((args or {}).get("session") or "") if isinstance(args, dict) else ""
+            keys.append(bu._backend_cache_key(task_id, session))
+        except Exception as exc:
+            logger.debug("agora_screen: browser_exec key: %s", exc)
+    try:
+        from hermes_constants import get_hermes_home_override, hermes_home_key
+
+        if get_hermes_home_override() is not None:
+            keys.append(f"{task_id}@{hermes_home_key()}")
+    except Exception as exc:
+        logger.debug("agora_screen: profile key: %s", exc)
+    keys.append(task_id)
+    return [k for i, k in enumerate(keys) if k and k not in keys[:i]]
+
+
+def _session_info(keys: list) -> Optional[Dict[str, Any]]:
     from tools import browser_tool as bt
 
     with bt._cleanup_lock:
-        key = bt._last_active_session_key.get(task_id) or task_id
-        info = bt._active_sessions.get(key) or bt._active_sessions.get(task_id)
-        return dict(info) if info else None
+        for key in keys:
+            key = bt._last_active_session_key.get(key) or key
+            info = bt._active_sessions.get(key)
+            if info:
+                return dict(info)
+    return None
 
 
 # Browser helpers, split out of tools/browser_tool.py in Hermes's September 2026 decomposition.
@@ -127,9 +157,9 @@ def _touch(session_id: str) -> None:
         pass
 
 
-def record(session_id: str, task_id: str) -> None:
+def record(session_id: str, keys: list) -> None:
     try:
-        info = _session_info(task_id or session_id)
+        info = _session_info(keys)
         if not info:
             return
         name = str(info.get("session_name") or info.get("cdp_url") or "")
@@ -149,17 +179,20 @@ def record(session_id: str, task_id: str) -> None:
             _in_flight.discard(session_id)
 
 
-def on_post_tool_call(tool_name: str = "", session_id: str = "", task_id: str = "", **_: Any) -> None:
+def on_post_tool_call(tool_name: str = "", session_id: str = "", task_id: str = "", args: Any = None, **_: Any) -> None:
     if not str(tool_name).startswith("browser_") or not str(session_id).startswith(SESSION_PREFIX):
         return
     if not SAFE_ID.match(session_id):
         return
+    keys = _session_keys(str(tool_name), str(task_id or session_id), args)
     with _lock:
         if session_id in _in_flight:
             return
         _in_flight.add(session_id)
-    # Off the agent's thread: the lookup can spawn the agent-browser CLI.
-    threading.Thread(target=record, args=(session_id, task_id), name="agora-screen", daemon=True).start()
+    # Off the agent's thread (the lookup can spawn the agent-browser CLI), in its context: the browser
+    # helpers resolve the profile's paths from it.
+    context = contextvars.copy_context()
+    threading.Thread(target=context.run, args=(record, session_id, keys), name="agora-screen", daemon=True).start()
 
 
 def register(ctx) -> None:

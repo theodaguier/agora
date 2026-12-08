@@ -81,12 +81,12 @@ def main() -> None:
     if not has_hook("post_tool_call"):
         fail("post_tool_call hook not registered")
 
-    # 4. A fake session, as the browser tools leave it after a call.
+    # 4. A fake session, as the browser tools leave it after a call (Browser Use mode keys it by task).
     sid = "agora-contract-conversation"
     with bt._cleanup_lock:
         bt._active_sessions["contract-task"] = {"session_name": "contract", "cdp_url": "ws://127.0.0.1:9333/devtools/browser/x"}
     try:
-        plugin.record(sid, "contract-task")
+        plugin.record(sid, plugin._session_keys("browser_exec", "contract-task", {}))
     finally:
         with bt._cleanup_lock:
             bt._active_sessions.pop("contract-task", None)
