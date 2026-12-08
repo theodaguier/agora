@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.116.4 — 2026-12-08
+
+### Fixes
+- **web,desktop**: files drop in the desktop app, queue inside the composer (#262)
+
 ## v0.116.3 — 2026-12-07
 
 ### Fixes
