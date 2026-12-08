@@ -1453,16 +1453,16 @@ export function ConversationView({ conversationId, focus }: { conversationId: st
 
       <div className="mx-auto w-full max-w-178 shrink-0 px-4 pb-5">
         {conv && (
-          <QueueList
-            items={queue}
-            onEdit={(id, text) => queueAction(encodeURIComponent(id), { method: "PATCH", body: JSON.stringify({ text }) })}
-            onSendNow={(id) => queueAction(`${encodeURIComponent(id)}/send`, { method: "POST" })}
-            onRemove={(id) => queueAction(encodeURIComponent(id), { method: "DELETE" })}
-          />
-        )}
-        {conv && (
           <Composer
             key={conversationId}
+            queue={
+              <QueueList
+                items={queue}
+                onEdit={(id, text) => queueAction(encodeURIComponent(id), { method: "PATCH", body: JSON.stringify({ text }) })}
+                onSendNow={(id) => queueAction(`${encodeURIComponent(id)}/send`, { method: "POST" })}
+                onRemove={(id) => queueAction(encodeURIComponent(id), { method: "DELETE" })}
+              />
+            }
             ref={composer}
             conversationId={conversationId}
             placeholder={placeholder}

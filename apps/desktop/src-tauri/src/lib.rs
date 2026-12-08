@@ -87,6 +87,9 @@ fn main_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     .title_bar_style(TitleBarStyle::Overlay)
     .hidden_title(true)
     .initialization_script(INIT_SCRIPT)
+    // Files dragged from the Finder go to the page (the conversation's and the code session's drop
+    // zones): Tauri's own drop handler would take them first and the page would never see them.
+    .disable_drag_drop_handler()
     .on_navigation(move |url| {
       if stays_in_app(&nav, url) {
         return true;
