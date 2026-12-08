@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.116.8 — 2026-12-08
+
+### Fixes
+- **hermes**: the agent screen follows a relaunched browser (#267)
+
 ## v0.116.7 — 2026-12-08
 
 ### Fixes
