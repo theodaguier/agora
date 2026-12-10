@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.116.10 — 2026-12-10
+
+### Fixes
+- **web**: long threads stay fluid in the desktop app (#269)
+
 ## v0.116.9 — 2026-12-08
 
 ### Fixes
