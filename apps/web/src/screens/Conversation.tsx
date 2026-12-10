@@ -102,6 +102,12 @@ import { uploadAttachment } from "@/lib/api";
 
 /** Distance from the bottom under which the conversation still follows new messages. */
 const STICK_PX = 80;
+/**
+ * The latest entries drawn at first, and as many more each time the reader nears the top. A long
+ * thread drawn whole (hundreds of messages) made every keystroke and every streamed word recompute
+ * the whole page in WebKit (the desktop app): the thread was barely usable.
+ */
+const PAGE_ENTRIES = 60;
 /** Minimum interval between two "is typing" signals. */
 const TYPING_EVERY_MS = 3_000;
 
@@ -728,6 +734,13 @@ export function ConversationView({ conversationId, focus }: { conversationId: st
   const [replyTo, setReplyTo] = useState<ReplyTo | null>(null);
   const [forwarding, setForwarding] = useState<Message | null>(null);
   const [highlight, setHighlight] = useState<string | null>(null);
+  /** How many of the latest entries are drawn, per conversation. */
+  const [drawn, setDrawn] = useState({ conversationId, count: PAGE_ENTRIES });
+  /** The thread's height under the reader before older entries are drawn above: kept, so nothing moves. */
+  const keepFromBottom = useRef<number | null>(null);
+  /** A message to bring into view once drawn (a quote of an older one). */
+  const pendingJump = useRef<string | null>(null);
+  const topSentinel = useRef<HTMLDivElement>(null);
   const composer = useRef<ComposerHandle>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
@@ -879,7 +892,14 @@ export function ConversationView({ conversationId, focus }: { conversationId: st
   /** Brings the quoted message into view and flashes it. */
   const jumpTo = (id: string) => {
     const el = document.getElementById(`msg-${id}`);
-    if (!el) return;
+    if (!el) {
+      // Older than what is drawn: draw down to it, then come back here.
+      const at = timeline.findIndex((x) => x.kind === "message" && x.message.id === id);
+      if (at < 0) return;
+      pendingJump.current = id;
+      setDrawn({ conversationId, count: timeline.length - at + PAGE_ENTRIES / 2 });
+      return;
+    }
     el.scrollIntoView({ block: "center", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
     setHighlight(id);
   };
@@ -935,6 +955,41 @@ export function ConversationView({ conversationId, focus }: { conversationId: st
   const mine = turns.filter((t) => t.requestedBy === user.id);
   const placeholder = directBot ? t.messageTo(directBot.name) : group ? (conv.agents.length ? t.writeGroupMention : t.writeGroup) : t.messageTo(title);
   const timeline = conversationTimeline(messages, turns);
+  // Opened on a message (a search, a notification): drawn down to it.
+  const focusAt = focus ? timeline.findIndex((x) => x.kind === "message" && x.message.id === focus) : -1;
+  let drawnCount = drawn.conversationId === conversationId ? drawn.count : PAGE_ENTRIES;
+  // Kept once the message leaves the URL.
+  if (focusAt >= 0 && timeline.length - focusAt + PAGE_ENTRIES / 2 > drawnCount) {
+    drawnCount = timeline.length - focusAt + PAGE_ENTRIES / 2;
+    setDrawn({ conversationId, count: drawnCount });
+  }
+  const firstDrawn = Math.max(0, timeline.length - drawnCount);
+  const olderLeft = firstDrawn > 0;
+  // Older entries drawn above: the reader stays on what they were reading; then a pending quote is shown.
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (el && keepFromBottom.current !== null) el.scrollTop = el.scrollHeight - keepFromBottom.current;
+    keepFromBottom.current = null;
+    const id = pendingJump.current;
+    pendingJump.current = null;
+    if (id) jumpTo(id);
+  }, [drawnCount]);
+  // Nearing the top: the next older entries.
+  useEffect(() => {
+    const el = topSentinel.current;
+    const root = scroller.current;
+    if (!el || !root || !olderLeft) return;
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (!entry?.isIntersecting || keepFromBottom.current !== null) return;
+        keepFromBottom.current = root.scrollHeight - root.scrollTop;
+        setDrawn({ conversationId, count: drawnCount + PAGE_ENTRIES });
+      },
+      { root, rootMargin: "800px 0px 0px 0px" },
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [conversationId, drawnCount, olderLeft]);
   // The browser's current window: a reply using it right now, else the last message that left a page open.
   const browsingNow = turns.some((x) => x.tools.some(isBrowserTool));
   const currentWindow = browsingNow ? null : ([...messages].reverse().find((m) => m.data?.browser)?.id ?? null);
@@ -1185,7 +1240,9 @@ export function ConversationView({ conversationId, focus }: { conversationId: st
                 )}
               </Empty>
             )}
-            {timeline.map((entry, i) => {
+            {olderLeft && <div ref={topSentinel} aria-hidden className="h-px shrink-0" />}
+            {timeline.slice(firstDrawn).map((entry, j) => {
+              const i = firstDrawn + j;
               const at = new Date(entry.createdAt);
               const previous = timeline[i - 1];
               const divider = !previous || dayOf(new Date(previous.createdAt)) !== dayOf(at);

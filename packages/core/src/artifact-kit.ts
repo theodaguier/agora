@@ -95,10 +95,29 @@ export function artifactKitCss(theme?: ArtifactTheme) {
  * after `<html>` or the doctype, never before the doctype (that would switch it to quirks mode).
  */
 export function withArtifactKit(html: string, theme?: ArtifactTheme) {
-  const style = `<style id="agora-kit">${artifactKitCss(theme)}</style>`;
+  return headFirst(html, `<style id="agora-kit">${artifactKitCss(theme)}</style>`);
+}
+
+function headFirst(html: string, tag: string) {
   const at = /<head[^>]*>/i.exec(html) ?? /<html[^>]*>/i.exec(html) ?? /<!doctype[^>]*>/i.exec(html);
-  return at ? html.slice(0, at.index + at[0].length) + style + html.slice(at.index + at[0].length) : style + html;
+  return at ? html.slice(0, at.index + at[0].length) + tag + html.slice(at.index + at[0].length) : tag + html;
 }
 
 /** A theme from a query string value, or none. */
 export const artifactTheme = (raw: string | undefined): ArtifactTheme | undefined => (raw === "dark" || raw === "light" ? raw : undefined);
+
+/**
+ * The page as a still picture, for the thumbnails: media no longer plays by itself and CSS animations
+ * jump to their end. A thumbnail that kept playing (a looping video, an endless animation) repainted
+ * the thread under it every frame: in WebKit (the desktop app) that recomputed the whole page.
+ */
+export function stillArtifact(html: string) {
+  let out = html;
+  for (let before = ""; before !== out; ) {
+    before = out;
+    out = out.replace(/(<(?:video|audio)\b[^>]*?)\s+autoplay(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+))?/gi, "$1");
+  }
+  // Ahead of the page (its `!important` beats the page's own rules all the same): a page still being
+  // written keeps the same beginning, so its frame only appends.
+  return headFirst(out, `<style id="agora-still">*,*::before,*::after{animation-duration:0s!important;animation-delay:0s!important;animation-iteration-count:1!important;transition:none!important}</style>`);
+}

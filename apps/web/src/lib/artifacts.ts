@@ -12,9 +12,9 @@ export const artifactQuery = (id: string) => queryOptions({ queryKey: ["artifact
 
 export const setArtifactShare = (id: string, mode: ArtifactShareMode) => api<ArtifactDto>(path(id, "/share"), { method: "PATCH", body: JSON.stringify({ mode }) });
 
-/** A version's page as the app's frame loads it (the latest without `version`). */
-export const artifactContentUrl = (id: string, version?: number, theme?: ArtifactTheme) => {
-  const q = new URLSearchParams({ ...(version && { v: String(version) }), ...(theme && { theme }) }).toString();
+/** A version's page as the app's frame loads it (the latest without `version`; `still`: a thumbnail's, that doesn't play). */
+export const artifactContentUrl = (id: string, version?: number, theme?: ArtifactTheme, still?: boolean) => {
+  const q = new URLSearchParams({ ...(version && { v: String(version) }), ...(theme && { theme }), ...(still && { still: "1" }) }).toString();
   return `/api${path(id, "/content")}${q ? `?${q}` : ""}`;
 };
 

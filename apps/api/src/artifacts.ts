@@ -7,7 +7,7 @@
  * app's frame or as a tab), so it never reads the app's cookies, storage or API.
  */
 import { randomBytes } from "node:crypto";
-import { withArtifactKit, type ArtifactDto, type ArtifactShareMode, type ArtifactSummary, type ArtifactTheme } from "@agora/core";
+import { stillArtifact, withArtifactKit, type ArtifactDto, type ArtifactShareMode, type ArtifactSummary, type ArtifactTheme } from "@agora/core";
 import { rm } from "node:fs/promises";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { db, schema } from "./db";
@@ -160,10 +160,11 @@ export async function setShareMode(row: ArtifactRow, mode: ArtifactShareMode) {
 
 /**
  * A version's page dressed in Agora's kit (in the app's theme when it says which, else the reader's),
- * with the headers that keep its scripts away from the app.
+ * with the headers that keep its scripts away from the app. `still`: as a thumbnail (stillArtifact).
  */
-export async function artifactResponse(path: string, cache: "private" | "no-store", theme?: ArtifactTheme) {
-  return new Response(withArtifactKit(await Bun.file(path).text(), theme), {
+export async function artifactResponse(path: string, cache: "private" | "no-store", theme?: ArtifactTheme, still = false) {
+  const page = withArtifactKit(await Bun.file(path).text(), theme);
+  return new Response(still ? stillArtifact(page) : page, {
     headers: {
       "Content-Type": "text/html; charset=utf-8",
       "Content-Security-Policy": ARTIFACT_CSP,
