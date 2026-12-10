@@ -13,6 +13,7 @@ use tauri::{
   webview::NewWindowResponse, AppHandle, Manager, RunEvent, Theme, TitleBarStyle, Url, WebviewUrl, WebviewWindow,
   WebviewWindowBuilder, WindowEvent,
 };
+use tauri::utils::config::BackgroundThrottlingPolicy;
 use tauri_plugin_opener::OpenerExt;
 
 pub const MAIN: &str = "main";
@@ -87,6 +88,9 @@ fn main_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     .title_bar_style(TitleBarStyle::Overlay)
     .hidden_title(true)
     .initialization_script(INIT_SCRIPT)
+    // Hidden behind other windows for about five minutes, WebKit suspends the page: the live stream,
+    // notifications and the Dock badge stop until it is shown again, and a running session looks frozen.
+    .background_throttling(BackgroundThrottlingPolicy::Disabled)
     // Files dragged from the Finder go to the page (the conversation's and the code session's drop
     // zones): Tauri's own drop handler would take them first and the page would never see them.
     .disable_drag_drop_handler()
