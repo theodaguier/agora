@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { artifactKitCss, withArtifactKit } from "@agora/core";
+import { artifactKitCss, stillArtifact, withArtifactKit } from "@agora/core";
 import { ARTIFACT_CSP, canOpen } from "./artifacts";
 
 describe("artifact access", () => {
@@ -39,5 +39,21 @@ describe("Agora kit", () => {
     expect(artifactKitCss("dark")).toContain("--background:#17181a");
     expect(artifactKitCss("dark")).not.toContain("prefers-color-scheme");
     expect(artifactKitCss()).toContain("prefers-color-scheme:dark");
+  });
+});
+
+describe("still thumbnail", () => {
+  test("media no longer plays by itself, whatever the attribute's spelling", () => {
+    const out = stillArtifact(`<html><head></head><body><video controls autoplay muted loop src="a.mp4"></video><audio AUTOPLAY="autoplay"></audio><video autoplay></video></body></html>`);
+    expect(out).not.toMatch(/autoplay/i);
+    expect(out).toContain(`<video controls muted loop src="a.mp4">`);
+  });
+
+  test("animations stop, ahead of the page so a page being written only grows", () => {
+    const partial = stillArtifact("<!doctype html><html><head><style>p{animation:spin 1s infinite}</style></head><body><p>a");
+    const more = stillArtifact("<!doctype html><html><head><style>p{animation:spin 1s infinite}</style></head><body><p>ab</p>");
+    expect(more.startsWith(partial)).toBe(true);
+    expect(partial).toContain("<head><style id=\"agora-still\">");
+    expect(partial).toContain("animation-iteration-count:1!important");
   });
 });

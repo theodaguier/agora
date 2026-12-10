@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { previewFileName, readPreviews, SCREEN_DEVICES, withArtifactKit, type PreviewRef, type ScreenDevice } from "@agora/core";
+import { previewFileName, readPreviews, SCREEN_DEVICES, stillArtifact, withArtifactKit, type PreviewRef, type ScreenDevice } from "@agora/core";
 import { useIsDark } from "@/lib/theme";
 import { common } from "@agora/core/i18n";
 import { useWide } from "@/components/CodeSession";
@@ -147,21 +147,30 @@ export function ArtifactTile({
   );
 }
 
-/** A page drawn 720 px wide, then shrunk to its box: wide enough to lay out, narrow enough to read. */
+/**
+ * A page drawn 720 px wide, then shrunk to its box: wide enough to lay out, narrow enough to read.
+ * Its frame exists only while the card is on screen: a long thread holds many, each a whole page.
+ */
 function Thumb({ page }: { page: (style: CSSProperties) => ReactNode }) {
   const box = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
+  const [shown, setShown] = useState(false);
   useLayoutEffect(() => {
     const el = box.current;
     if (!el) return;
-    const observer = new ResizeObserver(([entry]) => setSize({ width: entry!.contentRect.width, height: entry!.contentRect.height }));
-    observer.observe(el);
-    return () => observer.disconnect();
+    const resize = new ResizeObserver(([entry]) => setSize({ width: entry!.contentRect.width, height: entry!.contentRect.height }));
+    resize.observe(el);
+    const view = new IntersectionObserver(([entry]) => setShown(entry!.isIntersecting), { rootMargin: "400px 0px" });
+    view.observe(el);
+    return () => {
+      resize.disconnect();
+      view.disconnect();
+    };
   }, []);
   const scale = size.width ? size.width / THUMB_WIDTH : 0;
   return (
     <div ref={box} className="pointer-events-none h-full overflow-hidden" aria-hidden>
-      {scale > 0 && page({ width: THUMB_WIDTH, height: size.height / scale, transform: `scale(${scale})`, transformOrigin: "top left" })}
+      {shown && scale > 0 && page({ width: THUMB_WIDTH, height: size.height / scale, transform: `scale(${scale})`, transformOrigin: "top left" })}
     </div>
   );
 }
@@ -195,8 +204,8 @@ export function PreviewCard({
   // Once saved, the artifact opens full size, in a tab of its own; while written, the panel follows it.
   const open = artifactId && !writing ? () => openFull(artifactId) : onOpen;
   const page =
-    html !== undefined ? (style: CSSProperties) => <HtmlFrame html={withArtifactKit(html, theme)} done={!writing} style={style} />
-    : artifactId ? (style: CSSProperties) => <ArtifactFrame src={artifactContentUrl(artifactId, version, theme)} title={title} style={style} />
+    html !== undefined ? (style: CSSProperties) => <HtmlFrame html={stillArtifact(withArtifactKit(html, theme))} done={!writing} style={style} />
+    : artifactId ? (style: CSSProperties) => <ArtifactFrame src={artifactContentUrl(artifactId, version, theme, true)} title={title} style={style} />
     : null;
   if (gone) return <p className={cn("text-xs text-subtle-foreground", className)}>{t.deleted(title || t.untitled)}</p>;
   return (
@@ -564,16 +573,16 @@ export function useOpenArtifact() {
   return (artifactId: string) => (desktop ? openHere(tabPath.artifact(artifactId), true) : navigate({ to: "/artifacts/$artifactId", params: { artifactId } }));
 }
 
-/** An artifact's latest version, in the app's palette (the gallery's pictures). */
+/** An artifact's latest version, in the app's palette, still (the gallery's pictures). */
 export function ArtifactPageFrame({ artifactId, title, style }: { artifactId: string; title: string; style: CSSProperties }) {
   const theme = useIsDark() ? "dark" : "light";
-  return <ArtifactFrame src={artifactContentUrl(artifactId, undefined, theme)} title={title} style={style} />;
+  return <ArtifactFrame src={artifactContentUrl(artifactId, undefined, theme, true)} title={title} style={style} />;
 }
 
 /** An artifact's latest version as a picture (the gallery): the page at a computer's width, scaled to the box. */
 export function ArtifactThumbnail({ artifactId, title }: { artifactId: string; title: string }) {
   const theme = useIsDark() ? "dark" : "light";
-  return <Thumb page={(style) => <ArtifactFrame src={artifactContentUrl(artifactId, undefined, theme)} title={title} style={style} />} />;
+  return <Thumb page={(style) => <ArtifactFrame src={artifactContentUrl(artifactId, undefined, theme, true)} title={title} style={style} />} />;
 }
 
 /** A click on a link to elsewhere does nothing; one to a section of the page scrolls to it. */

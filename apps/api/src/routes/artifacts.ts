@@ -51,14 +51,14 @@ export const artifacts = new Hono<AppEnv>()
     await deleteArtifact(row);
     return c.body(null, 204);
   })
-  /** A version's page (`?v=`), the latest without it: what the app's frame loads. */
+  /** A version's page (`?v=`), the latest without it: what the app's frame loads (`?still`: a thumbnail's, that doesn't play). */
   .get("/:id/content", async (c) => {
     const row = await artifactById(c.req.param("id"));
     if (!row || !(await canOpen(row, c.get("user").id))) return c.json({ error: "not_found" }, 404);
     const v = versionParam(c.req.query("v"));
     const file = await versionFile(row.id, v);
     if (!file) return c.json({ error: "not_found" }, 404);
-    return artifactResponse(file.path, v === undefined ? "no-store" : "private", artifactTheme(c.req.query("theme")));
+    return artifactResponse(file.path, v === undefined ? "no-store" : "private", artifactTheme(c.req.query("theme")), c.req.query("still") !== undefined);
   });
 
 /** The artifact a share link names, and the reader's session, when the reader may open it. */
