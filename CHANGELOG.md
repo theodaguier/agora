@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.116.12 — 2026-12-11
+
+### Fixes
+- **api**: connectors that stop come back in code sessions (#271)
+
 ## v0.116.11 — 2026-12-11
 
 ### Fixes
