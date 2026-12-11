@@ -1,11 +1,11 @@
 import { setPriority } from "node:os";
 import { and, desc, eq, getTableColumns, inArray, sql } from "drizzle-orm";
-import { mkdir, readdir, readFile, realpath, rm } from "node:fs/promises";
+import { mkdir, readdir, readFile, realpath, rename, rm } from "node:fs/promises";
 import { basename, isAbsolute, join, resolve, sep } from "node:path";
 import type { Subprocess } from "bun";
 import { CODE_ENGINE_NAMES, CODE_PRIORITIES, codeEngineModes, codeInstructionText, type CodeApproval, type CodeIssue, type CodePriority, type CodePullRequest, type CodeEngine, type CodeApprovalAnswer, type CodeCommand, type CodeFile, type CodeGitAction, type CodePermissionMode, type CodeQuestion, type CodeSession, type CodeSessionDetail, type CodeSessionStatus, type CodeStep, type CodeUsage } from "@agora/core";
 import { activateClaudeAccount, activeClaudeAccountId, claudeAccessToken, claudeCodeEnv, claudeProfiles } from "./claude-accounts";
-import { reasoningArgs, resultUsage, sessionExists, workspace, type ClaudeResult } from "./claude-code";
+import { claudeProjectsDir, projectSlug, reasoningArgs, resultUsage, sessionExists, sessionLog, workspace, type ClaudeResult } from "./claude-code";
 import type { Reasoning } from "./hermes";
 import { engineBin, headlessEngine, type HeadlessEngine } from "./code-engines";
 import { whenBranchFree as waitForBranch } from "./code-branch-wait";
@@ -22,7 +22,7 @@ import { addHostForAgent, hostsFor, openSshForRun, sshNote, testHostForAgent, ty
 import { readLines } from "./lines";
 import { defineMessages, tr } from "./i18n";
 import { serverOrcaReady } from "./server-orca";
-import { serverTarget, killOn, machineGithubAccess, machinePlace, machineRoot, MachineError, mustOn, orcaAgentPane, orcaWorktree, q, remoteEngineBin, removeOrcaWorktree, reverseTunnel, runOn, setOrcaCard, spawnOn, writeOn, type HostRow, type OrcaCardStatus } from "./code-machine";
+import { serverTarget, codeMachine, fetchFileFrom, killOn, machineEngines, machineGithubAccess, machinePlace, machineRoot, MachineError, mustOn, sendFileTo, orcaAgentPane, orcaWorktree, q, remoteEngineBin, removeOrcaWorktree, reverseTunnel, runOn, setOrcaCard, spawnOn, writeOn, type HostRow, type OrcaCardStatus } from "./code-machine";
 import { postEvent } from "./messages";
 import { ARTIFACT_PAGE_RULES, postArtifact } from "./previews";
 import { INLINE_IMAGE, MAX_INLINE_IMAGES, type AttachmentRow } from "./prompt";
@@ -512,6 +512,7 @@ async function save(s: Live) {
         fast: r.fast,
         permissions: r.permissions,
         cwd: r.cwd,
+        hostId: r.hostId,
         git: r.git,
         worktree: r.worktree,
         account: r.account,
@@ -1576,6 +1577,190 @@ export async function switchCodeSessionAccount(id: string, accountId: string | n
 
 const RESUME = "Tu avais été arrêté par la limite de l'abonnement : reprends exactement là où tu t'étais arrêté.";
 
+/* ---------- moving to another machine ---------- */
+
+const moveMessages = defineMessages({
+  en: {
+    moved: (from: string, to: string, branch: string) => `Moved from ${from} to ${to}: branch ${branch} pushed to GitHub, the conversation goes with it.`,
+    sameMachine: "The session already runs there.",
+    claudeOnly: "Only Claude Code sessions move to another machine.",
+    repoOnly: "Only sessions working on a GitHub repository move to another machine.",
+    gone: "This session's worktree was deleted: give it an instruction first, it makes a new one where it is.",
+    noClaude: (machine: string) => `Claude Code isn't installed on ${machine}.`,
+    notStopped: "Its run did not stop: try again in a moment.",
+  },
+  fr: {
+    moved: (from: string, to: string, branch: string) => `Déplacée de ${from} vers ${to} : branche ${branch} poussée sur GitHub, la conversation suit.`,
+    sameMachine: "La session tourne déjà là.",
+    claudeOnly: "Seules les sessions Claude Code changent de machine.",
+    repoOnly: "Seules les sessions sur un dépôt GitHub changent de machine.",
+    gone: "Le worktree de cette session a été supprimé : donne-lui d'abord une instruction, elle en refait un là où elle est.",
+    noClaude: (machine: string) => `Claude Code n'est pas installé sur ${machine}.`,
+    notStopped: "Son tour ne s'est pas arrêté : réessaie dans un instant.",
+  },
+});
+
+/** What the session is told when it moved in the middle of its work. */
+const MOVED = (machine: string) =>
+  `Ta session vient d'être déplacée sur ${machine} : nouveau dossier de travail, même branche, tout ce que tu avais fait est commité et poussé. Ce que tu avais lancé (serveurs, navigateur) ne tourne plus. Reprends exactement là où tu t'étais arrêté.`;
+
+const STOP_WAIT_MS = 60_000;
+
+/** Its run stopped (its instructions kept for after) and its warm process gone, with what it started. */
+async function halt(s: Live, from: HostRow | null) {
+  const kept = { outbox: [...s.outbox], held: [...s.held] };
+  if (s.running) {
+    await stopCodeSession(s.row.id, s.row.conversationId);
+    const until = Date.now() + STOP_WAIT_MS;
+    while (s.running && Date.now() < until) await Bun.sleep(250);
+    if (s.running) throw new CodeSessionError("busy", tr(moveMessages).notStopped);
+  }
+  const proc = s.proc;
+  if (proc) {
+    cool(s);
+    proc.kill();
+    await Promise.race([proc.exited, Bun.sleep(15_000)]);
+  }
+  if (!from) stopLeftovers((await sessionProcesses()).get(s.row.id) ?? []);
+  s.outbox.push(...kept.outbox.filter((m) => !s.outbox.includes(m)));
+  s.held.push(...kept.held.filter((m) => !s.held.includes(m)));
+}
+
+/** Where a session's conversation waits on its new machine until its next run puts it beside its directory. */
+const inboxOf = async (h: HostRow | null, id: string) => `${await machineRoot(h ?? serverTarget)}/moves/${id}.jsonl`;
+
+/** The file of its Claude Code conversation where it ran; null when it never ran. */
+async function conversationFile(h: HostRow | null, id: string) {
+  if (!h) return sessionLog(id);
+  const out = await runOn(h, `ls "\${CLAUDE_CONFIG_DIR:-$HOME/.claude}"/projects/*/${id}.jsonl 2>/dev/null | head -1`);
+  return out.stdout.trim() || null;
+}
+
+/** Its conversation copied from where it ran to its new machine's inbox (through the server between two machines), then removed there. */
+async function carryConversation(from: HostRow | null, to: HostRow | null, id: string) {
+  const file = await conversationFile(from, id);
+  if (!file) return;
+  const inbox = await inboxOf(to, id);
+  if (!from && to) await sendFileTo(to, file, inbox);
+  else if (from && !to) await fetchFileFrom(from, file, inbox);
+  else if (from && to) {
+    const transit = join(await workspace(), "moves", `${id}.transit.jsonl`);
+    try {
+      await fetchFileFrom(from, file, transit);
+      await sendFileTo(to, transit, inbox);
+    } finally {
+      await rm(transit, { force: true });
+    }
+  }
+  if (from) await runOn(from, `rm -f ${q(file)}`).catch(() => {});
+  else await rm(file, { force: true });
+}
+
+/**
+ * Before a run: a conversation brought by a move goes beside its working directory, where Claude
+ * Code looks for it (projects/<its real path>), so the run resumes it with everything it knew.
+ */
+async function adoptConversation(s: Live, host: HostRow | null): Promise<boolean> {
+  const r = s.row;
+  const inbox = await inboxOf(host, r.id);
+  try {
+    if (host) {
+      const dest = `"\${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/$(cd ${q(r.cwd)} && pwd -P | sed 's/[^a-zA-Z0-9]/-/g')"`;
+      const out = await mustOn(host, `[ -f ${q(inbox)} ] || exit 0; d=${dest}; mkdir -p "$d" && mv -f ${q(inbox)} "$d/${r.id}.jsonl" && echo adopted`);
+      return out.trim() === "adopted";
+    }
+    if (!(await Bun.file(inbox).exists())) return false;
+    const dir = join(claudeProjectsDir(), projectSlug(await realpath(r.cwd)));
+    await mkdir(dir, { recursive: true });
+    await rename(inbox, join(dir, `${r.id}.jsonl`));
+    return true;
+  } catch (err) {
+    console.error("code session: adopt conversation", err);
+    return false;
+  }
+}
+
+/**
+ * Its owner moves the session to another machine (their Mac, one of Settings › Machines) or back to
+ * the server (`hostId` null). Its run stops, what it changed is committed and pushed on its branch,
+ * its Claude Code conversation is copied there and its old worktree removed: the next run makes a
+ * worktree of the branch there and resumes the conversation, as if it had always been there. In the
+ * middle of its work, it is told and goes on.
+ */
+export async function moveCodeSession(id: string, hostId: string | null, by: { id: string; name: string }, conversationId?: string) {
+  const s = await load(id, conversationId);
+  const r = s.row;
+  const m = tr(moveMessages);
+  if (r.engine !== "claude") throw new CodeSessionError("invalid", m.claudeOnly);
+  const repo = r.repo;
+  const wt = r.worktree;
+  if (!repo || !wt) throw new CodeSessionError("invalid", m.repoOnly);
+  if (wt.removedAt) throw new CodeSessionError("gone", m.gone);
+  if (s.gitBusy) throw new CodeSessionError("busy");
+  if ((r.hostId ?? null) === hostId) throw new CodeSessionError("invalid", m.sameMachine);
+  const from = await hostOf(s);
+  let to: HostRow | null = null;
+  try {
+    to = hostId ? await codeMachine({ id: hostId }, by.id) : null;
+  } catch (err) {
+    if (err instanceof MachineError) throw new CodeSessionError("invalid", err.message);
+    throw err;
+  }
+  if (to && !machineEngines(to).includes("claude")) throw new CodeSessionError("invalid", m.noClaude(to.name));
+  const wasRunning = s.running;
+  s.gitBusy = true;
+  touch(s, [], true);
+  let branch = wt.branch;
+  try {
+    await halt(s, from);
+    const made = !r.cwd.includes("/pending-");
+    try {
+      if (made) {
+        // Everything it did goes with it: committed as it is, pushed on its branch.
+        await onPlace(from ? machinePlace(from) : null, async () => {
+          const git = await readGit(r.cwd);
+          branch = git?.branch || branch;
+          if (git?.changes) await gitOps.commit(r.cwd, `wip: ${r.title.slice(0, 60)}`);
+          await gitOps.push(r.cwd);
+        });
+      }
+      await carryConversation(from, to, r.id);
+    } catch (err) {
+      if (!(err instanceof GitError) && !(err instanceof MachineError)) throw err;
+      gitStep(s, "worktree", false, err.message, by.name);
+      throw new CodeSessionError("git", err.message);
+    }
+    // The old worktree goes (the branch stays in its clone): it is the new one that works now.
+    if (made) {
+      const root = await workspace();
+      const old = from ?? (wt.orca ? serverTarget : null);
+      await (old ? removeOrcaWorktree(old, r.cwd) : r.cwd.startsWith(worktreesDir(root) + sep) ? removeWorktree(wt.clone ?? cloneDir(root, repo), r.cwd) : Promise.resolve()).catch((err) =>
+        console.error("code session: move, old worktree", err),
+      );
+    }
+    const fromName = from?.name ?? serverTarget.name;
+    const root = to ? await machineRoot(to) : await workspace();
+    const clone = to ? null : cloneDir(root, repo);
+    r.hostId = to?.id ?? null;
+    s.host = to;
+    if (to) machineNames.set(to.id, to.name);
+    r.cwd = to ? `${root}/worktrees/pending-${r.id.slice(0, 8)}` : join(worktreesDir(root), `${repo.split("/")[1]}-${r.id.slice(0, 8)}`);
+    s.transcript.cwd = r.cwd;
+    r.worktree = { branch, removedAt: null, ...(clone && { clone }) };
+    s.prepare = { repo, branch, clone };
+    if (r.git) r.git = { ...r.git, changes: 0, files: [] };
+    gitStep(s, "worktree", true, m.moved(fromName, to?.name ?? serverTarget.name, branch), by.name);
+  } finally {
+    s.gitBusy = false;
+    touch(s, [], true);
+    await save(s);
+    await flush(s);
+  }
+  if (wasRunning) instruct(s, { text: MOVED(to?.name ?? serverTarget.name), by: by.name });
+  else if (s.outbox.length && !s.running) start(s);
+  return summary(s);
+}
+
 /** At startup: the runs the previous process had under way died with it. */
 export async function recoverCodeSessions() {
   const rows = await db.select({ id: schema.codeSession.id }).from(schema.codeSession).where(inArray(schema.codeSession.status, ["running", "waiting"]));
@@ -1994,6 +2179,12 @@ async function execute(s: Live, id: number): Promise<void> {
   } else if (r.worktree?.branch && !r.worktree.removedAt) {
     // Its branch was taken by another session meanwhile (prepareWorktree's release): back on it when free.
     await reattachBranch(r.cwd, r.worktree.branch).catch(() => false);
+  }
+  // A conversation brought by a move: resumed beside its new directory, on its branch as it was pushed
+  // from where it ran (a clone here may hold an older copy of the branch, from an earlier stay).
+  if (r.engine === "claude" && (await adoptConversation(s, host))) {
+    await onPlace(host ? machinePlace(host) : null, () => gitOps.pull(r.cwd)).catch((err) => console.error("code session: move, pull", err));
+    await refreshGit(s);
   }
   // Started by a bot: it can ask that bot a question (ask_bot, answered on its stdin like a permission).
   const [bot] = r.agentId

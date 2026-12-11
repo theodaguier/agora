@@ -1,4 +1,6 @@
 import { eq } from "drizzle-orm";
+import { mkdir } from "node:fs/promises";
+import { dirname } from "node:path";
 import type { Subprocess } from "bun";
 import type { CodeMachineChoice, CodeMachineTools } from "@agora/core";
 import { branchBusyError, githubEnv, githubToken, type GitPlace } from "./code-git";
@@ -181,6 +183,42 @@ export async function killOn(h: HostRow, pidFile: string) {
 /** Writes a file of the machine, only its user may read it, its folder made first. */
 export async function writeOn(h: HostRow, path: string, content: string | Uint8Array<ArrayBuffer>, mode = "600") {
   await mustOn(h, `umask 077; mkdir -p "$(dirname ${q(path)})" && cat > ${q(path)}.tmp && chmod ${mode} ${q(path)}.tmp && mv -f ${q(path)}.tmp ${q(path)}`, { stdin: content });
+}
+
+const TRANSFER_MS = 60 * 60_000;
+
+/**
+ * A large file of the server copied to the machine (a session's conversation can weigh a gigabyte):
+ * compressed on the way, streamed, never held in memory, written under a temporary name then renamed.
+ */
+export async function sendFileTo(h: HostRow, local: string, remote: string) {
+  const gzip = Bun.spawn(["gzip", "-c", local], { stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+  const script = `umask 077; mkdir -p "$(dirname ${q(remote)})" && gzip -dc > ${q(remote)}.tmp && mv -f ${q(remote)}.tmp ${q(remote)}`;
+  const run = (argv: string[], env: Record<string, string | undefined>) =>
+    Bun.spawn(argv, { env, stdin: gzip.stdout, stdout: "ignore", stderr: "pipe", timeout: TRANSFER_MS });
+  const finish = async (proc: Subprocess<ReadableStream<Uint8Array>, "ignore", "pipe">) => {
+    const [code, zipped, err] = await Promise.all([proc.exited, gzip.exited, new Response(proc.stderr).text()]);
+    if (zipped !== 0) throw new MachineError(`${h.name}: ${local} could not be read.`);
+    if (code !== 0) throw new MachineError(`${h.name}: ${lastLines(err) || `exit ${code}`}`);
+  };
+  if (h.id === SERVER_ID) return finish(run(["/bin/sh", "-c", script], childEnv()));
+  return withAccess(h, (access) => finish(run([...sshArgs(access, h, true), remoteCommand(script)], access.env(childEnv()))));
+}
+
+/** The other way: a large file of the machine copied to the server, compressed and streamed. */
+export async function fetchFileFrom(h: HostRow, remote: string, local: string) {
+  await mkdir(dirname(local), { recursive: true });
+  const read = `gzip -c ${q(remote)}`;
+  const take = async (source: Subprocess<"ignore", "pipe", "pipe">) => {
+    const write = Bun.spawn(["/bin/sh", "-c", `umask 077; gzip -dc > "$0.tmp" && mv -f "$0.tmp" "$0"`, local], { stdin: source.stdout, stdout: "ignore", stderr: "pipe", timeout: TRANSFER_MS });
+    const [code, written, err] = await Promise.all([source.exited, write.exited, new Response(source.stderr).text()]);
+    if (code !== 0) throw new MachineError(`${h.name}: ${lastLines(err) || `exit ${code}`}`);
+    if (written !== 0) throw new MachineError(`${local} could not be written.`);
+  };
+  if (h.id === SERVER_ID) return take(Bun.spawn(["/bin/sh", "-c", read], { env: childEnv(), stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: TRANSFER_MS }));
+  return withAccess(h, (access) =>
+    take(Bun.spawn([...sshArgs(access, h, true), remoteCommand(read)], { env: access.env(childEnv()), stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: TRANSFER_MS })),
+  );
 }
 
 /** A text file of the machine; null when it can't be read. */

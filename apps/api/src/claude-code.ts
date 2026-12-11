@@ -184,12 +184,23 @@ function sessionUuid(key: string) {
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`;
 }
 
+/** Where Claude Code keeps its conversations on the server, one folder per working directory. */
+export const claudeProjectsDir = () => join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"), "projects");
+
+/** The file of a Claude Code conversation on the server; null when it has none. */
+export async function sessionLog(id: string) {
+  const projects = claudeProjectsDir();
+  for await (const log of new Bun.Glob(`*/${id}.jsonl`).scan({ cwd: projects, onlyFiles: true })) return join(projects, log);
+  return null;
+}
+
 /** An existing session is resumed (--resume); otherwise it is created under this id (--session-id). */
 export async function sessionExists(id: string) {
-  const projects = join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"), "projects");
-  for await (const _ of new Bun.Glob(`*/${id}.jsonl`).scan({ cwd: projects, onlyFiles: true })) return true;
-  return false;
+  return !!(await sessionLog(id));
 }
+
+/** The folder of a working directory's conversations: its real path, every other character than a letter or digit a dash. */
+export const projectSlug = (realCwd: string) => realCwd.replace(/[^a-zA-Z0-9]/g, "-");
 
 /**
  * Where Claude Code writes what a tool returned as a file (an image from a connector):

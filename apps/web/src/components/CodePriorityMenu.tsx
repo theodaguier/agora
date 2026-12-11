@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { CODE_PRIORITIES, CODE_PRIORITY_KEYS, codeSessionState, type CodePriority, type CodeSession } from "@agora/core";
 import { codeSessions } from "@agora/core/i18n";
 import type { ReactElement } from "react";
+import { CodeMoveSub } from "@/components/CodeMoveMenu";
 import { CodePriorityIcon, CodeStateIcon } from "@/components/CodeSessionMarks";
 import { MoreIcon, TrashIcon } from "@/components/icons";
 import { Button } from "@/components/ui/button";
@@ -162,6 +163,7 @@ export function CodeSessionActionsMenu({ session }: { session: CodeSession }) {
               {stop.isPending ? t.stopping : t.stop}
             </DropdownMenuItem>
           )}
+          <CodeMoveSub session={session} />
         </DropdownMenuGroup>
         <DropdownMenuSeparator />
         <DropdownMenuItem variant="destructive" disabled={remove.isPending} onClick={() => void confirmDelete()}>

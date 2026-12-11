@@ -76,6 +76,7 @@ import { DetailHeader } from "@/components/TwoPane";
 import { EarlierSteps, LiveAction, PhaseActivity, SessionResultCard, sessionOver, sessionStream, useSince, type Phase, type StreamItem } from "@/components/sessions/work";
 import { Shimmer } from "@/components/ai-elements/shimmer";
 import { TaskStatusIcon } from "@/components/Marks";
+import { CodeMoveSub } from "@/components/CodeMoveMenu";
 import { CodePriorityIcon, CodeStateIcon, IssueIcon, STATE_TONE } from "@/components/CodeSessionMarks";
 import { PriorityIcon } from "@/components/Marks";
 import { matches as matchesShortcut, shortcuts, tabShortcut, useDecisionKeys, type Shortcut } from "@/lib/shortcuts";
@@ -1561,6 +1562,7 @@ function SessionMenu({ conversationId, session, owner, onDeleted, quiet }: { con
                   {session.parked ? t.unpark : t.park}
                 </DropdownMenuItem>
               )}
+              <CodeMoveSub session={session} />
             </DropdownMenuGroup>
           )}
           {links && (

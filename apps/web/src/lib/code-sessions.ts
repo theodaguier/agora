@@ -174,6 +174,10 @@ export const codeAccountsQuery = (conversationId: string) =>
 export const switchCodeSessionAccount = (conversationId: string, id: string, accountId: string | null) =>
   api<CodeSession>(path(conversationId, `/${encodeURIComponent(id)}/account`), { method: "PUT", body: JSON.stringify({ id: accountId }) });
 
+/** Moves it to another machine (null: Agora's server): its branch pushed, its conversation copied, it goes on there. */
+export const moveCodeSession = (conversationId: string, id: string, hostId: string | null) =>
+  api<CodeSession>(path(conversationId, `/${encodeURIComponent(id)}/move`), { method: "POST", body: JSON.stringify({ hostId }) });
+
 /** Its owner is done with it: its worktree is deleted (the branch stays in the clone). */
 export const removeCodeSessionWorktree = (conversationId: string, id: string) =>
   api<CodeSession>(path(conversationId, `/${encodeURIComponent(id)}/worktree`), { method: "DELETE" });
