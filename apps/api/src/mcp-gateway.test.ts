@@ -37,6 +37,27 @@ server.registerTool("drop_all", { description: "excluded" }, async () => ({ cont
 await server.connect(new StdioServerTransport());
 `;
 
+/** Killed on its first start when FLAKY_MARKER doesn't exist yet; its crash tool kills it (SIGTERM, exit 143). */
+const FLAKY_SERVER = String.raw`
+const fs = await import("node:fs");
+if (process.env.FLAKY_MARKER && !fs.existsSync(process.env.FLAKY_MARKER)) {
+  fs.writeFileSync(process.env.FLAKY_MARKER, "1");
+  process.kill(process.pid, "SIGTERM");
+}
+const { McpServer } = await import(process.env.SDK + "/server/mcp.js");
+const { StdioServerTransport } = await import(process.env.SDK + "/server/stdio.js");
+const server = new McpServer({ name: "flaky", version: "1" });
+server.registerTool("pid", { description: "its process" }, async () => ({ content: [{ type: "text", text: String(process.pid) }] }));
+server.registerTool("crash", { description: "dies" }, async () => process.kill(process.pid, "SIGTERM"));
+await server.connect(new StdioServerTransport());
+`;
+
+function flakyServer(marker?: string): EngineMcpServer {
+  const dir = mkdtempSync(join(tmpdir(), "agora-flaky-mcp-"));
+  writeFileSync(join(dir, "server.mjs"), FLAKY_SERVER);
+  return { name: "flaky", command: process.execPath, args: [join(dir, "server.mjs")], env: { SDK: sdk, ...(marker && { FLAKY_MARKER: marker }) } };
+}
+
 let http: ReturnType<typeof Bun.serve>;
 let sse: HttpServer;
 let gateway: ReturnType<typeof Bun.serve>;
@@ -153,6 +174,36 @@ describe("MCP gateway", () => {
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }),
     });
     expect(res.status).toBe(403);
+    await grant.revoke();
+  });
+
+  test("starts a server that stopped again, the engine keeping its session", async () => {
+    const grant = grantMcp("default", [flakyServer()]);
+    const client = await connect("flaky", grant.token);
+    const before = text(await client.callTool({ name: "pid", arguments: {} }));
+    await expect(client.callTool({ name: "crash", arguments: {} })).rejects.toThrow(/stopped/);
+    const after = text(await client.callTool({ name: "pid", arguments: {} }));
+    expect(after).not.toBe(before);
+    expect((await client.listTools()).tools.map((t) => t.name)).toEqual(["pid", "crash"]);
+    await client.close();
+    await grant.revoke();
+  });
+
+  test("starts a server that stopped on its first start once more", async () => {
+    const marker = join(mkdtempSync(join(tmpdir(), "agora-flaky-marker-")), "started");
+    const grant = grantMcp("default", [flakyServer(marker)]);
+    const client = await connect("flaky", grant.token);
+    expect(Number(text(await client.callTool({ name: "pid", arguments: {} })))).toBeGreaterThan(0);
+    await client.close();
+    await grant.revoke();
+  });
+
+  test("gives up on a server that keeps stopping", async () => {
+    const grant = grantMcp("default", [flakyServer()]);
+    const client = await connect("flaky", grant.token);
+    for (let i = 0; i < 4; i++) await expect(client.callTool({ name: "crash", arguments: {} })).rejects.toThrow(/stopped/);
+    await expect(client.callTool({ name: "pid", arguments: {} })).rejects.toThrow(/could not start again/);
+    await client.close();
     await grant.revoke();
   });
 

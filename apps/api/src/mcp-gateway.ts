@@ -33,6 +33,7 @@ type Session = {
   id: string;
   token: string;
   server: EngineMcpServer;
+  profile: string;
   upstream: Transport;
   pending: Map<Id, (msg: JSONRPCMessage) => void>;
   /** The engine's open response streams: notifications from the server go to them. */
@@ -40,6 +41,13 @@ type Session = {
   closed: boolean;
   /** Last lines a local server wrote on stderr, for its errors. */
   stderr: string;
+  /** The engine's initialize request, replayed when its server is started again. */
+  init: Json | null;
+  /** Its server stopped: the next request starts it again (revive), the engine keeps its session. */
+  down: string | null;
+  /** When it was started again, for REVIVE_LIMIT. */
+  revivals: number[];
+  reviving: Promise<JSONRPCMessage | null> | null;
 };
 
 const grants = new Map<string, Grant>();
@@ -126,24 +134,26 @@ function upstreamOf(s: EngineMcpServer, profile: string): Transport {
   return s.sse ? new SSEClientTransport(url, { fetch: serverFetch(s) }) : new StreamableHTTPClientTransport(url, { fetch: serverFetch(s) });
 }
 
-async function openSession(token: string, grant: Grant, server: EngineMcpServer): Promise<Session> {
-  const upstream = upstreamOf(server, grant.profile);
-  const s: Session = {
-    id: crypto.randomUUID(),
-    token,
-    server,
-    upstream,
-    pending: new Map(),
-    streams: new Set(),
-    closed: false,
-    stderr: "",
-  };
+/**
+ * A server that stops (a local command that crashed or was killed, a remote one that dropped the
+ * connection) is started again on the next request, its initialize replayed: the engine keeps its
+ * session and its tools. An engine doesn't reconnect a connector on its own (a warm code session
+ * would keep it lost for good). At most REVIVE_LIMIT starts a minute, then it stays down until one.
+ */
+const REVIVE_LIMIT = 3;
+const REVIVE_WINDOW_MS = 60_000;
+
+/** Its server reached, the way it is declared; what came from a server replaced since is ignored. */
+async function connect(s: Session) {
+  const upstream = upstreamOf(s.server, s.profile);
+  s.upstream = upstream;
   if (upstream instanceof StdioClientTransport) {
     upstream.stderr?.on("data", (chunk: Buffer) => {
-      s.stderr = (s.stderr + chunk.toString()).slice(-2000);
+      if (s.upstream === upstream) s.stderr = (s.stderr + chunk.toString()).slice(-2000);
     });
   }
   upstream.onmessage = (msg: Json) => {
+    if (s.upstream !== upstream) return;
     if ("id" in msg && msg.id !== null && ("result" in msg || "error" in msg)) {
       const resolve = s.pending.get(msg.id);
       s.pending.delete(msg.id);
@@ -159,19 +169,84 @@ async function openSession(token: string, grant: Grant, server: EngineMcpServer)
     for (const write of s.streams) write(msg as JSONRPCMessage);
   };
   upstream.onclose = () => {
-    if (s.closed) return;
+    if (s.closed || s.upstream !== upstream) return;
     const why = s.stderr.trim().split("\n").at(-1);
-    for (const [rid, resolve] of s.pending) resolve(rpcError(rid, -32000, `Connector ${server.name} stopped${why ? `: ${why}` : ""}`));
+    s.down = `Connector ${s.server.name} stopped${why ? `: ${why}` : ""}`;
+    console.error(`mcp gateway: ${s.down}`);
+    for (const [rid, resolve] of s.pending) resolve(rpcError(rid, -32000, s.down));
     s.pending.clear();
-    void closeSession(s.id);
   };
   upstream.onerror = (err) => {
-    if (!s.closed) console.error(`mcp gateway: ${server.name}`, err.message);
+    if (!s.closed && s.upstream === upstream) console.error(`mcp gateway: ${s.server.name}`, err.message);
   };
   await upstream.start();
+}
+
+async function openSession(token: string, grant: Grant, server: EngineMcpServer): Promise<Session> {
+  const s: Session = {
+    id: crypto.randomUUID(),
+    token,
+    server,
+    profile: grant.profile,
+    upstream: null as unknown as Transport,
+    pending: new Map(),
+    streams: new Set(),
+    closed: false,
+    stderr: "",
+    init: null,
+    down: null,
+    revivals: [],
+    reviving: null,
+  };
+  await connect(s);
   sessions.set(s.id, s);
   grant.sessions.add(s.id);
   return s;
+}
+
+/** One message to the server, its answer (an error when it can't be sent or the server stops meanwhile). */
+function exchange(s: Session, msg: Json): Promise<JSONRPCMessage> {
+  return new Promise<JSONRPCMessage>((resolve) => {
+    s.pending.set(msg.id, resolve);
+    s.upstream.send(msg as JSONRPCMessage).catch((err: Error) => {
+      s.pending.delete(msg.id);
+      resolve(rpcError(msg.id, -32000, `Connector ${s.server.name}: ${err.message}`));
+    });
+  });
+}
+
+/** Starts a stopped server again and replays the engine's initialize: its answer, or null when it can't. */
+function revive(s: Session): Promise<JSONRPCMessage | null> {
+  s.reviving ??= (async () => {
+    const now = Date.now();
+    s.revivals = s.revivals.filter((t) => now - t < REVIVE_WINDOW_MS);
+    if (s.revivals.length >= REVIVE_LIMIT) return null;
+    s.revivals.push(now);
+    const old = s.upstream;
+    s.stderr = "";
+    try {
+      await connect(s);
+    } catch (err) {
+      s.down = `Connector ${s.server.name} unavailable: ${(err as Error).message}`;
+      return null;
+    } finally {
+      await old.close().catch(() => {});
+    }
+    s.down = null;
+    if (!s.init) return { jsonrpc: "2.0", id: 0, result: {} } as JSONRPCMessage;
+    const answer = (await exchange(s, { ...s.init, id: `agora-revive-${crypto.randomUUID()}` })) as Json;
+    if (!answer.result) {
+      s.down ??= `Connector ${s.server.name}: ${answer.error?.message ?? "no answer"}`;
+      return null;
+    }
+    if (answer.result.protocolVersion) s.upstream.setProtocolVersion?.(String(answer.result.protocolVersion));
+    await s.upstream.send({ jsonrpc: "2.0", method: "notifications/initialized" } as JSONRPCMessage).catch(() => {});
+    console.error(`mcp gateway: ${s.server.name} started again`);
+    return answer as JSONRPCMessage;
+  })().finally(() => {
+    s.reviving = null;
+  });
+  return s.reviving;
 }
 
 /** One request relayed, its answer back: refused here when Hermes's selection leaves the tool out. */
@@ -180,13 +255,14 @@ async function relay(s: Session, msg: Json): Promise<JSONRPCMessage> {
     return rpcError(msg.id, -32602, `Unknown tool: ${msg.params?.name}`);
   }
   if (s.closed) return rpcError(msg.id, -32000, "Connector session closed");
-  const answer = await new Promise<JSONRPCMessage>((resolve) => {
-    s.pending.set(msg.id, resolve);
-    s.upstream.send(msg as JSONRPCMessage).catch((err: Error) => {
-      s.pending.delete(msg.id);
-      resolve(rpcError(msg.id, -32000, `Connector ${s.server.name}: ${err.message}`));
-    });
-  });
+  if (msg.method === "initialize") s.init = msg;
+  if (s.down && !(await revive(s))) return rpcError(msg.id, -32000, `${s.down} (it could not start again)`);
+  let answer = await exchange(s, msg);
+  // Its server stopped on its first start: started once more, the engine gets the answer of that one.
+  if (msg.method === "initialize" && s.down && !s.closed) {
+    const again = await revive(s);
+    if (again) answer = { ...again, id: msg.id } as JSONRPCMessage;
+  }
   const result = (answer as Json).result;
   if (msg.method === "tools/list" && Array.isArray(result?.tools)) {
     return { ...answer, result: { ...result, tools: result.tools.filter((t: Json) => toolAllowed(s.server, String(t.name))) } } as JSONRPCMessage;
