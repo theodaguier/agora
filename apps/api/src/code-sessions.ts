@@ -11,7 +11,7 @@ import { engineBin, headlessEngine, type HeadlessEngine } from "./code-engines";
 import { whenBranchFree as waitForBranch } from "./code-branch-wait";
 import * as gitOps from "./code-git";
 import { branchWaitText, GitError, githubAccess, githubToken, HELPER, onPlace, parseRepo, prepareWorktree, readGit, reattachBranch, removeWorktree, sessionBranch, writeCredentials } from "./code-git";
-import { clip, isMode, planTitle, Transcript } from "./code-steps";
+import { clip, isMode, planTitle, Transcript, withoutNul } from "./code-steps";
 import { db, schema } from "./db";
 import { env } from "./env";
 import { BUILTIN_COMMANDS as BUILTINS, linkSkills, skillsDirOf, teamProfiles, teamSkills } from "./code-skills";
@@ -506,7 +506,7 @@ async function save(s: Live) {
         priority: r.priority,
         parkedAt: r.parkedAt,
         issue: r.issue,
-        result: r.result,
+        result: r.result && withoutNul(r.result),
         model: r.model,
         effort: r.effort,
         fast: r.fast,
@@ -516,10 +516,11 @@ async function save(s: Live) {
         worktree: r.worktree,
         account: r.account,
         engineThread: r.engineThread,
-        steps: s.transcript.steps.slice(-MAX_STEPS),
+        // What a command printed may hold binary bytes: one NUL would fail the whole save, every time.
+        steps: withoutNul(s.transcript.steps.slice(-MAX_STEPS)),
         stepCount: s.transcript.steps.length,
-        instruction: lastInstruction(s.transcript.steps),
-        todos: s.transcript.todos,
+        instruction: withoutNul(lastInstruction(s.transcript.steps)),
+        todos: withoutNul(s.transcript.todos),
         commands: r.commands,
         usage: r.usage,
         updatedAt: r.updatedAt,
