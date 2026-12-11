@@ -24,6 +24,7 @@ import {
   sendToCodeSession,
   changeQueuedMessage,
   switchCodeSessionAccount,
+  moveCodeSession,
   setCodeSessionMode,
   setCodeSessionPriority,
   setCodeSessionParked,
@@ -391,6 +392,16 @@ export const codeSessions = new Hono<AppEnv>()
     if (!body.success) return c.json({ error: "invalid" }, 400);
     const me = c.get("user");
     return switchCodeSessionAccount(owned.sessionId, body.data.id, { id: me.id, name: me.name }, owned.conversationId).then((s) => c.json(s), (err) => failure(c, err));
+  })
+
+  /** Moves it to another machine (null: the server): its branch pushed, its conversation copied, it goes on there. */
+  .post("/:sessionId/move", async (c) => {
+    const owned = await ownerOnly(c);
+    if (owned instanceof Response) return owned;
+    const body = z.object({ hostId: z.string().max(100).nullable() }).safeParse(await c.req.json().catch(() => ({})));
+    if (!body.success) return c.json({ error: "invalid" }, 400);
+    const me = c.get("user");
+    return moveCodeSession(owned.sessionId, body.data.hostId, { id: me.id, name: me.name }, owned.conversationId).then((s) => c.json(s), (err) => failure(c, err));
   })
 
   /** Its branch and pull request read again (throttled): every member watching it sees a PR merged on GitHub. */
