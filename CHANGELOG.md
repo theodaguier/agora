@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.116.11 — 2026-12-11
+
+### Fixes
+- **desktop**: the window keeps its live updates while hidden (#270)
+
 ## v0.116.10 — 2026-12-10
 
 ### Fixes

@@ -1,6 +1,6 @@
 {
   "name": "agora",
-  "version": "0.116.10",
+  "version": "0.116.11",
   "private": true,
   "packageManager": "pnpm@11.9.0",
   "scripts": {
