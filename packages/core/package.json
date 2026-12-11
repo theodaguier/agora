@@ -1,6 +1,6 @@
 {
   "name": "@agora/core",
-  "version": "0.116.12",
+  "version": "0.116.13",
   "private": true,
   "type": "module",
   "exports": {

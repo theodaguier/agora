@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.116.13 — 2026-12-11
+
+### Fixes
+- **api**: a command printing binary bytes no longer stops a code session from saving (#272)
+
 ## v0.116.12 — 2026-12-11
 
 ### Fixes
