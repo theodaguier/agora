@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { describeTool, Transcript } from "./code-steps";
+import { clip, describeTool, Transcript, withoutNul } from "./code-steps";
 
 const CWD = "/work/projects/app";
 
@@ -181,5 +181,14 @@ describe("describeTool", () => {
 
   test("unknown tools (MCP) show their input", () => {
     expect(describeTool("mcp__github__create_pr", { title: "Fix" }, CWD)).toEqual({ title: "mcp__github__create_pr", input: '{\n  "title": "Fix"\n}' });
+  });
+});
+
+describe("NUL characters (binary bytes a command printed)", () => {
+  test("are left out of a tool's output and of what is saved", () => {
+    expect(clip("RIFF\u0000\u0000WEBP")).toBe("RIFFWEBP");
+    const saved = withoutNul([{ id: "1", output: "a\u0000b", nested: { list: ["\u0000x"] }, count: 2, at: null }]);
+    expect(saved).toEqual([{ id: "1", output: "ab", nested: { list: ["x"] }, count: 2, at: null }]);
+    expect(JSON.stringify(saved)).not.toContain("\\u0000");
   });
 });

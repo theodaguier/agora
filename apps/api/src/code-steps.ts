@@ -291,7 +291,23 @@ const todoStatus = (s: unknown): CodeTodo["status"] => (s === "completed" || s =
 const MODES = new Set(["default", "acceptEdits", "plan", "bypassPermissions"]);
 export const isMode = (m: unknown): m is CodePermissionMode => typeof m === "string" && MODES.has(m);
 
-export const clip = (text: string, max = DETAIL_MAX) => (text.length > max ? `${text.slice(0, max)}\n…` : text);
+export const clip = (text: string, max = DETAIL_MAX) => {
+  const clean = text.replace(NUL, "");
+  return clean.length > max ? `${clean.slice(0, max)}\n…` : clean;
+};
+
+/** A NUL character (binary bytes a command printed): Postgres refuses it in text and jsonb, and the whole save with it. */
+const NUL = /\u0000/g;
+
+/** The value without NUL characters in its strings, for the database. */
+export function withoutNul<T>(value: T): T {
+  if (typeof value === "string") return (value.includes("\u0000") ? value.replace(NUL, "") : value) as T;
+  if (Array.isArray(value)) return value.map(withoutNul) as T;
+  if (value && typeof value === "object" && !(value instanceof Date)) {
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, withoutNul(v)])) as T;
+  }
+  return value;
+}
 
 function resultText(content: unknown): string {
   if (typeof content === "string") return content;
