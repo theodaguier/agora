@@ -1787,6 +1787,7 @@ function start(s: Live) {
   orcaCard(s, "in-progress", lastInstruction(s.transcript.steps)?.text);
   // Warm: the process of the previous run takes the instruction, with everything it knows and left running.
   if (s.proc) {
+    checkConnectors(s);
     for (const m of s.outbox.splice(0)) deliver(s, m);
     return;
   }
@@ -1823,6 +1824,8 @@ async function rest(s: Live) {
   s.approval = null;
   s.activity = null;
   s.idleTimer = setTimeout(() => cool(s), WARM_MS);
+  // Ready for the next instruction: a connector lost during this run (or at its start) comes back.
+  checkConnectors(s);
   await settle(s, "idle");
   // Written while it was settling.
   if (s.outbox.length && !s.running && !s.gitBusy) start(s);
@@ -2969,9 +2972,34 @@ const INITIALIZE = "agora-initialize-";
 /** Commands of Claude Code's own offered besides the project's skills and commands: the ones that work without its terminal. */
 const BUILTIN_COMMANDS = new Set<string>(BUILTINS);
 
-/** Claude Code's answer to a control request: its commands and skills, after initialize. */
+/** Request ids of the connectors' status asked of a process (checkConnectors). */
+const MCP_STATUS = "agora-mcp-status-";
+
+/**
+ * Claude Code never reconnects an MCP server on its own: one that failed (its first start, or it
+ * stopped) stays without tools for the whole life of a warm process. Its connectors' status is
+ * asked after each run and before an instruction to a warm process; the failed ones reconnect.
+ */
+function checkConnectors(s: Live) {
+  if (s.proc) write(s, { type: "control_request", request_id: `${MCP_STATUS}${crypto.randomUUID()}`, request: { subtype: "mcp_status" } });
+}
+
+/** The failed ones among the servers of an mcp_status answer, to reconnect. */
+export function failedConnectors(response: Json | undefined): string[] {
+  const servers: Json[] = Array.isArray(response?.mcpServers) ? response.mcpServers : [];
+  return servers.filter((m) => m?.status === "failed" && typeof m.name === "string" && m.name !== MCP_SERVER).map((m) => String(m.name));
+}
+
+/** Claude Code's answer to a control request: its commands and skills after initialize, its connectors' status. */
 function onControlResponse(s: Live, ev: Json) {
   const res = ev.response ?? {};
+  if (res.subtype === "success" && String(res.request_id ?? "").startsWith(MCP_STATUS)) {
+    for (const name of failedConnectors(res.response)) {
+      console.error(`code session ${s.row.id}: connector ${name} failed, reconnecting`);
+      write(s, { type: "control_request", request_id: crypto.randomUUID(), request: { subtype: "mcp_reconnect", serverName: name } });
+    }
+    return;
+  }
   if (res.subtype !== "success" || !String(res.request_id ?? "").startsWith(INITIALIZE)) return;
   const commands: Json[] = Array.isArray(res.response?.commands) ? res.response.commands : [];
   const known = new Map(s.row.commands.map((c) => [c.name, c]));
