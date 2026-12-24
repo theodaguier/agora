@@ -16,6 +16,6 @@
   },
   "license": "AGPL-3.0-only",
   "dependencies": {
-    "@hugeicons/core-free-icons": "^4.4.0"
+    "@hugeicons/core-free-icons": "^4.5.1"
   }
 }
